@@ -8,6 +8,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -67,7 +68,7 @@ struct StoreChildFileLoadPolicy {
     int max_enumerated_child_directories{0};
 };
 
-enum class StoreChildFileLoadResult {
+enum class StoreChildFileLoadResult : std::uint8_t {
     Loaded,
     Missing,
     Refused

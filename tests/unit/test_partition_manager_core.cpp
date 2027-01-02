@@ -68,6 +68,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <functional>
 #include <limits>
 #include <stdexcept>
@@ -14210,6 +14211,26 @@ PartitionApfsImageCheckpointCommitResult commitSpillFile(const QString& img,
                                                     .allow_raw_device_target = true,
                                                     .options = certifiedApfsRawCommitOptions()});
 }
+
+// A chunk's stored free count is its blocks minus the bits set in its own bitmap. A freed block
+// whose bit stays set is space the volume never gets back, and a file system check reports it.
+void verifyChunkBitmapMatchesFreeCount(const QString& img, quint64 chunk) {
+    constexpr quint64 kBlocksPerChunk = 32'768;
+    const quint64 address = PartitionApfsWriter::readGeneratedChunkBitmapAddr(img, chunk);
+    QVERIFY2(address != 0, qPrintable(QStringLiteral("chunk %1 has no bitmap").arg(chunk)));
+    const QByteArray bitmap = readApfsImageBlock(img, address);
+    QCOMPARE(bitmap.size(), static_cast<qsizetype>(kTestApfsBlockSize));
+    quint64 used = 0;
+    for (const char byte : bitmap) {
+        used += static_cast<quint64>(std::popcount(static_cast<uint8_t>(byte)));
+    }
+    const quint64 free_count = PartitionApfsWriter::readGeneratedChunkFreeCount(img, chunk);
+    QVERIFY2(used + free_count == kBlocksPerChunk,
+             qPrintable(QStringLiteral("chunk %1: %2 bits set, %3 blocks counted free")
+                            .arg(chunk)
+                            .arg(used)
+                            .arg(free_count)));
+}
 }  // namespace
 
 void PartitionManagerCoreTests::apfsWriter_fileCommitSucceedsAfterMultiChunkSpill() {
@@ -14686,6 +14707,10 @@ void PartitionManagerCoreTests::apfsWriter_deletedSpilledFileFreesSpilledChunks(
              qPrintable(QStringLiteral("chunk 2 free count did not rise (%1 -> %2)")
                             .arg(c2Free0)
                             .arg(c2Free1)));
+    // And the counts tell the truth: the freed blocks' bits really are clear.
+    for (quint64 chunk = 0; chunk < 3; ++chunk) {
+        verifyChunkBitmapMatchesFreeCount(img, chunk);
+    }
 }
 
 void PartitionManagerCoreTests::apfsWriter_deletedCibKSpilledFileFreesChunk() {
@@ -23760,6 +23785,27 @@ void PartitionManagerCoreTests::apfsImport_aFailedPublishLeavesNoPartialOutput()
     QCOMPARE(allEntries(dir.filePath(QStringLiteral("run-temp"))), QStringList{});
 }
 
+namespace {
+// The type a directory entry itself records (DT_LNK and so on). The reader falls back to the
+// inode's mode, so its listing cannot show a wrong one; this reads the stored record: file id and
+// date added, eight bytes each, then the flags with the type in their low four bits.
+void verifyStoredDirentType(const QString& img, const QString& name, uint16_t expected) {
+    const auto listing =
+        PartitionApfsFileSystemReader::listDirectoryFromImage(img, QStringLiteral("/"), 20);
+    QVERIFY2(listing.ok, qPrintable(listing.blockers.join(QStringLiteral("; "))));
+    QCOMPARE(listing.entries.size(), 1);
+    const auto& entry = listing.entries.constFirst();
+    QCOMPARE(entry.name, name);
+    QByteArray record(16, '\0');
+    qToLittleEndian<quint64>(entry.object_id, record.data());
+    qToLittleEndian<quint64>(entry.date_added, record.data() + 8);
+    const QByteArray image = readWholeFile(img);
+    QCOMPARE(image.count(record), static_cast<qsizetype>(1));
+    const QByteArray flags = image.mid(image.indexOf(record) + record.size(), 2);
+    QCOMPARE(static_cast<uint16_t>(apfsLe16(flags, 0) & 0x0FU), expected);
+}
+}  // namespace
+
 void PartitionManagerCoreTests::apfsWriter_fileWriteAndInsertRefuseWhatTheyCannotCarry() {
     // file-write used to ignore attributes, a sparse size and a parent directory without a word
     // (writing a plain root file); an insert must not write an inode whose adopted identity
@@ -23816,7 +23862,8 @@ void PartitionManagerCoreTests::apfsWriter_fileWriteAndInsertRefuseWhatTheyCanno
     const auto link = insert({.preserve_inode_metadata = true,
                               .inode_owner = 501,
                               .inode_mode = 0120700,
-                              .symlink_target = QStringLiteral("target.txt")});
+                              .symlink_target = QStringLiteral("target.txt"),
+                              .date_added = 1'600'000'000'123'456'789ULL});
     QVERIFY2(link.ok, qPrintable(link.blockers.join(QStringLiteral("; "))));
     const auto attrs =
         PartitionApfsFileSystemReader::readAttributesFromImage(written, QStringLiteral("/g.txt"));
@@ -23826,6 +23873,7 @@ void PartitionManagerCoreTests::apfsWriter_fileWriteAndInsertRefuseWhatTheyCanno
     QCOMPARE(attrs.entries.constFirst().uid, 501U);
     QCOMPARE(attrs.xattrs.size(), 1);
     QCOMPARE(attrs.xattrs.constFirst().second, QByteArray("target.txt", 11));
+    verifyStoredDirentType(written, QStringLiteral("g.txt"), 10);  // DT_LNK
 }
 
 void PartitionManagerCoreTests::apfsWriter_growKeepsFarChunkFreeQueueRunsQueued() {

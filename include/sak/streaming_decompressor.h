@@ -89,7 +89,7 @@ Q_SIGNALS:
 
 protected:
     /// @brief Result from one decompression step
-    enum class StepResult {
+    enum class StepResult : std::uint8_t {
         ok,
         stream_end,
         error
@@ -133,7 +133,7 @@ protected:
 
 private:
     /// @brief What a decoder-reported member end resolved to.
-    enum class MemberBoundary {
+    enum class MemberBoundary : std::uint8_t {
         finished,   ///< No more input: a true end of stream (EOF).
         continued,  ///< More input remains: reset done, keep decoding the next member.
         failed,     ///< The library reset failed.

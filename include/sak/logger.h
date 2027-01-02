@@ -187,8 +187,8 @@ private:
                      const std::source_location& loc) noexcept;
 
     /// @brief Generate timestamp string
-    /// @return Current timestamp in ISO 8601 format
-    [[nodiscard]] static std::string getTimestamp() noexcept;
+    /// @return Current timestamp in ISO 8601 format, or TIMESTAMP_ERROR if it cannot be formatted
+    [[nodiscard]] static std::string getTimestamp();
 
     /// @brief Check if log rotation is needed
     /// @return True if rotation needed

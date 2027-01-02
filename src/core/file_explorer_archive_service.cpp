@@ -81,9 +81,9 @@ constexpr int kEocdCentralDirSizeByte3 = 15;
 // many bytes before the end of the scanned tail buffer.
 constexpr int kEocdCentralDirSizeFieldEnd = 16;
 // Bit shifts that place each successive byte of the little-endian uint32 field.
-constexpr int kSecondByteShift = 8;
-constexpr int kThirdByteShift = 16;
-constexpr int kFourthByteShift = 24;
+constexpr unsigned int kSecondByteShift = 8;
+constexpr unsigned int kThirdByteShift = 16;
+constexpr unsigned int kFourthByteShift = 24;
 
 // Byte size of a zip's central directory (from the End-Of-Central-Directory record), or -1 when no
 // EOCD is found (i.e. not a zip). QZipReader::isReadable() only confirms the DEVICE opened and

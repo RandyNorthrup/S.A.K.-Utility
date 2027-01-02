@@ -19,6 +19,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <type_traits>
@@ -150,7 +151,7 @@ public:
     ///        refuses them.
     [[nodiscard]] static QStringList criticalInstallRoots();
 
-    /// @brief Where this machine keeps the folders kProtectedPaths names for a C: install.
+    /// @brief Where this machine keeps the folders protectedPathsOnDriveC() names.
     struct SystemFolders {
         QString windows;               ///< FOLDERID_Windows, e.g. D:\Windows
         QString program_files;         ///< FOLDERID_ProgramFiles
@@ -160,8 +161,8 @@ public:
         QString public_profile;        ///< FOLDERID_Public
     };
 
-    /// @brief kProtectedPaths' file-system entries rebased onto @p folders, in native form. An
-    ///        unresolved (empty) folder contributes nothing. Pure; unit-testable.
+    /// @brief protectedPathsOnDriveC()'s file-system entries rebased onto @p folders, in native
+    ///        form. An unresolved (empty) folder contributes nothing. Pure; unit-testable.
     [[nodiscard]] static QStringList protectedPathsFor(const SystemFolders& folders);
 
     /// @brief This machine's folders, from the Windows known-folder API rather than the
@@ -170,8 +171,8 @@ public:
 
     /// @brief Whether @p path is one of @p roots or inside one, unless it lies inside the
     ///        program's own (trusted) install folder that is itself strictly below that root.
-    ///        Pure; unit-testable. isProtectedPath() applies it to kProtectedPaths plus this
-    ///        machine's own folders (protectedPathsFor(liveSystemFolders())).
+    ///        Pure; unit-testable. isProtectedPath() applies it to protectedPathsOnDriveC() plus
+    ///        this machine's own folders (protectedPathsFor(liveSystemFolders())).
     [[nodiscard]] static bool pathUnderProtectedRoot(const QString& path,
                                                      const QStringList& roots,
                                                      const QString& trusted_install_location);
@@ -220,7 +221,7 @@ public:
 
 private:
     /// How a leftover's name was tied to the program.
-    enum class NameMatch {
+    enum class NameMatch : std::uint8_t {
         None,
         Exact,    ///< one of m_exactNames
         NameOnly  ///< only m_nameOnlyName: reported Risky, never pre-selected or auto-cleaned
@@ -385,7 +386,9 @@ private:
     [[nodiscard]] bool matchesProgramStrict(const QString& text) const;
     [[nodiscard]] bool isPublisherDir(const QString& dirNameLower) const;
 
-    static const QStringList kProtectedPaths;
+    /// @brief System paths that are never auto-selected for deletion, as a C: install lays them
+    ///        out. protectedPathsFor() rebases them onto this machine's own folders.
+    [[nodiscard]] static const QStringList& protectedPathsOnDriveC();
     /// @brief Sum the sizes of all files under @p path. Polls @p stopRequested inside the walk (and
     ///        caps the entry count) so a cooperative cancel / deadline actually interrupts a huge
     ///        subtree, rather than running to completion after the outer scan was told to stop.

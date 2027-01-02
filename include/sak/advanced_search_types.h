@@ -120,18 +120,21 @@ struct SearchPreferences {
 // -- File type classification sets -------------------------------------------
 
 /// @brief Image file extensions supporting metadata extraction
-inline const QSet<QString> kImageExtensions = {
-    "jpg",
-    "jpeg",
-    "png",
-    "tiff",
-    "tif",
-    "gif",
-    "bmp",
-    "webp",
-    "heic",
-    "heif",
-};
+inline const QSet<QString>& imageExtensions() {
+    static const QSet<QString> kNames{
+        "jpg",
+        "jpeg",
+        "png",
+        "tiff",
+        "tif",
+        "gif",
+        "bmp",
+        "webp",
+        "heic",
+        "heif",
+    };
+    return kNames;
+}
 
 /// @brief File extensions routed through the file-metadata search path.
 ///
@@ -143,49 +146,55 @@ inline const QSet<QString> kImageExtensions = {
 /// only (name, size, type, timestamps) -- still searchable, but not a deep
 /// content/tag parse. They remain in the set so they are handled here rather
 /// than being byte-searched as opaque binaries.
-inline const QSet<QString> kFileMetadataExtensions = {
-    // Documents
-    "pdf",
-    "docx",
-    "xlsx",
-    "pptx",
-    // OpenDocument
-    "odt",
-    "ods",
-    "odp",
-    // eBooks
-    "epub",
-    // Structured data
-    "json",
-    "csv",
-    "xml",
-    // Rich text
-    "rtf",
-    // Database
-    "sqlite",
-    "sqlite3",
-    "db",
-    // Audio
-    "mp3",
-    "flac",
-    "m4a",
-    "ogg",
-    "wma",
-    "wav",
-    // Video
-    "mp4",
-    "avi",
-    "mkv",
-    "mov",
-    "wmv",
-    // Screenwriting
-    "fdx",
-    "fountain",
-    "celtx",
-};
+inline const QSet<QString>& fileMetadataExtensions() {
+    static const QSet<QString> kNames{
+        // Documents
+        "pdf",
+        "docx",
+        "xlsx",
+        "pptx",
+        // OpenDocument
+        "odt",
+        "ods",
+        "odp",
+        // eBooks
+        "epub",
+        // Structured data
+        "json",
+        "csv",
+        "xml",
+        // Rich text
+        "rtf",
+        // Database
+        "sqlite",
+        "sqlite3",
+        "db",
+        // Audio
+        "mp3",
+        "flac",
+        "m4a",
+        "ogg",
+        "wma",
+        "wav",
+        // Video
+        "mp4",
+        "avi",
+        "mkv",
+        "mov",
+        "wmv",
+        // Screenwriting
+        "fdx",
+        "fountain",
+        "celtx",
+    };
+    return kNames;
+}
 
 /// @brief Archive extensions that can be searched internally
-inline const QSet<QString> kArchiveExtensions = {"zip", "epub"};
+inline const QSet<QString>& archiveExtensions() {
+    static const QSet<QString> kNames{"zip", "epub"};
+    return kNames;
+}
 
 // -- Compile-Time Invariants --------------------------------------------------
 

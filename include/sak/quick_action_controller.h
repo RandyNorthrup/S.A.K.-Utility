@@ -154,8 +154,10 @@ private:
 
     void startRun(const QuickActionRun& run);
     void startInProcess(QuickAction* action);
-    void startElevated(QuickAction* action);
-    [[nodiscard]] QString elevatedRunRefusal(const QString& task_id) const;
+    void startElevated(QuickAction* action, const QuickActionRun& run);
+    /// Why the elevated helper must not be asked to write in @p output_folder, or empty.
+    [[nodiscard]] static QString elevatedRunRefusal(const QString& task_id,
+                                                    const QString& output_folder);
     ElevationBroker& elevationBroker();
     void finishCurrent(const QuickAction::ExecutionResult& result,
                        QuickAction::ActionStatus status);

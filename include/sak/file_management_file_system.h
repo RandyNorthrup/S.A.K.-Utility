@@ -26,7 +26,7 @@ inline constexpr int kDefaultFileManagementListEntries = 1000;
 
 /// Cancel blocker appended by the transfer surfaces when an observer aborts a
 /// copy; callers that canceled on purpose can filter it out of their report.
-inline const QString kFileManagementTransferCancelledBlocker = QStringLiteral("Transfer canceled.");
+inline constexpr QLatin1StringView kFileManagementTransferCancelledBlocker{"Transfer canceled."};
 
 /// Streaming-transfer observer for the copy/import/export surfaces: byte
 /// deltas as windows land, plus a cancel poll checked between windows and
@@ -46,7 +46,7 @@ struct FileManagementTransferObserver {
     }
 };
 
-enum class FileManagementTargetKind {
+enum class FileManagementTargetKind : std::uint8_t {
     LocalPath,
     Partition,
     ImageFile,
@@ -226,7 +226,7 @@ struct FileManagementDirectoryImportResult {
 /// are detected case-insensitively upstream, so a differing-case occupant can reach
 /// the replace path; whether it is "the same file" depends on the volume's
 /// case-sensitivity (B8-05).
-enum class RawReplaceCaseAction {
+enum class RawReplaceCaseAction : std::uint8_t {
     DeleteDifferingCase,  ///< Known case-insensitive (HFS+): it IS the same file; replace it.
     TreatAsVacant,        ///< No case match, or known case-sensitive (HFSX): the exact name
                           ///< is vacant, so create it without touching the differing-case file.

@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <atomic>
+#include <cstdint>
 #include <expected>
 #include <memory>
 
@@ -36,7 +37,7 @@ public:
     /**
      * @brief Action category for grouping in UI
      */
-    enum class ActionCategory {
+    enum class ActionCategory : std::uint8_t {
         SystemOptimization,
         Maintenance,
         Troubleshooting,
@@ -47,7 +48,7 @@ public:
     /**
      * @brief Current status of the action
      */
-    enum class ActionStatus {
+    enum class ActionStatus : std::uint8_t {
         Idle,       // Not started
         Running,    // Currently executing
         Success,    // Completed successfully

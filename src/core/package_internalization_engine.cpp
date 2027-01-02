@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -89,7 +90,7 @@ bool sleepUnlessCancelled(int ms, const NetworkCancelCheck& cancel) {
         if (cancel && cancel()) {
             return false;
         }
-        QThread::msleep(static_cast<unsigned long>(kFeedRetrySleepSliceMs));
+        QThread::sleep(std::chrono::milliseconds(kFeedRetrySleepSliceMs));
     }
     return !(cancel && cancel());
 }

@@ -10,6 +10,7 @@
 #include "sak/dedicated_threads.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
+#include "sak/reproducible_random.h"
 
 #include <QElapsedTimer>
 #include <QtConcurrent>
@@ -258,12 +259,13 @@ double CpuBenchmarkWorker::runMatrixMultiply(int size) {
     Q_ASSERT_X(size > 0, "runMatrixMultiply", "matrix size must be positive");
     // Dense matrix multiply C = A x B -- stresses FP pipeline + cache
     const int element_count = size;
-    std::vector<double> a(element_count * element_count);
-    std::vector<double> b(element_count * element_count);
-    std::vector<double> c(element_count * element_count, 0.0);
+    const std::size_t cell_count = static_cast<std::size_t>(element_count) * element_count;
+    std::vector<double> a(cell_count);
+    std::vector<double> b(cell_count);
+    std::vector<double> c(cell_count, 0.0);
 
     // Deterministic init with fixed seed for reproducibility
-    std::mt19937 rng(kMatrixRandomSeed);
+    auto rng = reproducibleEngine<std::mt19937>(kMatrixRandomSeed);
     std::uniform_real_distribution<double> dist(-1.0, 1.0);
 
     std::ranges::generate(a, [&]() { return dist(rng); });
@@ -311,7 +313,7 @@ double CpuBenchmarkWorker::runZlibCompression(int data_size_mb) {
 
     // Generate compressible data (mixed patterns)
     std::vector<uint8_t> input(data_size);
-    std::mt19937 rng(kZlibRandomSeed);
+    auto rng = reproducibleEngine<std::mt19937>(kZlibRandomSeed);
     for (size_t i = 0; i < data_size; ++i) {
         // Mix of random and repeating patterns for realistic compressibility
         if (i % kPatternModulo < kPatternRandomSpan) {
@@ -365,7 +367,7 @@ double CpuBenchmarkWorker::runAesEncryption(int data_size_mb) {
 
     // Generate random data
     std::vector<uint8_t> data(data_size);
-    std::mt19937 rng(kAesRandomSeed);
+    auto rng = reproducibleEngine<std::mt19937>(kAesRandomSeed);
     for (size_t i = 0; i < data_size; ++i) {
         data[i] = static_cast<uint8_t>(rng() & kByteMask);
     }

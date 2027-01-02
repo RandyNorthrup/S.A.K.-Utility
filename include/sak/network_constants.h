@@ -31,12 +31,12 @@ constexpr int64_t kBufferAlignment = 4096;                     ///< Sector-align
 constexpr int64_t kBufferChunkDefault = 65'536;                ///< Default chunk (64 KB)
 constexpr int64_t kBufferRead128K = 131'072;                   ///< 128 KB read buffer
 constexpr int64_t kBufferRead1MB = 1'048'576;                  ///< 1 MB streaming buffer
-constexpr int64_t kBufferMax5MB = 5 * 1'048'576;               ///< 5 MB cap (ISO chunk)
+constexpr int64_t kBufferMax5MB = 5LL * 1'048'576;             ///< 5 MB cap (ISO chunk)
 constexpr int64_t kDatagramMax = 65'536;                       ///< Max UDP datagram
-constexpr int64_t kMinFreeSpace64MB = 64 * 1'048'576;          ///< 64 MB minimum free space
-constexpr int64_t kMinFreeSpace100MB = 100 * 1'048'576;        ///< 100 MB minimum free space
-constexpr int64_t kMinFreeSpace256MB = 256 * 1'048'576;        ///< 256 MB minimum free space
-constexpr int64_t kMinFreeSpace512MB = 512 * 1'048'576;        ///< 512 MB minimum free space
+constexpr int64_t kMinFreeSpace64MB = 64LL * 1'048'576;        ///< 64 MB minimum free space
+constexpr int64_t kMinFreeSpace100MB = 100LL * 1'048'576;      ///< 100 MB minimum free space
+constexpr int64_t kMinFreeSpace256MB = 256LL * 1'048'576;      ///< 256 MB minimum free space
+constexpr int64_t kMinFreeSpace512MB = 512LL * 1'048'576;      ///< 512 MB minimum free space
 constexpr int64_t kWarnFreeSpaceGB = 16LL * 1024 * 1'048'576;  ///< 16 GB ISO warning
 
 // ============================================================================

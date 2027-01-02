@@ -14,7 +14,7 @@ namespace {
 // Skill markdown is small authored content. Fail closed above a generous ceiling
 // so an implausibly large file cannot drive unbounded allocation or narrow the
 // qsizetype line/column counts used as int indices during parsing.
-constexpr qsizetype kMaxSkillBytes = 8 * 1024 * 1024;
+constexpr qsizetype kMaxSkillBytes = 8LL * 1024 * 1024;
 constexpr qsizetype kMarkdownFenceMarkerLength = 3;
 
 // UTF-8 byte-order mark (U+FEFF): QString::fromUtf8 preserves it, so it is stripped explicitly.

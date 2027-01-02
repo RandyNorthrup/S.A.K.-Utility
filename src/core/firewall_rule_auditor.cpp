@@ -697,7 +697,7 @@ static bool profilesOverlap(int profiles_a, int profiles_b) {
     if (profiles_a == 0 || profiles_b == 0) {
         return true;
     }
-    return (profiles_a & profiles_b) != 0;
+    return (static_cast<unsigned int>(profiles_a) & static_cast<unsigned int>(profiles_b)) != 0;
 }
 
 static bool applicationPathsMatch(const QString& path_a, const QString& path_b) {
@@ -882,7 +882,7 @@ void FirewallRuleAuditor::checkSmbGap(const QVector<FirewallRule>& rules,
         if (!localPortsCoverPort(rule.localPorts, kSmbPort)) {
             continue;
         }
-        if ((rule.profiles & static_cast<int>(FirewallRule::Profile::Public)) != 0) {
+        if (rule.appliesTo(FirewallRule::Profile::Public)) {
             FirewallGap gap;
             gap.description = QStringLiteral("SMB (port 445) is allowed on Public profile");
             gap.recommendation = QStringLiteral(

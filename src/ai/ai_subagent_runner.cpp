@@ -15,6 +15,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <mutex>
 #include <utility>
@@ -30,7 +31,7 @@ constexpr qsizetype kSafetyIdentifierDigestChars = 32;
 constexpr qsizetype kMaxToolCallsPerTurn = 32;
 // Hard bound on the model output the runner will parse as a result. Unbounded
 // provider text would otherwise be converted and parsed with no ceiling.
-constexpr qsizetype kMaxSubagentResponseBytes = 4 * 1024 * 1024;
+constexpr qsizetype kMaxSubagentResponseBytes = 4LL * 1024 * 1024;
 
 QString safetyIdentifierFromRunSeed(const QString& seed) {
     const QString clean = seed.trimmed();
@@ -812,7 +813,7 @@ void sleepBeforeRetry(int retry_delay_ms,
             return;
         }
         const int slice_ms = std::min(remaining_ms, kRetrySleepSliceMs);
-        QThread::msleep(static_cast<unsigned long>(slice_ms));
+        QThread::sleep(std::chrono::milliseconds(slice_ms));
         remaining_ms -= slice_ms;
     }
 }

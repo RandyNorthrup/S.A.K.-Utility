@@ -13,6 +13,7 @@
 #include <QVector>
 #include <qwindowdefs.h>  // WId
 
+#include <cstdint>
 #include <optional>
 
 class ScreenshotSettingsActionTests;  // unit-test friend (global namespace)
@@ -81,7 +82,7 @@ private:
     static constexpr qint64 kSamePagePixelDenominator = 10;
 
     /// What waiting on the Settings window for one page came to.
-    enum class PageOutcome {
+    enum class PageOutcome : std::uint8_t {
         Captured,
         NotOnThisWindows,
         Failed,

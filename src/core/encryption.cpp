@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 #include <windows.h>
 
@@ -33,7 +34,7 @@ constexpr quint64 kBcryptMaxLengthBytes = 0xFF'FF'FF'FFULL;
 /// bits, so the cipher/HMAC would cover only a prefix while still reporting success. Any
 /// over-size input must fail closed instead. 0xFFFFFFFF == ULONG_MAX.
 bool bcrypt_length_ok(qsizetype n) {
-    return static_cast<quint64>(n) <= kBcryptMaxLengthBytes;
+    return n >= 0 && std::cmp_less_equal(n, kBcryptMaxLengthBytes);
 }
 
 /// @brief Generate cryptographic random bytes
@@ -339,7 +340,8 @@ bool constant_time_equal(const QByteArray& a, const QByteArray& b) {
     }
     unsigned char diff = 0;
     for (int i = 0; i < a.size(); ++i) {
-        diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+        diff |= static_cast<unsigned char>(static_cast<unsigned char>(a.at(i)) ^
+                                           static_cast<unsigned char>(b.at(i)));
     }
     return diff == 0;
 }

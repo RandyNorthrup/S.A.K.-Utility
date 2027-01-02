@@ -19,8 +19,8 @@ namespace sak {
 namespace {
 
 constexpr int kMaxLineOctets = 75;
-constexpr int kUtf8ContinuationMask = 0xC0;
-constexpr int kUtf8ContinuationByte = 0x80;
+constexpr unsigned int kUtf8ContinuationMask = 0xC0;
+constexpr unsigned int kUtf8ContinuationByte = 0x80;
 constexpr ushort kFirstPrintable = 0x20;
 constexpr int kTrackTentative = 2;
 constexpr int kTrackAccepted = 3;
@@ -33,9 +33,9 @@ constexpr int kTwoDigits = 2;
 constexpr int kDecimal = 10;
 constexpr int kFirstZoneSuffix = 2;
 
-const QString kDateFormat = QStringLiteral("yyyyMMdd");
-const QString kWallClockFormat = QStringLiteral("yyyyMMdd'T'HHmmss");
-const QString kUtcFormat = QStringLiteral("yyyyMMdd'T'HHmmss'Z'");
+constexpr QStringView kDateFormat{u"yyyyMMdd"};
+constexpr QStringView kWallClockFormat{u"yyyyMMdd'T'HHmmss"};
+constexpr QStringView kUtcFormat{u"yyyyMMdd'T'HHmmss'Z'"};
 
 /// Escape a TEXT value (RFC 5545 3.3.11) so it cannot end its line or add a forged property.
 QString escapeText(const QString& value) {
@@ -78,7 +78,8 @@ void appendLine(QByteArray& out, const QString& line) {
         const qsizetype room = first ? kMaxLineOctets : kMaxLineOctets - 1;
         qsizetype take = std::min(room, utf8.size() - pos);
         while (pos + take < utf8.size() && take > 1 &&
-               (utf8.at(pos + take) & kUtf8ContinuationMask) == kUtf8ContinuationByte) {
+               (static_cast<unsigned char>(utf8.at(pos + take)) & kUtf8ContinuationMask) ==
+                   kUtf8ContinuationByte) {
             --take;
         }
         if (!first) {

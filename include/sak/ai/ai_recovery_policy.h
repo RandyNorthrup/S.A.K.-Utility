@@ -6,9 +6,11 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <cstdint>
+
 namespace sak::ai {
 
-enum class AiRecoveryAction {
+enum class AiRecoveryAction : std::uint8_t {
     Retry,
     Reassign,
     ContinueDegraded,

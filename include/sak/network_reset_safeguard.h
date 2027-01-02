@@ -30,6 +30,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -138,7 +139,7 @@ struct NetworkSettingsCapture {
 // Reading `netsh int ip reset` / `netsh int ipv6 reset`
 // ---------------------------------------------------------------------------
 
-enum class NetshResetVerdict {
+enum class NetshResetVerdict : std::uint8_t {
     /// Every item reset.
     Done,
     /// Every item reset or was refused as protected ("Access is denied."), and netsh said a restart

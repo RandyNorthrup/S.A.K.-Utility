@@ -308,7 +308,7 @@ private:
                                                            const QString& fallback_id);
     /// What renameArtifactDirectory actually did, so a caller rolls back only a completed move.
     /// A pre-existing destination is refused; artifacts are never merged or copied as fallback.
-    enum class ArtifactRenameOutcome {
+    enum class ArtifactRenameOutcome : std::uint8_t {
         NoChange,
         Renamed,
         Failed,

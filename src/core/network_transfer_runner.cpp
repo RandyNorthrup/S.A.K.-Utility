@@ -33,7 +33,7 @@ constexpr int kTransferStopGraceMs = 5000;
 // A streamed body passes through QNetworkReply's read buffer, which this bounds so the socket
 // is throttled instead of the buffer growing, and on to the sink in chunks of this size.
 constexpr qint64 kStreamReadBufferBytes = 256LL * 1024;
-constexpr qsizetype kStreamChunkBytes = 64 * 1024;
+constexpr qsizetype kStreamChunkBytes = 64LL * 1024;
 
 // A response with no caller-supplied cap (max_response_bytes <= 0) would let QNetworkReply
 // buffer an arbitrarily large body into memory. Clamp any such request to this bound so no

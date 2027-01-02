@@ -23,7 +23,7 @@ struct PartitionFileSystemToolRunResult;
 namespace volume_check {
 
 /// What one check found.
-enum class Finding {
+enum class Finding : std::uint8_t {
     NoErrors,     ///< it read the volume and found nothing wrong
     FixedOnline,  ///< Windows found errors and fixed them while the volume stayed online
     ErrorsFound,  ///< it found errors, and being read-only fixed none of them

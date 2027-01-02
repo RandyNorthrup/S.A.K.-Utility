@@ -195,8 +195,10 @@ std::expected<void, sak::error_code> interpretSecurityResult(DWORD result,
 
 // Access-rights mask a SetSecurityInfo call needs for the given SECURITY_INFORMATION.
 DWORD accessForSecurityInfo(SECURITY_INFORMATION si) {
+    constexpr SECURITY_INFORMATION kOwnerOrGroup = OWNER_SECURITY_INFORMATION |
+                                                   GROUP_SECURITY_INFORMATION;
     DWORD access = READ_CONTROL;
-    if ((si & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION)) != 0u) {
+    if ((si & kOwnerOrGroup) != 0u) {
         access |= WRITE_OWNER;  // primary group is set through WRITE_OWNER too
     }
     if ((si & DACL_SECURITY_INFORMATION) != 0u) {

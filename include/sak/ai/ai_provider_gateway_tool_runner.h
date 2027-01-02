@@ -8,11 +8,12 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <cstdint>
 #include <functional>
 
 namespace sak::ai {
 
-enum class AiProviderGatewayToolAccess {
+enum class AiProviderGatewayToolAccess : std::uint8_t {
     ChatAndResearch,
     AssistedFullAccess,
     UnattendedFullAccess,

@@ -11,6 +11,7 @@
 #include "sak/keep_awake.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
+#include "sak/reproducible_random.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -159,7 +160,7 @@ HANDLE openExclusiveStressFile(const QString& drive) {
 
 /// @brief Fill a disk-stress block buffer with reproducible pseudo-random data.
 void fillDiskStressBuffer(uint8_t* buf, size_t size) {
-    std::mt19937 rng(kDiskStressRandomSeed);
+    auto rng = reproducibleEngine<std::mt19937>(kDiskStressRandomSeed);
     auto* data32 = reinterpret_cast<uint32_t*>(buf);
     for (size_t i = 0; i < size / sizeof(uint32_t); ++i) {
         data32[i] = rng();
@@ -751,7 +752,7 @@ void StressTestWorker::runDiskStress() {
         return;
     }
 
-    constexpr size_t kBlockSize = 1024 * 1024;          // 1 MB blocks
+    constexpr size_t kBlockSize = 1024ULL * 1024;       // 1 MB blocks
     constexpr size_t kFileSize = 256ULL * 1024 * 1024;  // 256 MB file
     // A disk stress that cannot allocate its buffer did no work: record an error so
     // the run cannot report PASSED (mirrors the could-not-create-file guard above).

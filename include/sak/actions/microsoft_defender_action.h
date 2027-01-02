@@ -8,6 +8,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <expected>
 
 namespace sak {
@@ -15,7 +16,7 @@ namespace sak {
 struct ProcessResult;
 
 /// What one Microsoft Defender action asks MpCmdRun.exe to do.
-enum class DefenderOperation {
+enum class DefenderOperation : std::uint8_t {
     QuickScan,
     FullScan,
     SignatureUpdate,
@@ -24,7 +25,7 @@ enum class DefenderOperation {
 /// What a finished MpCmdRun.exe run means. A scan's exit code 2 is its own outcome, never a
 /// generic failure and never "clean": Microsoft documents it as malware that was not remediated
 /// or needs user action, or scanning errors.
-enum class DefenderOutcome {
+enum class DefenderOutcome : std::uint8_t {
     Clean,
     ThreatsNeedAttention,
     SignaturesUpdated,

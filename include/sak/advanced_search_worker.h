@@ -91,7 +91,7 @@ public:
                                                    unsigned int root_drive_type);
 
     /// @brief Outcome of one bounded overlapped read window over a network share.
-    enum class NetworkReadStep {
+    enum class NetworkReadStep : std::uint8_t {
         Complete,   ///< The full window landed; keep reading.
         EndOfFile,  ///< Fewer bytes than asked for arrived, so the file ended
                     ///< here. Whatever DID arrive is real and must be kept.

@@ -1,0 +1,149 @@
+name: Lane lint-hand (batch proof)
+
+# Only on the pushed snapshot of this lane, never in a lane commit: the full clang-tidy ratchet,
+# which lowers the baseline to what still fires, the base build, and the lane's unit tests and
+# drills.
+
+on:
+  push:
+    branches: ['lane/lint-hand*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lane-lint-hand
+  cancel-in-progress: true
+
+env:
+  SAK_TEST_ALLOW_REAL_HARDWARE: '1'
+
+jobs:
+  tidy:
+    name: Full clang-tidy ratchet
+    if: ${{ false }}
+    runs-on: windows-2022
+    timeout-minutes: 330
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+      with:
+        llvm: 'true'
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_WEB_HOST=ON `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        exit $LASTEXITCODE
+    - name: clang-tidy ratchet (full, lowering the baseline)
+      shell: pwsh
+      run: |
+        python scripts/clang_tidy_ratchet.py --mode full --vs-build-dir build `
+          --jobs $env:NUMBER_OF_PROCESSORS --inventory build-tidy-ratchet/inventory.json `
+          --update-baseline
+        $ratchetExit = $LASTEXITCODE
+        "RATCHET EXIT: $ratchetExit"
+        git diff --stat
+        exit $ratchetExit
+    - name: Upload the inventory and the baseline
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: lane-tidy
+        path: |
+          build-tidy-ratchet/inventory.json
+          build-tidy-ratchet/clang-tidy-full.log
+          scripts/clang_tidy_baseline.txt
+        retention-days: 14
+        if-no-files-found: warn
+
+  base:
+    name: Build the base set
+    if: ${{ false }}
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        exit $LASTEXITCODE
+    - name: Build the base set
+      shell: pwsh
+      run: |
+        & scripts/plan_ci_build_shards.ps1 -BuildDir build -ShardCount 1 -ShardIndex 0 `
+          -LabelRegex '^(product|release-tooling|tooling|cert)$' -OutFile build/ci-base-plan.json
+        $base = @((Get-Content -Raw build/ci-base-plan.json | ConvertFrom-Json).base_targets) -join ';'
+        "Base set: $base"
+        msbuild build/SAK_Utility.sln /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 "/t:$base"
+        $buildExit = $LASTEXITCODE
+        "BUILD EXIT: $buildExit"
+        exit $buildExit
+
+  drills:
+    name: Unit tests and drills ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0]
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        exit $LASTEXITCODE
+    - name: Match a stock standard-user environment
+      shell: pwsh
+      run: |
+        Set-ItemProperty -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock `
+          -Name AllowDevelopmentWithoutDevLicense -Value 0 -Type DWord
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $env:GITHUB_WORKSPACE /grant "*${sid}:(OI)(CI)F" /T /C /Q
+        exit $LASTEXITCODE
+    - name: Tests and drills
+      shell: pwsh
+      run: |
+        python .github/lane/drill.py .github/lane/drills.json ${{ matrix.part }} 1
+        exit $LASTEXITCODE
+    - name: Upload the logs
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: lane-drill-logs-${{ matrix.part }}
+        path: lane-logs/
+        retention-days: 14
+        if-no-files-found: warn

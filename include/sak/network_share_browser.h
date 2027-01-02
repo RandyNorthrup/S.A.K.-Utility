@@ -91,7 +91,7 @@ private:
     /// Manager headers out of this public header.
     // NOLINTBEGIN(google-runtime-int) ; NetShareEnum's DWORD; no windows.h here
     void appendSharesFromBuffer(const void* share_info_buffer,
-                                unsigned long entriesRead,
+                                unsigned long entries_read,
                                 const QString& display_host,
                                 bool test_access,
                                 QVector<NetworkShareInfo>& shares);

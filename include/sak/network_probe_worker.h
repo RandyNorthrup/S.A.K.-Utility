@@ -15,6 +15,8 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
+
 namespace sak {
 
 /// Wraps ONE blocking network-probe engine call -- ConnectivityTester::ping /
@@ -36,7 +38,7 @@ class NetworkProbeWorker : public WorkerBase {
     Q_OBJECT
 
 public:
-    enum class Kind {
+    enum class Kind : std::uint8_t {
         Ping,
         Traceroute,
         PortScan,

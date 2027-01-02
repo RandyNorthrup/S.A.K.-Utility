@@ -44,6 +44,7 @@
 #include <QByteArray>
 #include <QString>
 
+#include <cstdint>
 #include <expected>
 #include <functional>
 
@@ -55,7 +56,7 @@ inline constexpr int kBackupDefaultCompressionLevel = 6;
 
 /// Read/write granularity. Large enough to keep syscall overhead off a multi-gigabyte
 /// copy, small enough that cancellation is observed promptly.
-inline constexpr int kBackupCodecChunkBytes = 1 << 20;  // 1 MiB
+inline constexpr int kBackupCodecChunkBytes = 1024 * 1024;  // 1 MiB
 
 struct BackupCodecOptions {
     bool compress{false};
@@ -116,7 +117,7 @@ struct BackupCodecResult {
 [[nodiscard]] auto backupFileOriginalSize(const QString& source_path, const QString& password)
     -> std::expected<qint64, error_code>;
 
-enum class BackupContainerKind {
+enum class BackupContainerKind : std::uint8_t {
     None,       ///< A verbatim copy: no container, restore by plain copy.
     Plain,      ///< Container without encryption (compressed only).
     Encrypted,  ///< Container whose payload needs a password.

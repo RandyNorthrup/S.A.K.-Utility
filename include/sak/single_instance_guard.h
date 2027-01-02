@@ -10,6 +10,7 @@
 #include <QString>
 
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <memory>
 
@@ -40,7 +41,7 @@ class SingleInstanceGuard final : public QObject {
     Q_OBJECT
 
 public:
-    enum class Role {
+    enum class Role : std::uint8_t {
         Primary,    ///< This process is the instance for its data folder.
         Secondary,  ///< Another process already is; ask it to come forward and exit.
     };

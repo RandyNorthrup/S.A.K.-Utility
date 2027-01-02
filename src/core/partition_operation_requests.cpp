@@ -29,7 +29,7 @@ constexpr uint64_t kMegabyte = 1024ULL * 1024ULL;
 // The first megabyte of a disk holds its partition table.
 constexpr uint64_t kFirstPartitionOffsetBytes = kMegabyte;
 
-const QString kBasicDataGptType = QStringLiteral("{EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}");
+constexpr QLatin1StringView kBasicDataGptType{"{EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}"};
 
 uint64_t saturatingSum(uint64_t left, uint64_t right) {
     return left > std::numeric_limits<uint64_t>::max() - right
@@ -78,7 +78,7 @@ QJsonObject quickPartitionCreatePayload(const QJsonObject& options,
         options.value(QStringLiteral("full_format")).toBool(false);
     const QString scheme = options.value(QStringLiteral("partition_scheme")).toString();
     if (scheme == QStringLiteral("GPT")) {
-        payload[QStringLiteral("gpt_type")] = kBasicDataGptType;
+        payload.insert(QStringLiteral("gpt_type"), QString(kBasicDataGptType));
     } else if (scheme == QStringLiteral("MBR")) {
         const bool fat32 = payload.value(QStringLiteral("file_system"))
                                .toString()

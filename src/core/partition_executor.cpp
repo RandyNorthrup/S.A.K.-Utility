@@ -273,7 +273,7 @@ PartitionExecutionResult PartitionExecutor::execute(const QVector<PartitionOpera
         }
 
         const auto& operation = operations.at(i);
-        Q_EMIT progressUpdated(static_cast<int>((i * kPercentMax) / operations.size()),
+        Q_EMIT progressUpdated(static_cast<int>((qsizetype{i} * kPercentMax) / operations.size()),
                                operation.summary);
         const auto step = executeOperation(operation, dry_run, use_elevation);
         result.steps.append(step);

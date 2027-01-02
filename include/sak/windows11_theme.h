@@ -10,6 +10,8 @@
 #include <QString>
 #include <Qt>
 
+#include <cstdint>
+
 namespace sak::ui {
 
 /// @brief The color a selected row takes in every item view of the current theme: the accent
@@ -17,14 +19,14 @@ namespace sak::ui {
 [[nodiscard]] QString itemSelectionColor();
 
 /// @brief Supported app color themes.
-enum class AppThemeMode {
+enum class AppThemeMode : std::uint8_t {
     Light,
     Dark,
 };
 
 /// @brief The one saved theme setting (ConfigManager "ui/theme"). System follows the Windows app
 ///        theme while the app runs.
-enum class ThemePreference {
+enum class ThemePreference : std::uint8_t {
     System,
     Light,
     Dark,

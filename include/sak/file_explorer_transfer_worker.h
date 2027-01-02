@@ -16,6 +16,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
+
 namespace sak {
 
 /// One resolved transfer leg. Collisions are resolved on the GUI thread
@@ -164,7 +166,7 @@ private:
 
 /// What one worker run does with its items (Files FileOperationType routing:
 /// Delete and Recycle post the Delete-family cards and walk no bytes).
-enum class FileExplorerTransferKind {
+enum class FileExplorerTransferKind : std::uint8_t {
     Transfer,
     Delete,
     Recycle,

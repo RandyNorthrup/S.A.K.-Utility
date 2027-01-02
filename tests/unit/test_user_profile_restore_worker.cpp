@@ -1608,7 +1608,7 @@ void UserProfileRestoreWorkerTests::unknownMergeModeFailsClosed() {
         sak::FolderType::Documents, QStringLiteral("Documents"), QStringLiteral("Documents"), 7, 1);
     auto manifest = buildManifest(QStringLiteral("UmmUser"), {folder});
     auto mapping = makeMapping(QStringLiteral("UmmUser"));
-    mapping.mode = static_cast<sak::MergeMode>(999);  // out of range
+    mapping.mode = static_cast<sak::MergeMode>(99);  // out of range
 
     sak::UserProfileRestoreWorker worker;
     QSignalSpy completeSpy(&worker, &sak::UserProfileRestoreWorker::restoreComplete);

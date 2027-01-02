@@ -266,7 +266,7 @@ static_assert(sizeof(kHfsLowerCaseTable) / sizeof(kHfsLowerCaseTable[0]) == 2816
     uint16_t folded = 0;
     while (*index < length && folded == 0) {
         folded = units[(*index)++];
-        const uint16_t page = kHfsLowerCaseTable[folded >> 8];
+        const uint16_t page = kHfsLowerCaseTable[folded >> 8U];
         if (page != 0) {
             folded = kHfsLowerCaseTable[page + (folded & kHfsCaseFoldPageOffsetMask)];
         }

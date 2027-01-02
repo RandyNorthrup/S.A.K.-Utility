@@ -11,6 +11,7 @@
 #include "sak/keep_awake.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
+#include "sak/reproducible_random.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -27,6 +28,7 @@
 #include <limits>
 #include <numeric>
 #include <random>
+#include <utility>
 #include <vector>
 
 #ifndef NOMINMAX
@@ -206,7 +208,7 @@ HANDLE openBenchmarkFileForOverwrite(const std::wstring& path) {
 }
 
 void fillRandomWriteBuffer(const AlignedBuffer& buffer) {
-    std::mt19937 fill_rng(kRandomWriteFillSeed);
+    auto fill_rng = reproducibleEngine<std::mt19937>(kRandomWriteFillSeed);
     auto* data32 = reinterpret_cast<uint32_t*>(buffer.data());
     for (size_t i = 0; i < buffer.size() / sizeof(uint32_t); ++i) {
         data32[i] = fill_rng();
@@ -260,7 +262,8 @@ void recordLatencySample(std::vector<double>& latencies, uint64_t samples_seen, 
     }
     // thread_local: each benchmark worker runs its I/O loop on its own thread, so this RNG is
     // never shared between concurrent runs.
-    static thread_local std::mt19937_64 reservoir_rng(kLatencyReservoirSeed);
+    static thread_local auto reservoir_rng =
+        reproducibleEngine<std::mt19937_64>(kLatencyReservoirSeed);
     std::uniform_int_distribution<uint64_t> slot(0, samples_seen);
     const uint64_t index = slot(reservoir_rng);
     if (index < kLatencySampleReserve) {
@@ -282,7 +285,7 @@ bool fillTestFileWithRandom(HANDLE h,
         return false;
     }
 
-    std::mt19937 rng(kCreateFileSeed);
+    auto rng = reproducibleEngine<std::mt19937>(kCreateFileSeed);
     auto* data32 = reinterpret_cast<uint32_t*>(buf.data());
     const size_t count32 = buf.size() / sizeof(uint32_t);
     for (size_t i = 0; i < count32; ++i) {
@@ -482,7 +485,7 @@ auto DiskBenchmarkWorker::validateDriveAndSpace() -> std::expected<void, sak::er
     }
     const uint64_t required = m_config.test_file_size_mb * static_cast<uint64_t>(sak::kBytesPerMB);
     const qint64 available = storage.bytesAvailable();
-    if (available < 0 || static_cast<uint64_t>(available) < required) {
+    if (available < 0 || std::cmp_less(available, required)) {
         logError("Disk benchmark: insufficient free space ({} bytes available, {} required)",
                  available,
                  required);
@@ -874,7 +877,7 @@ auto DiskBenchmarkWorker::runSequentialWrite() -> std::expected<void, sak::error
     }
 
     // Fill buffer with data
-    std::mt19937 rng(kSequentialWriteSeed);
+    auto rng = reproducibleEngine<std::mt19937>(kSequentialWriteSeed);
     auto* data32 = reinterpret_cast<uint32_t*>(buf.data());
     const size_t count32 = buf.size() / sizeof(uint32_t);
     for (size_t i = 0; i < count32; ++i) {
@@ -1065,7 +1068,7 @@ double DiskBenchmarkWorker::runRandom4KReadLoop(void* file_handle,
                                                 uint8_t* buf_data,
                                                 const RandomIoLoopConfig& config,
                                                 RandomIoStats& stats) {
-    std::mt19937_64 rng(kRandomReadOffsetSeed);
+    auto rng = reproducibleEngine<std::mt19937_64>(kRandomReadOffsetSeed);
     std::uniform_int_distribution<uint64_t> offset_dist(0, config.max_offset / m_rand_block_bytes);
 
     QElapsedTimer total_timer;
@@ -1137,7 +1140,7 @@ double DiskBenchmarkWorker::runRandom4KWriteLoop(void* file_handle,
                                                  const uint8_t* buf_data,
                                                  const RandomIoLoopConfig& config,
                                                  RandomIoStats& stats) {
-    std::mt19937_64 rng(kRandomWriteOffsetSeed);
+    auto rng = reproducibleEngine<std::mt19937_64>(kRandomWriteOffsetSeed);
     std::uniform_int_distribution<uint64_t> offset_dist(0, config.max_offset / m_rand_block_bytes);
 
     QElapsedTimer total_timer;

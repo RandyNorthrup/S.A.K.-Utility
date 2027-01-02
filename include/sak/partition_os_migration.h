@@ -44,7 +44,7 @@ inline constexpr uint64_t kOsMigrationSpareShareDivisor = 2;
 /// Lost to rounding where the first partition and Windows start.
 inline constexpr uint64_t kOsMigrationPlacementSlackBytes = 2ULL * kOsMigrationAlignmentBytes;
 
-enum class OsMigrationPartitionKind {
+enum class OsMigrationPartitionKind : std::uint8_t {
     System,    ///< EFI System Partition, or the active partition of an MBR disk
     Reserved,  ///< Microsoft Reserved: no file system
     Windows,   ///< the partition Windows runs from
@@ -54,7 +54,7 @@ enum class OsMigrationPartitionKind {
 };
 
 /// How Windows' own volume reaches the target.
-enum class OsMigrationRoute {
+enum class OsMigrationRoute : std::uint8_t {
     /// The target's partition is at least as large: the volume's used blocks are copied from its
     /// snapshot, and the file system is then extended into any extra room.
     Blocks,

@@ -28,8 +28,8 @@ constexpr int kRunStateSchemaVersion = 1;
 // A run-state snapshot is a small JSON object (phase/agent/tool counts plus a pending
 // gate). Cap the on-disk size before readAll so a corrupt or hostile oversized
 // run_state.json cannot drive an unbounded allocation; fail closed above the cap.
-constexpr qint64 kMaxRunStateBytes = 16 * 1024 * 1024;  // 16 MiB
-constexpr qint64 kRunStateReadChunkBytes = 64 * 1024;
+constexpr qint64 kMaxRunStateBytes = 16LL * 1024 * 1024;  // 16 MiB
+constexpr qint64 kRunStateReadChunkBytes = 64LL * 1024;
 
 // Record a failure reason only when the caller asked for one. Folding the pending-pointer
 // guard in here keeps each failure path a single statement instead of its own branch, so a

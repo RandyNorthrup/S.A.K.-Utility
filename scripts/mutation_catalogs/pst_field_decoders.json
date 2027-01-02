@@ -55,8 +55,8 @@
     {
       "id": "buildtccell-cell-existence-inverted",
       "file": "src/core/pst_parser.cpp",
-      "find": "cell_exists = (((static_cast<uint8_t>(row_data[ceb_byte]) >> ceb_bit) & 1) != 0);",
-      "replace": "cell_exists = (((static_cast<uint8_t>(row_data[ceb_byte]) >> ceb_bit) & 1) == 0);",
+      "find": "cell_exists = ((existence_bits >> static_cast<uint32_t>(ceb_bit)) & 1U) != 0;",
+      "replace": "cell_exists = ((existence_bits >> static_cast<uint32_t>(ceb_bit)) & 1U) == 0;",
       "expect": "killed",
       "why": "the Cell Existence Block bit is 1 for a present cell; inverting the test marks the live Subject cell absent so it is never read and prop.display_value stays empty. hnidCellTcFixtureResolvesHeapValue asserts items->first().subject == QStringLiteral(\"HI\"), which then reads empty."
     },

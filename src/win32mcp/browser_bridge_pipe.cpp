@@ -289,7 +289,7 @@ bool writeFrame(HANDLE pipe, const QJsonObject& message, IoDeadline deadline) {
     return pipeWriteAll(pipe, frame.constData(), static_cast<DWORD>(frame.size()), deadline);
 }
 
-enum class ConnectResult {
+enum class ConnectResult : std::uint8_t {
     Connected,
     Shutdown,
     Error
@@ -306,11 +306,12 @@ ConnectResult waitForConnection(HANDLE pipe, HANDLE shutdown_event) {
         return ConnectResult::Error;
     }
     ConnectResult result = ConnectResult::Error;
-    if (ConnectNamedPipe(pipe, &overlapped) != FALSE) {
-        result = ConnectResult::Connected;  // rare immediate completion
-    } else if (GetLastError() == ERROR_PIPE_CONNECTED) {
-        result = ConnectResult::Connected;  // a client connected before we armed
-    } else if (GetLastError() == ERROR_IO_PENDING) {
+    const bool completed = ConnectNamedPipe(pipe, &overlapped) != FALSE;
+    const DWORD connect_error = completed ? ERROR_SUCCESS : GetLastError();
+    // Connected already: a rare immediate completion, or a client that connected before we armed.
+    if (completed || connect_error == ERROR_PIPE_CONNECTED) {
+        result = ConnectResult::Connected;
+    } else if (connect_error == ERROR_IO_PENDING) {
         const HANDLE waits[2] = {overlapped.hEvent, shutdown_event};
         const DWORD which = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
         if (which == WAIT_OBJECT_0) {

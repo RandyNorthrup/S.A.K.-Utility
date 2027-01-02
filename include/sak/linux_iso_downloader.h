@@ -28,6 +28,7 @@
 #include <QString>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -36,7 +37,7 @@ class LinuxISODownloader : public QObject {
 
 public:
     /// Download pipeline phase
-    enum class Phase {
+    enum class Phase : std::uint8_t {
         Idle,               ///< No download in progress
         ResolvingVersion,   ///< Finding the current release and proving its checksum
         Downloading,        ///< aria2c is downloading the image

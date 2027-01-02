@@ -473,8 +473,8 @@ void CheckDiskErrorsAction::executeRunVolumeScan(const QVector<QChar>& drives,
         }
         const QChar& drive = drives[i];
 
-        const int progress = static_cast<int>(kDriveScanProgressStart +
-                                              ((i * kDriveScanProgressSpan) / drives.count()));
+        const int progress = static_cast<int>(
+            kDriveScanProgressStart + ((qsizetype{i} * kDriveScanProgressSpan) / drives.count()));
         Q_EMIT executionProgress(QString("Scanning drive %1: for errors...").arg(drive), progress);
 
         const QString ps_cmd = buildScanVolumeScript(drive);

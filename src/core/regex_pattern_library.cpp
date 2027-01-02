@@ -49,7 +49,7 @@ bool customEntryAccepted(const RegexPatternInfo& info,
     if (info.pattern.size() > kMaxPatternLength) {
         logWarning("RegexPatternLibrary: skipping custom pattern '{}' whose length {} exceeds {}",
                    info.key.toStdString(),
-                   static_cast<long long>(info.pattern.size()),
+                   info.pattern.size(),
                    kMaxPatternLength);
         return false;
     }
@@ -180,7 +180,7 @@ void RegexPatternLibrary::addCustomPattern(const QString& key,
     // loadCustomPatterns() enforces on a persisted file).
     if (pattern.size() > kMaxPatternLength) {
         logWarning("RegexPatternLibrary: pattern length {} exceeds cap {}, rejected",
-                   static_cast<long long>(pattern.size()),
+                   pattern.size(),
                    kMaxPatternLength);
         return;
     }
@@ -257,7 +257,7 @@ void RegexPatternLibrary::updateCustomPattern(const QString& key,
     // must also survive the loadCustomPatterns() length cap on the next start).
     if (pattern.size() > kMaxPatternLength) {
         logWarning("RegexPatternLibrary: updated pattern length {} exceeds cap {}, rejected",
-                   static_cast<long long>(pattern.size()),
+                   pattern.size(),
                    kMaxPatternLength);
         return;
     }
@@ -378,7 +378,7 @@ std::optional<QJsonArray> readPersistedCustomPatterns(const QString& storage_fil
     if (file_size < 0 || file_size > kMaxCustomPatternsBytes) {
         logWarning("RegexPatternLibrary: '{}' size {} is out of bounds; not loaded",
                    storage_file.toStdString(),
-                   static_cast<long long>(file_size));
+                   file_size);
         return std::nullopt;
     }
 

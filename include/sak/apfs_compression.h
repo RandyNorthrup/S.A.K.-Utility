@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace sak {
 
@@ -128,9 +129,9 @@ inline constexpr uint64_t kApfsInodeHasUncompressedSize = 0x00'04'00'00;
     if (payload.isEmpty()) {
         return std::nullopt;
     }
-    if ((static_cast<uint8_t>(payload.at(0)) & 0x0F) == 0x0F) {
+    if ((static_cast<uint8_t>(payload.at(0)) & 0x0FU) == 0x0FU) {
         const QByteArray stored = payload.mid(1);
-        if (static_cast<uint64_t>(stored.size()) != expectedBytes) {
+        if (std::cmp_not_equal(stored.size(), expectedBytes)) {
             return std::nullopt;
         }
         return stored;
@@ -189,7 +190,7 @@ struct ApfsDecmpfsHeader {
     case kApfsCompressPlainAttr:
         // Plain inline: a single stored byte prefix then the literal bytes.
         if (payload.isEmpty() ||
-            static_cast<uint64_t>(payload.size() - 1) != header->uncompressed_size) {
+            std::cmp_not_equal(payload.size() - 1, header->uncompressed_size)) {
             return std::nullopt;
         }
         return payload.mid(1);

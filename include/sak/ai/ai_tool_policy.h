@@ -5,9 +5,11 @@
 
 #include <QString>
 
+#include <cstdint>
+
 namespace sak::ai {
 
-enum class AiToolPolicy {
+enum class AiToolPolicy : std::uint8_t {
     NoLocalExecution,
     ReadOnlyPc,
     PackageToolsOnly,

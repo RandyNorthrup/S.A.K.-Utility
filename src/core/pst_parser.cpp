@@ -235,13 +235,13 @@ static constexpr int kTcHeaderRowsHnidOffset = 14;
 static constexpr int kLegacyMetadataSize = 4;
 static constexpr int kBitPackingBitsPerByte = 8;
 static constexpr int kBitPackingHighBitIndex = 7;
-static constexpr int kHidIndexShift = 5;
-static constexpr int kHidIndexMask4k = 0x3FFF;
-static constexpr int kHidIndexMaskLegacy = 0x7FF;
-static constexpr int kHidBlockIndexShift4k = 19;
-static constexpr int kHidBlockIndexShiftLegacy = 16;
-static constexpr int kHidBlockIndexMask4k = 0x1FFF;
-static constexpr int kHidBlockIndexMaskLegacy = 0xFFFF;
+static constexpr uint32_t kHidIndexShift = 5;
+static constexpr uint32_t kHidIndexMask4k = 0x3FFF;
+static constexpr uint32_t kHidIndexMaskLegacy = 0x7FF;
+static constexpr uint32_t kHidBlockIndexShift4k = 19;
+static constexpr uint32_t kHidBlockIndexShiftLegacy = 16;
+static constexpr uint32_t kHidBlockIndexMask4k = 0x1FFF;
+static constexpr uint32_t kHidBlockIndexMaskLegacy = 0xFFFF;
 static constexpr int kResolvedRecipientPartCount = 2;
 static constexpr int kBthRowIdValueOffset = 4;
 
@@ -277,10 +277,10 @@ static constexpr int kBlockAlignment = 64;
 
 /// Bits shifted out of the CRC register per input byte, and the low-byte mask that
 /// indexes the CRC lookup table (MS-PST reflected CRC-32 update step).
-static constexpr int kBitsPerByte = 8;
+static constexpr uint32_t kBitsPerByte = 8;
 static constexpr uint32_t kByteMask = 0xFFu;
 /// WORD size (bits) and mask used by MS-PST ComputeSig to fold a 32-bit value.
-static constexpr int kBitsPerWord = 16;
+static constexpr uint32_t kBitsPerWord = 16;
 static constexpr uint32_t kWordMask = 0xFFFFu;
 
 // MS-PST 2.2.2.7.1 / 2.2.2.8.1: 32-bit "weak" CRC. Standard reflected CRC-32
@@ -295,7 +295,7 @@ static bool msPstWeakCrc(const QByteArray& data, int offset, int len, uint32_t& 
         for (uint32_t i = 0; i < 256; ++i) {
             uint32_t c = i;
             for (int bit = 0; bit < 8; ++bit) {
-                c = (c & 1u) ? ((c >> 1) ^ 0xED'B8'83'20u) : (c >> 1);
+                c = (c & 1u) ? ((c >> 1u) ^ 0xED'B8'83'20u) : (c >> 1u);
             }
             table[i] = c;
         }
@@ -700,7 +700,7 @@ static const QHash<uint16_t, SummarySetter>& summarySetters() {
         {sak::email::kPropIdMessageFlags,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
              item.message_flags = col.display_value.toUInt();
-             item.is_read = (item.message_flags & 0x01) != 0;
+             item.is_read = (item.message_flags & 0x01U) != 0;
              constexpr uint32_t kMsgFlagHasAttach = 0x10;
              if ((item.message_flags & kMsgFlagHasAttach) != 0) {
                  item.has_attachments = true;
@@ -2687,7 +2687,8 @@ sak::MapiProperty PstParser::buildTcCell(const QByteArray& row_data,
     const int ceb_byte = row_view.ceb_off + (col.i_bit / kBitPackingBitsPerByte);
     const int ceb_bit = kBitPackingHighBitIndex - (col.i_bit % kBitPackingBitsPerByte);
     if (ceb_byte < row_view.row_off + row_view.row_size) {
-        cell_exists = (((static_cast<uint8_t>(row_data[ceb_byte]) >> ceb_bit) & 1) != 0);
+        const uint32_t existence_bits = static_cast<uint8_t>(row_data.at(ceb_byte));
+        cell_exists = ((existence_bits >> static_cast<uint32_t>(ceb_bit)) & 1U) != 0;
     }
 
     // Bound the cell against THIS row's end (row_off + row_size), not the whole matrix buffer:

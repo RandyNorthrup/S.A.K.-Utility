@@ -50,10 +50,10 @@ file_hasher::file_hasher(hash_algorithm algorithm, std::size_t chunk_size) noexc
     // contract in every configuration; an assert would abort a Debug build on the
     // exact input Release accepts, which is the behavior the test pins down.
     //
-    // An over-large chunk_size is clamped to MAX_CHUNK_SIZE so file.read() can never be
+    // An over-large chunk_size is clamped to kMaxChunkSize so file.read() can never be
     // handed a value that narrows when converted to qint64 or allocates an outsized buffer.
     : m_algorithm(algorithm)
-    , m_chunk_size(chunk_size == 0 ? DEFAULT_CHUNK_SIZE : std::min(chunk_size, MAX_CHUNK_SIZE)) {}
+    , m_chunk_size(chunk_size == 0 ? kDefaultChunkSize : std::min(chunk_size, kMaxChunkSize)) {}
 
 auto file_hasher::calculateHash(const std::filesystem::path& file_path,
                                 hash_progress_callback progress,
@@ -141,7 +141,7 @@ auto file_hasher::calculateMd5(const std::filesystem::path& file_path,
     // file_path is not asserted: an empty path fails the QFile open below and is
     // reported. m_chunk_size stays asserted because it is an invariant this
     // class guarantees - the constructor coerces any non-positive value to
-    // DEFAULT_CHUNK_SIZE, so a zero here would mean the object is corrupt.
+    // kDefaultChunkSize, so a zero here would mean the object is corrupt.
     Q_ASSERT_X(m_chunk_size > 0, "calculateMd5", "chunk_size must be positive");
 
     try {

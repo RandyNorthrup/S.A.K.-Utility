@@ -14,6 +14,7 @@
 #include <QStringList>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -53,7 +54,7 @@ public:
     ~WindowsUSBCreator();
 
     /// @brief How a bounded wait for Windows to surface a new partition/volume ended.
-    enum class VolumeWaitOutcome {
+    enum class VolumeWaitOutcome : std::uint8_t {
         Ready,      ///< The probe reported the volume present
         TimedOut,   ///< The deadline passed first; the caller fails closed
         Cancelled,  ///< The user canceled while waiting
@@ -100,7 +101,7 @@ public:
     [[nodiscard]] static bool isSafeBundledExecutable(const QString& path, const QString& appDir);
 
     /// @brief Whether an image holds a Windows install image, the file this writer needs.
-    enum class InstallImageCheck {
+    enum class InstallImageCheck : std::uint8_t {
         Found,     ///< sources\\install.wim, .esd or .swm is inside: this writer can make media.
         NotFound,  ///< It is not there, or the file is not an archive 7z can list.
         Failed,    ///< 7z could not be run, so nothing is known about the image.

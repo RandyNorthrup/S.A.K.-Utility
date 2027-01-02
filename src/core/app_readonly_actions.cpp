@@ -426,7 +426,7 @@ QJsonObject serializePartition(const PartitionInfoEx& part) {
                     {QStringLiteral("is_read_only"), part.is_read_only},
                     {QStringLiteral("volume_lookup_failed"), part.volume_lookup_failed},
                     {QStringLiteral("volume_lookup_error"), part.volume_lookup_error}};
-    if (part.hasVolume()) {
+    if (part.volume) {
         obj.insert(QStringLiteral("volume"), serializeVolume(*part.volume));
     }
     return obj;
@@ -4078,15 +4078,15 @@ QString fwProtocolToString(FirewallRule::Protocol p) {
     return QStringLiteral("Other");
 }
 
-QJsonArray fwProfilesToJson(int profiles) {
+QJsonArray fwProfilesToJson(const FirewallRule& rule) {
     QJsonArray out;
-    if ((profiles & static_cast<int>(FirewallRule::Profile::Domain)) != 0) {
+    if (rule.appliesTo(FirewallRule::Profile::Domain)) {
         out.append(QStringLiteral("Domain"));
     }
-    if ((profiles & static_cast<int>(FirewallRule::Profile::Private)) != 0) {
+    if (rule.appliesTo(FirewallRule::Profile::Private)) {
         out.append(QStringLiteral("Private"));
     }
-    if ((profiles & static_cast<int>(FirewallRule::Profile::Public)) != 0) {
+    if (rule.appliesTo(FirewallRule::Profile::Public)) {
         out.append(QStringLiteral("Public"));
     }
     return out;
@@ -4117,7 +4117,7 @@ QJsonObject serializeFirewallRule(const FirewallRule& rule) {
                        {QStringLiteral("remote_addresses"), clampLine(rule.remoteAddresses)},
                        {QStringLiteral("application_path"), clampLine(rule.applicationPath)},
                        {QStringLiteral("service_name"), clampLine(rule.serviceName)},
-                       {QStringLiteral("profiles"), fwProfilesToJson(rule.profiles)},
+                       {QStringLiteral("profiles"), fwProfilesToJson(rule)},
                        {QStringLiteral("grouping"), clampLine(rule.grouping)}};
 }
 

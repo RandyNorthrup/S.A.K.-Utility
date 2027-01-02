@@ -30,7 +30,7 @@ namespace sak::mbox {
 inline constexpr int kQuotedPrintableHexDigitCount = 2;
 inline constexpr int kQuotedPrintableFirstHexOffset = 1;
 inline constexpr int kQuotedPrintableSecondHexOffset = 2;
-inline constexpr int kQuotedPrintableNibbleShift = 4;
+inline constexpr unsigned int kQuotedPrintableNibbleShift = 4;
 
 /// Decode quoted-printable data. A malformed "=" sequence (too short, non-hex, or a soft
 /// line break) is passed through or skipped exactly as before, so this never fails; the
@@ -61,8 +61,8 @@ inline constexpr int kQuotedPrintableNibbleShift = 4;
         // Hex-encoded byte.
         bool ok_first = false;
         bool ok_second = false;
-        const int val1 = QByteArray(1, hex1).toInt(&ok_first, sak::kHexBase);
-        const int val2 = QByteArray(1, hex2).toInt(&ok_second, sak::kHexBase);
+        const uint val1 = QByteArray(1, hex1).toUInt(&ok_first, sak::kHexBase);
+        const uint val2 = QByteArray(1, hex2).toUInt(&ok_second, sak::kHexBase);
         if (ok_first && ok_second) {
             result.append(static_cast<char>((val1 << kQuotedPrintableNibbleShift) | val2));
             idx += kQuotedPrintableHexDigitCount;

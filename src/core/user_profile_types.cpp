@@ -27,7 +27,7 @@ QStringList arrayToStringList(const QJsonArray& arr) {
     return list;
 }
 // Streaming read size for directory-tree hashing (B7-13).
-constexpr qint64 kDirHashChunkBytes = 64 * 1024;
+constexpr qint64 kDirHashChunkBytes = 64LL * 1024;
 
 // The groups behind the Smart Filters page's tick boxes. Everything else in the default lists
 // always applies.
@@ -673,11 +673,12 @@ QString EthernetConfigInfo::prefixLengthToSubnetMask(int prefixLength) {
     }
     // The top `prefixLength` bits set. Shifting a 32-bit value by 32 is undefined behavior, so
     // the all-zero (prefix 0) mask is produced explicitly rather than via ~0u << 32.
-    const quint32 mask = (prefixLength == 0) ? 0u : (~0u << (kIpv4BitCount - prefixLength));
+    const quint32 mask =
+        (prefixLength == 0) ? 0u : (~0u << static_cast<quint32>(kIpv4BitCount - prefixLength));
     QStringList octets;
     octets.reserve(kOctetCount);
     for (int i = kOctetCount - 1; i >= 0; --i) {
-        octets << QString::number((mask >> (i * kBitsPerOctet)) & kOctetMask);
+        octets << QString::number((mask >> static_cast<quint32>(i * kBitsPerOctet)) & kOctetMask);
     }
     return octets.join(QLatin1Char('.'));
 }

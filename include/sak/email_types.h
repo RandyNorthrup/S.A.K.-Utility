@@ -93,7 +93,7 @@ enum class EmailItemType {
 };
 
 /// @brief Export format for the export worker
-enum class ExportFormat {
+enum class ExportFormat : std::uint8_t {
     Eml,             ///< RFC 5322 MIME .eml files
     Html,            ///< Styled .html email files
     Text,            ///< Plain .txt email files
@@ -219,7 +219,7 @@ struct PstTimeZone {
 };
 
 /// @brief How a calendar item's repeat pattern was read
-enum class RecurrenceState {
+enum class RecurrenceState : std::uint8_t {
     None,        ///< It does not repeat
     Readable,    ///< rrule states the pattern exactly
     Unreadable,  ///< It repeats, and the pattern could not be read
@@ -486,7 +486,7 @@ struct EmailExportResult {
 // ============================================================================
 
 /// @brief Email client type
-enum class EmailClientType {
+enum class EmailClientType : std::uint8_t {
     Outlook,
     Thunderbird,
     WindowsMail,

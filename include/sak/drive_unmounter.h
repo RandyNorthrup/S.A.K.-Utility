@@ -10,6 +10,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <functional>
 
 #include <windows.h>
@@ -177,7 +178,7 @@ public:
         std::function<bool()> set_offline;
         std::function<void()> release_locks;
     };
-    enum class UnmountOutcome {
+    enum class UnmountOutcome : std::uint8_t {
         Prepared,
         EnumerationFailed,
         LockFailed,

@@ -10,13 +10,14 @@
 #include <QStringList>
 #include <QVector>
 
+#include <cstdint>
 #include <optional>
 
 namespace sak {
 
 /// Something a step's script creates and removes again itself, which a killed script leaves
 /// behind: a cancel or a close kills the script's whole process tree, and its finally never runs.
-enum class StopLeftoverKind {
+enum class StopLeftoverKind : std::uint8_t {
     ShadowCopy,    ///< A VSS shadow copy the backup helper made, by its ID ("{GUID}").
     ShadowLink,    ///< The drive letter robocopy reads that copy through, as letter=device.
     CipherFolder,  ///< cipher.exe /w's EFSTMPWP folder, by the letter of the volume it is on.

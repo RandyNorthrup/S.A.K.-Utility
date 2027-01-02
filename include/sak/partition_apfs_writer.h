@@ -25,7 +25,7 @@ namespace sak {
 
 inline constexpr uint32_t kSupportedApfsBlockSizeBytes = 4096;
 
-enum class PartitionApfsWriteOperation {
+enum class PartitionApfsWriteOperation : std::uint8_t {
     CreateDirectory,
     DeleteDirectory,
     CreateFile,

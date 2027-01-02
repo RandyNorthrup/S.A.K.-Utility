@@ -177,7 +177,11 @@ void FileExplorerGroupProxyModel::beginSourceReset() {
 }
 
 void FileExplorerGroupProxyModel::endSourceReset() {
-    if (m_reset_depth > 0 && --m_reset_depth == 0) {
+    if (m_reset_depth <= 0) {
+        return;
+    }
+    --m_reset_depth;
+    if (m_reset_depth == 0) {
         rebuildGroups();
         endResetModel();
     }

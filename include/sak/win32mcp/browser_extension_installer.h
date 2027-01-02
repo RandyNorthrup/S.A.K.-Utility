@@ -4,6 +4,8 @@
 
 #include <QString>
 
+#include <cstdint>
+
 namespace sak::win32mcp {
 
 // The browser-control extension S.A.K. uses is chrome-control-mcp's, from the Chrome Web Store:
@@ -37,7 +39,7 @@ inline constexpr const char* kSakHostPolicyName = "sakHostEnabled";
 inline constexpr const char* kUnpackedExtensionFolderName = "browser-extension";
 
 // Result of state(): whether browser control is set up for Chrome on this user.
-enum class ExtensionInstallState {
+enum class ExtensionInstallState : std::uint8_t {
     NotInstalled,  // no native host registration, host policy or policy entry of S.A.K.'s
     Installed,     // the native host, the host policy, and the extension coming: S.A.K.'s policy
                    // entry, or a copy already in a Chrome profile (from the store, or by hand)

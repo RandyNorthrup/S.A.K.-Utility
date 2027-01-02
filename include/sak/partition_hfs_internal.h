@@ -15,7 +15,9 @@
 #include "sak/partition_hfs_core.h"
 #include "sak/partition_raw_device_io.h"
 
+#include <cstdint>
 #include <memory>
+#include <utility>
 
 namespace sak {
 namespace {
@@ -1114,7 +1116,7 @@ public:
     }
 
 private:
-    enum class HfsForkSelector {
+    enum class HfsForkSelector : std::uint8_t {
         Data,
         Resource
     };
@@ -1524,7 +1526,7 @@ private:
         grown.fork_data = fork;
         grown.fork_logical_size = fork.logical_size;
         grown.fork_total_blocks = fork.total_blocks;
-        grown.fork_extent_count = fork.extents.size();
+        grown.fork_extent_count = static_cast<int>(fork.extents.size());
         return grown;
     }
 
@@ -2576,7 +2578,7 @@ private:
                 return std::nullopt;
             }
             const QByteArray expected = host.read(static_cast<qsizetype>(chunk->size));
-            if (static_cast<uint64_t>(expected.size()) != chunk->size || expected != chunk->bytes) {
+            if (std::cmp_not_equal(expected.size(), chunk->size) || expected != chunk->bytes) {
                 blockers->append(QStringLiteral("HFS+ file create read-back failed"));
                 return std::nullopt;
             }
@@ -3988,7 +3990,7 @@ private:
                 QStringLiteral("HFS+ allocation bitmap did not mark file block allocated"));
             return false;
         }
-        byte->updated_value = static_cast<quint8>(byte->updated_value & ~mask);
+        byte->updated_value = static_cast<quint8>(byte->updated_value & ~quint32{mask});
         return true;
     }
 
@@ -4033,8 +4035,9 @@ private:
                                    "planning; refusing to write a stale value"));
                 return std::nullopt;
             }
-            const quint8 merged =
-                static_cast<quint8>((current & ~ownedMask) | (byte.updated_value & ownedMask));
+            const auto kept = static_cast<quint8>(current & ~quint32{ownedMask});
+            const auto planned = static_cast<quint8>(byte.updated_value & ownedMask);
+            const auto merged = static_cast<quint8>(kept | planned);
             if (merged == current) {
                 continue;
             }
@@ -4331,7 +4334,8 @@ private:
                 const auto rel = static_cast<qsizetype>(nodeNumber - base);
                 const qsizetype byteOffset = segment.map_offset + rel / kBitsPerByte;
                 const auto value = static_cast<quint8>(segment.node.at(byteOffset));
-                const auto mask = static_cast<quint8>(0x80U >> (rel % kBitsPerByte));
+                const auto mask =
+                    static_cast<quint8>(0x80U >> (static_cast<uint32_t>(rel) % kBitsPerByte));
                 return (value & mask) != 0;
             }
             base += seg_bits;
@@ -4359,7 +4363,8 @@ private:
                 const auto rel = static_cast<qsizetype>(nodeNumber - base);
                 const qsizetype byteOffset = segment.map_offset + rel / kBitsPerByte;
                 const auto value = static_cast<quint8>(segment.node.at(byteOffset));
-                const auto mask = static_cast<quint8>(0x80U >> (rel % kBitsPerByte));
+                const auto mask =
+                    static_cast<quint8>(0x80U >> (static_cast<uint32_t>(rel) % kBitsPerByte));
                 segment.node[byteOffset] =
                     static_cast<char>(set ? (value | mask) : (value & static_cast<quint8>(~mask)));
                 segment.dirty = true;
@@ -4452,7 +4457,7 @@ private:
             }
         }
         if (split < 1) {
-            split = records.size() / kHfsRootLeafSplitHalves;
+            split = static_cast<int>(records.size()) / kHfsRootLeafSplitHalves;
         }
         return std::max(1, std::min(split, static_cast<int>(records.size()) - 1));
     }
@@ -4754,7 +4759,7 @@ private:
                                                const QSet<QString>& removalTokens,
                                                int* removed_count) {
         for (auto& leaf : model->leaves) {
-            for (int index = leaf.records.size() - 1; index >= 0; --index) {
+            for (int index = static_cast<int>(leaf.records.size()) - 1; index >= 0; --index) {
                 const auto& record = leaf.records.at(index);
                 if (removalTokens.contains(catalogKeyToken(record.parent_id, record.name))) {
                     leaf.records.removeAt(index);
@@ -4964,7 +4969,7 @@ private:
                 }
             }
         }
-        for (int index = model->leaves.size() - 1; index >= 0; --index) {
+        for (int index = static_cast<int>(model->leaves.size()) - 1; index >= 0; --index) {
             if (!model->leaves.at(index).records.isEmpty()) {
                 continue;
             }
@@ -6145,7 +6150,7 @@ private:
         }
         // The extents tree collapses fully when emptied: drop every empty leaf,
         // including the last one (unlike the catalog tree).
-        for (int index = model->leaves.size() - 1; index >= 0; --index) {
+        for (int index = static_cast<int>(model->leaves.size()) - 1; index >= 0; --index) {
             if (model->leaves.at(index).records.isEmpty()) {
                 freeWorkingExtentsLeaf(model, model->leaves.at(index));
                 model->leaves.removeAt(index);
@@ -6789,7 +6794,7 @@ private:
                 }
             }
         }
-        for (int index = model->leaves.size() - 1; index >= 0; --index) {
+        for (int index = static_cast<int>(model->leaves.size()) - 1; index >= 0; --index) {
             if (model->leaves.at(index).records.isEmpty()) {
                 freeWorkingAttributesLeaf(model, model->leaves.at(index));
                 model->leaves.removeAt(index);
@@ -7232,8 +7237,9 @@ private:
         HfsRawCatalogRecord replacement = *record;
         writeBe16(&replacement.bytes,
                   flags_offset,
-                  set ? flags | kHfsCatalogHasAttributesMask
-                      : flags & ~kHfsCatalogHasAttributesMask);
+                  static_cast<uint16_t>(set ? uint32_t{flags} | kHfsCatalogHasAttributesMask
+                                            : uint32_t{flags} &
+                                                  ~uint32_t{kHfsCatalogHasAttributesMask}));
         HfsCatalogTreeEdit edit;
         edit.replacements.append(replacement);
         edit.read_back_parent_id = record->parent_id;
@@ -7782,6 +7788,11 @@ private:
         if (!selection.fork_backed) {
             return 0;
         }
+        if (!releaseBytes.has_value()) {
+            blockers->append(
+                QStringLiteral("HFS+ attribute delete has no plan for the blocks it frees"));
+            return std::nullopt;
+        }
         const auto bitmapChunks = writeUpdatedAllocationBitmapBytes(*releaseBytes);
         if (!bitmapChunks.has_value()) {
             blockers->append(m_blockers);
@@ -7894,7 +7905,7 @@ private:
             const uint64_t available = region.size - cursor;
             const uint64_t take = std::min(remaining, available);
             const auto bytes = readAt(m_volume.volume_offset + region.journal_offset + cursor,
-                                      take);
+                                      static_cast<qsizetype>(take));
             if (!bytes.has_value()) {
                 return std::nullopt;
             }
@@ -8106,7 +8117,7 @@ private:
         const qsizetype infoCapacity =
             (static_cast<qsizetype>(state.blhdr_size) - kHfsJournalBlockInfoOffset) /
             kHfsJournalBlockInfoBytes;
-        if (numBlocks == 0 || numBlocks > infoCapacity ||
+        if (numBlocks == 0 || std::cmp_greater(numBlocks, infoCapacity) ||
             numBlocks > kHfsJournalMaxBlocksPerTransaction || bytesUsed < state.blhdr_size) {
             blockers->append(QStringLiteral("HFS+ journal transaction header is invalid"));
             return std::nullopt;
@@ -8782,7 +8793,7 @@ private:
                                                     const PartitionHfsFileWriteOptions& options,
                                                     QStringList* blockers) {
         appendAttributeReadRequestBlockers(fileId, name, options.max_write_bytes, blockers);
-        if (static_cast<uint64_t>(data.size()) > options.max_write_bytes ||
+        if (std::cmp_greater(data.size(), options.max_write_bytes) ||
             options.max_write_bytes == 0) {
             blockers->append(
                 QStringLiteral("HFS+ attribute write payload exceeds configured write cap"));
@@ -8981,7 +8992,7 @@ private:
             return std::nullopt;
         }
         const auto fork_write =
-            static_cast<uint64_t>(forkBytes.size()) <= *allocatedBytes
+            std::cmp_less_equal(forkBytes.size(), *allocatedBytes)
                 ? replaceCatalogForkWithinAllocatedBlocks(
                       request.path, forkBytes, *request.options, HfsForkSelector::Resource)
                 : replaceCatalogForkWithAllocationGrowth(
@@ -9032,7 +9043,7 @@ public:
                 QStringLiteral("HFS+ compressed-file replacement requires explicit compressed-file "
                                "mutation opt-in"));
         }
-        if (static_cast<uint64_t>(data.size()) > kHfsDecmpfsMaxSupportedBytes) {
+        if (std::cmp_greater(data.size(), kHfsDecmpfsMaxSupportedBytes)) {
             result.blockers.append(QStringLiteral("HFS+ decmpfs payload exceeds supported size"));
         }
         if (!result.blockers.isEmpty()) {
@@ -9336,7 +9347,7 @@ private:
             blockers->append(QStringLiteral("Selected HFS+ path is not a regular file"));
             return;
         }
-        if (record.data_size != static_cast<uint64_t>(data.size())) {
+        if (std::cmp_not_equal(record.data_size, data.size())) {
             blockers->append(QStringLiteral(
                 "HFS+ arbitrary write currently requires exact same-size data-fork replacement"));
         }
@@ -10093,7 +10104,7 @@ private:
             return false;
         }
         const qint64 written = m_device->write(data, static_cast<qint64>(length));
-        if (written != static_cast<qint64>(length)) {
+        if (std::cmp_not_equal(written, length)) {
             m_blockers.append(QStringLiteral("Unable to write HFS+ fork data"));
             return false;
         }
@@ -10405,7 +10416,7 @@ private:
             !checkedAdd(m_volume.volume_offset, volumeBytes, &volumeEnd)) {
             return true;
         }
-        return volumeEnd > static_cast<uint64_t>(deviceLength);
+        return std::cmp_greater(volumeEnd, deviceLength);
     }
 
     // Fail closed: a wrapped volume is confined to the wrapper's embedded extent, so the
@@ -10953,7 +10964,7 @@ private:
 
     void appendCatalogScanWarnings(const HfsCatalogScanSummary& summary) {
         const int scannedRecords = summary.records + summary.invalid_records;
-        if (scannedRecords != static_cast<int>(m_catalog.leaf_records)) {
+        if (std::cmp_not_equal(scannedRecords, m_catalog.leaf_records)) {
             m_warnings.append(
                 QStringLiteral("HFS+ catalog leaf record count mismatch: header=%1 scanned=%2")
                     .arg(m_catalog.leaf_records)
@@ -11214,7 +11225,7 @@ private:
             record->fork_data = fork;
             record->fork_logical_size = fork.logical_size;
             record->fork_total_blocks = fork.total_blocks;
-            record->fork_extent_count = fork.extents.size();
+            record->fork_extent_count = static_cast<int>(fork.extents.size());
             return;
         }
 
@@ -11253,7 +11264,7 @@ private:
             return;
         }
         record->inline_available_bytes = std::max<qsizetype>(0, end - value_offset);
-        if (record->inline_size > static_cast<uint32_t>(record->inline_available_bytes)) {
+        if (std::cmp_greater(record->inline_size, record->inline_available_bytes)) {
             record->payload_complete = false;
             return;
         }
@@ -11262,7 +11273,7 @@ private:
     }
 
     [[nodiscard]] static int countExtents(const QByteArray& node, qsizetype offset) {
-        return parseExtents(node, offset).size();
+        return static_cast<int>(parseExtents(node, offset).size());
     }
 
     [[nodiscard]] static QVector<HfsExtent> parseExtents(const QByteArray& node, qsizetype offset) {
@@ -11872,7 +11883,7 @@ private:
         for (uint16_t index = 0; index < num_records; ++index) {
             const qsizetype table_offset = nodeSize - ((index + 1) * kUint16Size);
             const uint16_t offset = be16(node, table_offset);
-            if (offset < kBTreeNodeDescriptorBytes || offset >= nodeSize) {
+            if (offset < kBTreeNodeDescriptorBytes || std::cmp_greater_equal(offset, nodeSize)) {
                 m_blockers.append(QStringLiteral("Invalid HFS+ B-tree record offset"));
                 return std::nullopt;
             }
@@ -11893,7 +11904,8 @@ private:
         }
         const qsizetype offsetTableStart = node.size() - ((offsets.size() + 1) * kUint16Size);
         const uint16_t freeOffset = be16(node, offsetTableStart);
-        if (freeOffset > offsets.at(index) && freeOffset <= offsetTableStart) {
+        if (std::cmp_greater(freeOffset, offsets.at(index)) &&
+            std::cmp_less_equal(freeOffset, offsetTableStart)) {
             return freeOffset;
         }
         return node.size() - (offsets.size() * kUint16Size);

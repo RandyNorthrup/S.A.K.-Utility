@@ -640,6 +640,7 @@ set(SAK_CORE_SOURCES
     include/sak/cpu_benchmark_worker.h
     include/sak/disk_benchmark_worker.h
     include/sak/memory_benchmark_worker.h
+    include/sak/reproducible_random.h
     include/sak/stress_test_worker.h
     include/sak/thermal_monitor.h
     include/sak/diagnostic_report_generator.h

@@ -111,7 +111,7 @@ void FileHashTests::cleanupTestCase() {
 void FileHashTests::constructor_defaultValues() {
     sak::file_hasher hasher;
     QCOMPARE(hasher.getAlgorithm(), sak::hash_algorithm::sha256);
-    QCOMPARE(hasher.getChunkSize(), sak::file_hasher::DEFAULT_CHUNK_SIZE);
+    QCOMPARE(hasher.getChunkSize(), sak::file_hasher::kDefaultChunkSize);
 }
 
 void FileHashTests::constructor_customValues() {
@@ -120,15 +120,15 @@ void FileHashTests::constructor_customValues() {
     QCOMPARE(hasher.getChunkSize(), std::size_t{4096});
 
     // The chunk size is clamped at the TOP end too (file_hash.cpp:59,
-    // std::min(chunk_size, MAX_CHUNK_SIZE)) so QFile::read can never be handed a
+    // std::min(chunk_size, kMaxChunkSize)) so QFile::read can never be handed a
     // value that goes negative when narrowed to qint64 or drives an outsized
     // per-read allocation. Only the ==0 arm of that expression is pinned (by
     // constructor_zeroChunkCoercedToDefault); pin both arms of the std::min here:
     // the boundary passes through, one past it is clamped down.
-    sak::file_hasher at_max(sak::hash_algorithm::md5, sak::file_hasher::MAX_CHUNK_SIZE);
-    QCOMPARE(at_max.getChunkSize(), sak::file_hasher::MAX_CHUNK_SIZE);
-    sak::file_hasher over_max(sak::hash_algorithm::md5, sak::file_hasher::MAX_CHUNK_SIZE + 1);
-    QCOMPARE(over_max.getChunkSize(), sak::file_hasher::MAX_CHUNK_SIZE);
+    sak::file_hasher at_max(sak::hash_algorithm::md5, sak::file_hasher::kMaxChunkSize);
+    QCOMPARE(at_max.getChunkSize(), sak::file_hasher::kMaxChunkSize);
+    sak::file_hasher over_max(sak::hash_algorithm::md5, sak::file_hasher::kMaxChunkSize + 1);
+    QCOMPARE(over_max.getChunkSize(), sak::file_hasher::kMaxChunkSize);
     QCOMPARE(over_max.getAlgorithm(), sak::hash_algorithm::md5);
 }
 
@@ -138,7 +138,7 @@ void FileHashTests::constructor_zeroChunkCoercedToDefault() {
     // stop immediately and report the EMPTY-input digest as the file's hash. The
     // constructor coerces it to the default so the hash is correct.
     sak::file_hasher zero(sak::hash_algorithm::md5, 0);
-    QCOMPARE(zero.getChunkSize(), sak::file_hasher::DEFAULT_CHUNK_SIZE);
+    QCOMPARE(zero.getChunkSize(), sak::file_hasher::kDefaultChunkSize);
 
     const auto zero_hash = zero.calculateHash(m_knownFile);
     QVERIFY(zero_hash.has_value());

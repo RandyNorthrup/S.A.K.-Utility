@@ -27,12 +27,13 @@
 #include <QVector>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <optional>
 namespace sak {
 
 /// @brief Status of a single package internalization job
-enum class InternalizationStatus {
+enum class InternalizationStatus : std::uint8_t {
     Pending,
     DownloadingNupkg,
     Extracting,
@@ -60,7 +61,7 @@ struct InternalizationProgress {
 };
 
 /// @brief How confidently a repacked package will install with NO internet.
-enum class OfflineReadiness {
+enum class OfflineReadiness : std::uint8_t {
     Internalized,     ///< external installer binaries were downloaded + embedded
     SelfContained,    ///< no external download needed (no script, or installer ships in the nupkg)
     RequiresNetwork,  ///< an install script is present but its installer could not be internalized
@@ -289,7 +290,7 @@ public:
     // --- The app's one NuGet feed client (FindPackagesById) -----------------------------------
 
     /// @brief Why a feed listing is, or is not, the authoritative version list.
-    enum class FeedListingStatus {
+    enum class FeedListingStatus : std::uint8_t {
         Ok,                     ///< every page fetched through to the last one
         Cancelled,              ///< a Stop was observed
         UnsafePackageId,        ///< the id is not a single safe path segment

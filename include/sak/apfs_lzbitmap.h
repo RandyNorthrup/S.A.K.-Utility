@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace sak {
@@ -89,13 +90,13 @@ inline constexpr int kApfsLzbitmapMaxBlockBytes = kApfsLzbitmapBlockSize + 1;
                                 static_cast<size_t>(block.size()),
                                 static_cast<size_t>(expectedBytes),
                                 out) ||
-            static_cast<int>(out.size()) != expectedBytes) {
+            std::cmp_not_equal(out.size(), expectedBytes)) {
             return std::nullopt;
         }
         return QByteArray(reinterpret_cast<const char*>(out.data()),
                           static_cast<qsizetype>(out.size()));
     }
-    if ((first & 0x0F) == 0x0F) {
+    if ((first & 0x0FU) == 0x0FU) {
         if (block.size() - 1 != expectedBytes) {
             return std::nullopt;
         }
@@ -170,7 +171,7 @@ template <class DecodeBlockFn>
     DecodeBlockFn decode_block) {
     const uint32_t coffs = offsets.at(i);
     const uint32_t next = offsets.at(i + 1);
-    if (next <= coffs || static_cast<uint64_t>(next) > static_cast<uint64_t>(blob.size())) {
+    if (next <= coffs || std::cmp_greater(next, blob.size())) {
         return std::nullopt;
     }
     const uint64_t expected =
@@ -202,7 +203,7 @@ template <class DecodeBlockFn>
     // The final block_offs entry is the authoritative resource-fork size (apfsck reads it from the
     // dstream's d_size). The reader may hand us a block-padded assembly, so require the sentinel to
     // fit within the blob and treat any bytes past it as padding rather than demanding equality.
-    if (static_cast<uint64_t>(offsets.at(blockCount)) > static_cast<uint64_t>(blob.size())) {
+    if (std::cmp_greater(offsets.at(blockCount), blob.size())) {
         return std::nullopt;
     }
     QByteArray out;
@@ -214,8 +215,8 @@ template <class DecodeBlockFn>
         }
         out.append(decoded.value());
     }
-    return static_cast<uint64_t>(out.size()) == uncompressedSize ? std::optional<QByteArray>(out)
-                                                                 : std::nullopt;
+    return std::cmp_equal(out.size(), uncompressedSize) ? std::optional<QByteArray>(out)
+                                                        : std::nullopt;
 }
 
 // Parse an LZBITMAP resource-fork dstream back to @uncompressedSize bytes.

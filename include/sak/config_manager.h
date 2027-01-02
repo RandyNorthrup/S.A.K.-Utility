@@ -10,6 +10,7 @@
 #include <QString>
 #include <QVariant>
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 
@@ -134,7 +135,7 @@ public:
     static constexpr char kSchemaVersionKey[] = "meta/schema_version";
 
     /// Outcome of reconciling a persisted schema version against this build.
-    enum class SchemaVersionState {
+    enum class SchemaVersionState : std::uint8_t {
         Current,     ///< Stored == current: no change, byte-identical read.
         Migrated,    ///< Stored < current: stamped forward, all values preserved.
         FromFuture,  ///< Stored > current: newer build wrote it; preserved, unhealthy.

@@ -11,9 +11,11 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
+
 namespace sak {
 
-enum class FileExplorerCommandId {
+enum class FileExplorerCommandId : std::uint8_t {
     Open,
     OpenInNewTab,
     OpenInSecondPane,
@@ -77,7 +79,7 @@ enum class FileExplorerCommandId {
 
 /// Command-palette section a command belongs to. Palette rows render grouped
 /// under these headers, in declaration order.
-enum class FileExplorerCommandGroup {
+enum class FileExplorerCommandGroup : std::uint8_t {
     Navigation,
     File,
     View,

@@ -10,6 +10,7 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
 #include <expected>
 #include <optional>
 
@@ -158,7 +159,7 @@ public:
 
     /// @brief How a run ended. Each failure names its own cause: discovery failing is not an
     ///        activation failure, and an activation that ran but cannot be confirmed is neither.
-    enum class Outcome {
+    enum class Outcome : std::uint8_t {
         AlreadyOptimized,
         Switched,
         DiscoveryFailed,

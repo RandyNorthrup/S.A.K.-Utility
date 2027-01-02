@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -60,7 +61,7 @@ struct AiSubagentFinding {
     [[nodiscard]] static AiSubagentFinding fromJson(const QJsonObject& object);
 };
 
-enum class AiSubagentStatus {
+enum class AiSubagentStatus : std::uint8_t {
     Complete,
     Failed,
     Blocked,

@@ -22,13 +22,15 @@ constexpr int kMaxSnapshotKeys = 250'000;
 constexpr qsizetype kMaxNamedGaps = 10;
 }  // namespace
 
-// Monitored registry paths for snapshot
-const QStringList RegistrySnapshotEngine::kMonitoredPaths = {
-    "HKLM\\SOFTWARE",
-    "HKLM\\SOFTWARE\\WOW6432Node",
-    "HKLM\\SYSTEM\\CurrentControlSet\\Services",
-    "HKCU\\Software",
-};
+const QStringList& RegistrySnapshotEngine::monitoredPaths() {
+    static const QStringList kPaths{
+        "HKLM\\SOFTWARE",
+        "HKLM\\SOFTWARE\\WOW6432Node",
+        "HKLM\\SYSTEM\\CurrentControlSet\\Services",
+        "HKCU\\Software",
+    };
+    return kPaths;
+}
 
 QString RegistrySnapshotGaps::summary() const {
     if (named.isEmpty()) {
@@ -255,7 +257,7 @@ QSet<QString> RegistrySnapshotEngine::captureSnapshotFrom(const RegistryWalkSour
     RegistrySnapshotGaps found;
     bool budget_spent = false;
     const Walk walk(source, snapshot, found, budget_spent);
-    for (const auto& path : kMonitoredPaths) {
+    for (const auto& path : monitoredPaths()) {
         const qsizetype separator = path.indexOf('\\');
         walkKey(walk, path.left(separator), path.mid(separator + 1), kDefaultMaxDepth, false);
     }

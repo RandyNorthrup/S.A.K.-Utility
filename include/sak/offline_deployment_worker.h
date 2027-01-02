@@ -22,6 +22,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <cstdint>
 #include <expected>
 #include <optional>
 
@@ -40,7 +41,7 @@ namespace sak {
 ///     downloaded at build time and the target fetches each installer from the
 ///     Chocolatey feed at install time (smallest payload).
 /// (Provisional internal names; the user-facing labels are workshopped separately.)
-enum class PayloadMode {
+enum class PayloadMode : std::uint8_t {
     Bundle,
     List
 };
@@ -201,7 +202,7 @@ public:
     [[nodiscard]] BatchStats getStats() const;
 
     /// @brief How a build's reusable <output>/_work directory should be treated.
-    enum class WorkDirDisposition {
+    enum class WorkDirDisposition : std::uint8_t {
         CreateFresh,    ///< Absent, or an empty unstamped dir we may adopt.
         ReuseOwned,     ///< Bears our ownership marker: a leftover we may reuse+delete.
         RefuseForeign,  ///< Non-empty and unstamped: never create/reuse or delete it.
@@ -223,7 +224,7 @@ public:
                                                   bool has_ownership_marker);
 
     /// @brief Why a run did not start in its work folder, as prepareOwnedWorkDir says it.
-    enum class WorkDirRefusal {
+    enum class WorkDirRefusal : std::uint8_t {
         Foreign,       ///< The folder holds files S.A.K. did not put there.
         Link,          ///< The folder is a link to another folder.
         CannotCreate,  ///< The folder could not be made.
@@ -417,7 +418,7 @@ private:
 
 public:
     /// @brief What to do with a bundle entry at install time.
-    enum class InstallDisposition {
+    enum class InstallDisposition : std::uint8_t {
         Install,        ///< install it (the default: install everything)
         SkipNotPacked,  ///< air-gap (packed_only) + not fully packed -> skip, don't fail
     };

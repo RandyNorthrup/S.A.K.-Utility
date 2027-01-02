@@ -71,7 +71,8 @@ void renderFolderTree(QTextStream& stream,
     }
 
     for (const auto& folder : folders) {
-        const QString indent(indent_level * kFolderTreeIndentSpacesPerLevel, QLatin1Char(' '));
+        const QString indent(qsizetype{indent_level} * kFolderTreeIndentSpacesPerLevel,
+                             QLatin1Char(' '));
         stream << QStringLiteral("<li>%1 <b>%2</b> (%3 items)")
                       .arg(indent,
                            folder.display_name.toHtmlEscaped(),

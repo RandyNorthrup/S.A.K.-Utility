@@ -17,6 +17,7 @@
 #include <QObject>
 #include <QStringList>
 
+#include <cstdint>
 #include <memory>
 #include <type_traits>
 
@@ -33,7 +34,7 @@ class AdvancedSearchController : public QObject {
 
 public:
     /// @brief Controller state machine
-    enum class State {
+    enum class State : std::uint8_t {
         Idle,
         Searching,
         Cancelled,

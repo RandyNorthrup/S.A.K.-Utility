@@ -11,7 +11,9 @@
 #include <QVector>
 
 #include <algorithm>
+#include <cstdint>
 #include <cwchar>
+#include <utility>
 #include <vector>
 
 #include <cfgmgr32.h>
@@ -97,7 +99,7 @@ QVector<int> enumeratePhysicalDriveNumbers(bool& query_ok) {
 // opened, or IOCTL_STORAGE_GET_DEVICE_NUMBER failed -- e.g. a multi-disk/dynamic volume with no
 // single device number) is kept DISTINCT from a confirmed non-match so a safety caller can fail
 // closed on an uninspectable volume instead of silently treating it as "on another drive".
-enum class VolumeDriveMatch {
+enum class VolumeDriveMatch : std::uint8_t {
     Yes,
     No,
     Undetermined
@@ -124,8 +126,8 @@ VolumeDriveMatch volumeDriveMatch(const wchar_t* volumeName, int driveNumber) {
     if (!ioctl_ok) {
         return VolumeDriveMatch::Undetermined;
     }
-    return static_cast<int>(deviceNumber.DeviceNumber) == driveNumber ? VolumeDriveMatch::Yes
-                                                                      : VolumeDriveMatch::No;
+    return std::cmp_equal(deviceNumber.DeviceNumber, driveNumber) ? VolumeDriveMatch::Yes
+                                                                  : VolumeDriveMatch::No;
 }
 }  // anonymous namespace
 

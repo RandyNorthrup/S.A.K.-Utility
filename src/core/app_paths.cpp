@@ -209,8 +209,8 @@ namespace {
 // Elevated: SYSTEM and Administrators only. Not elevated: the person running it as well. Either
 // way no other account can create a link or a file in it on a volume that keeps ACLs (owner,
 // 2026-11-11: nothing of ours lives outside the program's folder, so this is where TEMP goes).
-const QString kElevatedRunSddl = QStringLiteral("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-const QString kRunFolderPrefix = QStringLiteral("run-%1-");
+constexpr QLatin1StringView kElevatedRunSddl{"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"};
+constexpr QLatin1StringView kRunFolderPrefix{"run-%1-"};
 // The run folder's random part: 8 hex digits, not 32, so the paths DISM works with inside it stay
 // short (windows_image::kMaxMountPathChars). The process ID before it is what tells a stale folder.
 constexpr int kRunFolderRandomHexDigits = 8;
@@ -328,16 +328,20 @@ std::expected<RunFolders, QString> runFoldersLocked() {
     if (!sddl) {
         return std::unexpected(sddl.error());
     }
-    auto run = (*root)->createUniqueChild(kRunFolderPrefix.arg(QCoreApplication::applicationPid()),
-                                          *sddl,
-                                          kRunFolderRandomHexDigits);
+    auto run = (*root)->createUniqueChild(
+        QString(kRunFolderPrefix).arg(QCoreApplication::applicationPid()),
+        *sddl,
+        kRunFolderRandomHexDigits);
     if (!run) {
         return std::unexpected(run.error());
     }
     if (!pointTempVariablesAt(run->path())) {
         const QString failed = run->path();
         run = std::unexpected(QString());
-        (void)no_follow::removeTree(failed);
+        if (const auto removed = no_follow::removeTree(failed); !removed) {
+            sak::logWarning("Could not remove the unused temporary folder: {}",
+                            removed.error().toStdString());
+        }
         return std::unexpected(QStringLiteral("Cannot point TMP and TEMP at %1").arg(failed));
     }
     return RunFolders{.temp_root = *root, .run = &state.run.emplace(std::move(*run))};

@@ -177,7 +177,7 @@ bool OstConversionWorker::computeSourceChecksumIfRequested(const QString& source
     }
 
     QCryptographicHash hasher(QCryptographicHash::Sha256);
-    constexpr qint64 kChunkSize = 64 * 1024;
+    constexpr qint64 kChunkSize = 64LL * 1024;
     bool read_failed = false;
     while (!source_file.atEnd() && !m_cancelled.load()) {
         const QByteArray chunk = source_file.read(kChunkSize);
@@ -296,9 +296,9 @@ namespace {
 
 /// The folders mail lives under: the same starting point the Email Inspector's tree and "Export
 /// ALL Mail Folders" use, so a conversion covers exactly the mail a technician can see there.
-const PstFolderTree& mailFolderRoots(const PstFolderTree& tree) {
-    const PstFolder* ipm = findIpmSubtree(tree);
-    return (ipm != nullptr && !ipm->children.isEmpty()) ? ipm->children : tree;
+const PstFolderTree* mailFolderRoots(const PstFolderTree* tree) {
+    const PstFolder* ipm = findIpmSubtree(*tree);
+    return (ipm != nullptr && !ipm->children.isEmpty()) ? &ipm->children : tree;
 }
 
 /// A search folder lists messages that live in other folders; converting it would duplicate them.
@@ -374,14 +374,14 @@ void OstConversionWorker::processFolderTree(PstParser* parser,
                                             const PstFolderTree& tree,
                                             const OstConversionConfig& config,
                                             OstConversionResult& result) {
-    const PstFolderTree& mail_roots = mailFolderRoots(tree);
-    for (const auto& root_folder : mail_roots) {
+    const PstFolderTree* const mail_roots = mailFolderRoots(&tree);
+    for (const auto& root_folder : *mail_roots) {
         if (m_cancelled.load()) {
             return;
         }
         processFolder(parser, root_folder, FolderPosition{}, config, result);
     }
-    if (&mail_roots == &tree) {
+    if (mail_roots == &tree) {
         return;
     }
     const PstFolder* mail_tree = findIpmSubtree(tree);

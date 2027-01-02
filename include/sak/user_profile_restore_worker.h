@@ -13,6 +13,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <cstdint>
 
 namespace sak {
 
@@ -91,7 +92,7 @@ public:
     void cancel();
 
     /// High-level permission action decided purely from mode + destination user.
-    enum class PermissionAction {
+    enum class PermissionAction : std::uint8_t {
         StripPermissions,
         PreserveOriginal,
         AssignOwnership,
@@ -117,7 +118,7 @@ public:
                                                     bool is_file = false);
 
     /// What a check of one restored file found.
-    enum class RestoredFileCheck {
+    enum class RestoredFileCheck : std::uint8_t {
         Matches,
         Differs,
         Unreadable,

@@ -20,6 +20,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <type_traits>
@@ -183,7 +184,7 @@ private:
     void noteRecycleFallback(bool fallback, const QString& path);
 
     /// Outcome of the shared recycle attempt.
-    enum class RecycleOutcome {
+    enum class RecycleOutcome : std::uint8_t {
         Recycled,            ///< Sent to the Recycle Bin (done)
         RefusedRecoverable,  ///< Recoverable-only + could not recycle -> leave in place (failed)
         RefusedRedirected,   ///< Delete-time by-handle re-verify caught a redirect -> refuse
@@ -239,7 +240,7 @@ private:
 
     /// Expected identity class for the handle-bound delete. The class is captured by the caller and
     /// re-read from the SAME handle used for deletion, so a file/directory/reparse swap is refused.
-    enum class VerifiedDeleteKind {
+    enum class VerifiedDeleteKind : std::uint8_t {
         RegularFile,
         Directory,
         ReparsePoint

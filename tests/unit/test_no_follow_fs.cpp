@@ -21,6 +21,7 @@
 #include <QTextStream>
 #include <QtTest/QtTest>
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
@@ -744,8 +745,8 @@ void NoFollowFsTests::heldReadOnlyFileOpensForReadersAndRefusesWriters() {
 void NoFollowFsTests::attributesAreReadOnEveryFileSystem() {
     using sak::no_follow::AttributeAnswers;
     using sak::no_follow::attributesFromAnswers;
-    constexpr unsigned long kJunction = IO_REPARSE_TAG_MOUNT_POINT;
-    constexpr unsigned long kReparseFolder = FILE_ATTRIBUTE_REPARSE_POINT |
+    constexpr std::uint32_t kJunction = IO_REPARSE_TAG_MOUNT_POINT;
+    constexpr std::uint32_t kReparseFolder = FILE_ATTRIBUTE_REPARSE_POINT |
                                              FILE_ATTRIBUTE_DIRECTORY;
 
     // NTFS: the tag answer is used as it is, link or not.
@@ -759,8 +760,8 @@ void NoFollowFsTests::attributesAreReadOnEveryFileSystem() {
     auto fat = attributesFromAnswers(
         {.tag_attributes = std::nullopt, .basic_attributes = FILE_ATTRIBUTE_ARCHIVE});
     QVERIFY(fat);
-    QCOMPARE(fat->first, static_cast<unsigned long>(FILE_ATTRIBUTE_ARCHIVE));
-    QCOMPARE(fat->second, 0UL);
+    QCOMPARE(fat->first, static_cast<std::uint32_t>(FILE_ATTRIBUTE_ARCHIVE));
+    QCOMPARE(fat->second, std::uint32_t{0});
     // A reparse point whose tag cannot be read is never taken for an ordinary entry.
     QVERIFY(!attributesFromAnswers(
         {.tag_attributes = std::nullopt, .basic_attributes = kReparseFolder}));

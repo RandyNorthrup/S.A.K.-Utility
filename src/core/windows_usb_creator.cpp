@@ -26,6 +26,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 
 namespace {
 
@@ -166,7 +167,7 @@ WindowsUSBCreator::VolumeWaitOutcome WindowsUSBCreator::waitForVolume(
         if (elapsed.elapsed() >= timeout_ms) {
             return VolumeWaitOutcome::TimedOut;
         }
-        QThread::msleep(static_cast<unsigned long>(poll_interval_ms));
+        QThread::sleep(std::chrono::milliseconds(poll_interval_ms));
     }
 }
 

@@ -765,7 +765,7 @@ bool AppInstallationWorker::shouldRetry(const MigrationJob& job) const {
 
 int AppInstallationWorker::getRetryDelay(int retryCount) const {
     // Exponential backoff: 5s, 10s, 20s
-    return kRetryBackoffSlowMs * (1 << retryCount);
+    return kRetryBackoffSlowMs * static_cast<int>(1U << static_cast<unsigned int>(retryCount));
 }
 
 void AppInstallationWorker::onInstallStarted(const QString& packageId) {

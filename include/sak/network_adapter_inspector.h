@@ -11,6 +11,7 @@
 #include <QObject>
 
 #include <atomic>
+#include <cstdint>
 #include <optional>
 #include <type_traits>
 
@@ -54,7 +55,7 @@ public:
     [[nodiscard]] static uint64_t knownLinkSpeed(uint64_t reported_bps);
 
     /// @brief Format MAC address bytes to colon-separated string
-    [[nodiscard]] static QString formatMacAddress(const unsigned char* addr, unsigned long length);
+    [[nodiscard]] static QString formatMacAddress(const unsigned char* addr, std::uint32_t length);
 
     /// @brief The disabled adapters in Get-NetAdapter's JSON (the shape kDisabledAdaptersScript
     ///        prints), each marked admin_disabled, "Disabled" and not connected. Pure.

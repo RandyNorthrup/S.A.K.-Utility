@@ -20,6 +20,8 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <cstdio>
+#include <exception>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -1001,9 +1003,7 @@ QString rawTargetProtectedDiskRefusal(const CliInvocation& invocation) {
     return {};
 }
 
-}  // namespace
-
-int main(int argc, char* argv[]) {
+int runHfsWriterCli(int argc, char** argv) {
     const QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("sak_hfs_writer_cli"));
     QCoreApplication::setApplicationVersion(QString::fromLatin1(sak::get_version()));
@@ -1048,4 +1048,19 @@ int main(int argc, char* argv[]) {
         return kExitReportFailed;
     }
     return report.value(QStringLiteral("ok")).toBool(false) ? kExitOk : kExitOperationFailed;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    try {
+        return runHfsWriterCli(argc, argv);
+    } catch (const std::exception& e) {
+        (void)std::fputs("sak_hfs_writer_cli: ended by an error: ", stderr);
+        (void)std::fputs(e.what(), stderr);
+        (void)std::fputs("\n", stderr);
+    } catch (...) {
+        (void)std::fputs("sak_hfs_writer_cli: ended by an unknown error\n", stderr);
+    }
+    return kExitOperationFailed;
 }

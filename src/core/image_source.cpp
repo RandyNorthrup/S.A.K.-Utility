@@ -19,7 +19,7 @@
 
 namespace {
 // Reads during a measure or a seek go to a scratch buffer and are thrown away.
-constexpr qint64 kDiscardBufferBytes = 1024 * 1024;
+constexpr qint64 kDiscardBufferBytes = 1024LL * 1024;
 
 // A POSIX tar header carries "ustar" at this offset of its first 512-byte block.
 constexpr qint64 kTarMagicOffset = 257;
@@ -204,8 +204,8 @@ QString FileImageSource::calculateChecksum() {
     // Calculate SHA-512
     QCryptographicHash hash(QCryptographicHash::Sha512);
 
-    const qint64 bufferSize = 64 * 1024 * 1024;  // 64MB
-    QByteArray buffer(bufferSize, 0);
+    constexpr qint64 kBufferBytes = 64LL * 1024 * 1024;
+    QByteArray buffer(kBufferBytes, 0);
     qint64 total_read = 0;
     // size() is metadata; the device is the thing being read. A stale or zero size would divide
     // by zero below, and progress is a report about the read, so it is derived from what the
@@ -213,7 +213,7 @@ QString FileImageSource::calculateChecksum() {
     const qint64 totalBytes = m_device->size();
 
     while (!atEnd()) {
-        const qint64 bytes_read = read(buffer.data(), bufferSize);
+        const qint64 bytes_read = read(buffer.data(), kBufferBytes);
         if (bytes_read < 0) {
             sak::logError("Error reading file for checksum");
             // Restore before returning: this function is a read-only observation, and leaving
@@ -496,11 +496,11 @@ QString CompressedImageSource::calculateChecksum() {
 
     // Calculate checksum while reading
     QCryptographicHash hash(QCryptographicHash::Sha512);
-    constexpr qint64 bufferSize = 1024 * 1024;  // 1MB buffer
-    std::vector<char> buffer(bufferSize);
+    constexpr qint64 kBufferBytes = 1024LL * 1024;
+    std::vector<char> buffer(kBufferBytes);
 
     while (!atEnd()) {
-        const qint64 bytes_read = read(buffer.data(), bufferSize);
+        const qint64 bytes_read = read(buffer.data(), kBufferBytes);
         if (bytes_read < 0) {
             sak::logError(QString("Error reading data during checksum calculation: %1")
                               .arg(m_decompressor ? m_decompressor->lastError() : QString())

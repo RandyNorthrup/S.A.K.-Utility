@@ -145,16 +145,17 @@ void TestKeepAwake::executionStateForFlags_unionOfFlags() {
     constexpr unsigned kDisplay = 0x00'00'00'02u;     // ES_DISPLAY_REQUIRED
 
     const auto systemOnly =
-        KeepAwake::executionStateForFlags(static_cast<int>(KeepAwake::PowerRequest::System));
+        KeepAwake::executionStateForFlags(static_cast<unsigned>(KeepAwake::PowerRequest::System));
     QCOMPARE(systemOnly, kContinuous | kSystem);
 
     // Regression: a later Display request must add its flag to the union rather
     // than being ignored (the old refcount installed only the first request's
     // flags and dropped every later one).
-    const int unioned = static_cast<int>(KeepAwake::PowerRequest::System) |
-                        static_cast<int>(KeepAwake::PowerRequest::Display);
+    const unsigned unioned = static_cast<unsigned>(KeepAwake::PowerRequest::System) |
+                             static_cast<unsigned>(KeepAwake::PowerRequest::Display);
     QCOMPARE(KeepAwake::executionStateForFlags(unioned), kContinuous | kSystem | kDisplay);
-    QCOMPARE(KeepAwake::executionStateForFlags(static_cast<int>(KeepAwake::PowerRequest::Both)),
+    QCOMPARE(KeepAwake::executionStateForFlags(
+                 static_cast<unsigned>(KeepAwake::PowerRequest::Both)),
              kContinuous | kSystem | kDisplay);
 }
 

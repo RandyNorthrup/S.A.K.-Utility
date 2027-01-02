@@ -964,11 +964,9 @@ bool UserProfileBackupWorker::applyPermissions(const QString& filePath) {
         return m_permissionManager->stripPermissions(filePath);
 
     case PermissionMode::PreserveOriginal:
-        // Do nothing, keep original permissions
-        return true;
-
     case PermissionMode::AssignToDestination:
-        // This would be done during restore, not backup
+        // Nothing to do at backup time: the original permissions are kept, and the destination
+        // user's are assigned during the restore.
         return true;
     }
 

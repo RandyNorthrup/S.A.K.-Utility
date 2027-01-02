@@ -334,7 +334,7 @@ void AdvancedSearchTypesTests::imageExtensions_containsExpected() {
     // dropped here silently makes those files unsearchable by BOTH paths rather
     // than raising an error. Membership checks alone cannot catch that; compare
     // the whole set so any removal or addition fails.
-    QStringList actual = sak::kImageExtensions.values();
+    QStringList actual = sak::imageExtensions().values();
     actual.sort();
     const QStringList expected{QStringLiteral("bmp"),
                                QStringLiteral("gif"),
@@ -350,20 +350,20 @@ void AdvancedSearchTypesTests::imageExtensions_containsExpected() {
 }
 
 void AdvancedSearchTypesTests::imageExtensions_doesNotContainWrong() {
-    QVERIFY(!sak::kImageExtensions.contains("cpp"));
-    QVERIFY(!sak::kImageExtensions.contains("txt"));
-    QVERIFY(!sak::kImageExtensions.contains("pdf"));
-    QVERIFY(!sak::kImageExtensions.contains("zip"));
+    QVERIFY(!sak::imageExtensions().contains("cpp"));
+    QVERIFY(!sak::imageExtensions().contains("txt"));
+    QVERIFY(!sak::imageExtensions().contains("pdf"));
+    QVERIFY(!sak::imageExtensions().contains("zip"));
 }
 
 void AdvancedSearchTypesTests::fileMetadataExtensions_containsExpected() {
-    // kFileMetadataExtensions is a fixed compile-time catalog and the SOLE routing switch at
+    // fileMetadataExtensions() is a fixed compile-time catalog and the SOLE routing switch at
     // advanced_search_worker.cpp:1004: an extension in the set goes to searchFileMetadata, one
     // outside it falls through to searchTextContent (:1019-1021) and is byte-searched as an
     // opaque binary -- exactly what the header comment says the set exists to prevent. Pin the
     // exact contents so BOTH drift directions go red: a dropped member (e.g. the Database
     // group) and a smuggled-in text/source extension.
-    QStringList actual = sak::kFileMetadataExtensions.values();
+    QStringList actual = sak::fileMetadataExtensions().values();
     actual.sort();
 
     QStringList expected{"avi",      "celtx", "csv", "db",   "docx", "epub", "fdx",    "flac",
@@ -373,26 +373,26 @@ void AdvancedSearchTypesTests::fileMetadataExtensions_containsExpected() {
     expected.sort();
 
     QCOMPARE(actual, expected);
-    QCOMPARE(sak::kFileMetadataExtensions.size(), 29);
+    QCOMPARE(sak::fileMetadataExtensions().size(), 29);
 
     // Negative direction (mirrors imageExtensions_doesNotContainWrong): plain text/source
     // files must NOT be diverted into metadata-only extraction.
-    QVERIFY(!sak::kFileMetadataExtensions.contains("txt"));
-    QVERIFY(!sak::kFileMetadataExtensions.contains("cpp"));
+    QVERIFY(!sak::fileMetadataExtensions().contains("txt"));
+    QVERIFY(!sak::fileMetadataExtensions().contains("cpp"));
 }
 
 void AdvancedSearchTypesTests::archiveExtensions_containsExpected() {
-    QVERIFY(sak::kArchiveExtensions.contains("zip"));
-    QVERIFY(sak::kArchiveExtensions.contains("epub"));
-    QVERIFY(!sak::kArchiveExtensions.contains("tar"));
-    QVERIFY(!sak::kArchiveExtensions.contains("gz"));
+    QVERIFY(sak::archiveExtensions().contains("zip"));
+    QVERIFY(sak::archiveExtensions().contains("epub"));
+    QVERIFY(!sak::archiveExtensions().contains("tar"));
+    QVERIFY(!sak::archiveExtensions().contains("gz"));
     // Pin the EXACT contents, not just two members: searchFile()
     // (advanced_search_worker.cpp:1009-1012) hands every member of this set to
     // searchArchive(), which is a ZIP-only reader (:2508-2581), and sets
     // handled_as_special so shouldSearchText() (:983-986) skips the text
     // fallback. A silently added extension would therefore be parsed by a
     // reader that cannot read it AND lose its byte-level search.
-    QCOMPARE(sak::kArchiveExtensions, (QSet<QString>{"zip", "epub"}));
+    QCOMPARE(sak::archiveExtensions(), (QSet<QString>{"zip", "epub"}));
 }
 
 // -- Compile-Time Invariants Verification ------------------------------------

@@ -16,6 +16,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -61,7 +62,7 @@ class UupIsoBuilder : public QObject {
 
 public:
     /// @brief Current phase of the build pipeline
-    enum class Phase {
+    enum class Phase : std::uint8_t {
         Idle,               ///< Not started
         PreparingDownload,  ///< Setting up work directory and aria2c input
         DownloadingFiles,   ///< Downloading UUP files via aria2c

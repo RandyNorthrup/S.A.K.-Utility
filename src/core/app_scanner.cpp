@@ -227,12 +227,12 @@ QString AppScanner::readRegistryValue(void* key, const QString& value_name) {
 }
 
 QString AppScanner::registryStringFromBuffer(const wchar_t* data,
-                                             unsigned long byteLength,
+                                             DWORD byte_length,
                                              int capacity_chars) {
-    if (data == nullptr || byteLength == 0 || capacity_chars <= 0) {
+    if (data == nullptr || byte_length == 0 || capacity_chars <= 0) {
         return {};
     }
-    int length_chars = static_cast<int>(byteLength / sizeof(wchar_t));
+    int length_chars = static_cast<int>(byte_length / sizeof(wchar_t));
     length_chars = std::min(length_chars, capacity_chars);  // never read past the caller's buffer
 
     while (length_chars > 0 && data[length_chars - 1] == L'\0') {

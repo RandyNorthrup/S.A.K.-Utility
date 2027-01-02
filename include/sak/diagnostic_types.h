@@ -179,7 +179,7 @@ struct NvmeHealthInfo {
 };
 
 /// @brief Overall SMART health status
-enum class SmartHealthStatus {
+enum class SmartHealthStatus : std::uint8_t {
     Healthy,
     Warning,
     Critical,
@@ -431,7 +431,7 @@ struct ThermalReading {
 // ============================================================================
 
 /// @brief Overall diagnostic assessment status
-enum class DiagnosticStatus {
+enum class DiagnosticStatus : std::uint8_t {
     AllPassed,
     Warnings,
     CriticalIssues,

@@ -10,6 +10,7 @@
 #include "sak/aligned_buffer.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
+#include "sak/reproducible_random.h"
 
 #include <QElapsedTimer>
 
@@ -31,7 +32,7 @@ constexpr size_t kBandwidthBufferSize = 256ULL * 1024 * 1024;
 constexpr int kBandwidthPasses = 3;
 
 /// Latency test array size (64 MB of pointers -- fits in RAM, exceeds L3)
-constexpr size_t kLatencyArrayElements = 8 * 1024 * 1024;
+constexpr size_t kLatencyArrayElements = 8ULL * 1024 * 1024;
 
 /// Number of pointer chases for latency measurement
 constexpr size_t kLatencyChases = 10'000'000;
@@ -58,7 +59,7 @@ constexpr double kCopyTrafficFactor = 2.0;
 constexpr uint64_t kWriteBandwidthPattern = 0xDE'AD'BE'EF'CA'FE'BA'BEULL;
 constexpr uint64_t kLatencyShuffleSeed = 0xC0'FF'EE;
 constexpr size_t kLatencyWarmupChases = 1000;
-constexpr size_t kAllocBlockSize = 64 * 1024;
+constexpr size_t kAllocBlockSize = 64ULL * 1024;
 constexpr int kAllocOps = 10'000;
 constexpr size_t kAllocationBackoffDivisor = 2;
 constexpr double kNanosecondsPerSecond = 1'000'000'000.0;
@@ -332,7 +333,7 @@ double MemoryBenchmarkWorker::runRandomLatency() {
     std::ranges::iota(indices, 0);
 
     // Fisher-Yates shuffle with fixed seed
-    std::mt19937_64 rng(kLatencyShuffleSeed);
+    auto rng = reproducibleEngine<std::mt19937_64>(kLatencyShuffleSeed);
     for (size_t i = element_count - 1; i > 0; --i) {
         std::uniform_int_distribution<size_t> dist(0, i);
         std::swap(indices[i], indices[dist(rng)]);

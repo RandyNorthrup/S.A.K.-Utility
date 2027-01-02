@@ -23,6 +23,7 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 
+#include <array>
 #include <vector>
 
 #include <windows.h>
@@ -227,36 +228,36 @@ bool startsWithPathSegment(const QString& s, const QString& prefix) {
 }
 
 /// Allowed HKCU Outlook-profile prefix (upper-cased), followed by an "\OUTLOOK\PROFILES" segment.
-const QString kOfficeKeyPrefix = QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\MICROSOFT\\OFFICE\\");
+constexpr QLatin1StringView kOfficeKeyPrefix{R"(HKEY_CURRENT_USER\SOFTWARE\MICROSOFT\OFFICE\)"};
 
 /// Allowed Windows Messaging Subsystem profiles subtree (upper-cased). WMS profiles are discovered
 /// and exported as Outlook, so restore must accept this hive too (finding 6).
-const QString kWmsKeyPrefix = QStringLiteral(
+constexpr QLatin1StringView kWmsKeyPrefix{
     "HKEY_CURRENT_USER\\SOFTWARE\\MICROSOFT\\WINDOWS NT"
-    "\\CURRENTVERSION\\WINDOWS MESSAGING SUBSYSTEM\\PROFILES");
+    "\\CURRENTVERSION\\WINDOWS MESSAGING SUBSYSTEM\\PROFILES"};
 
 /// Outlook version keys in order of preference (newest first)
-const QStringList kOutlookVersions = {
-    QStringLiteral("16.0"),  // Office 2016/2019/2021/365
-    QStringLiteral("15.0"),  // Office 2013
-    QStringLiteral("14.0"),  // Office 2010
+constexpr std::array kOutlookVersions{
+    "16.0",  // Office 2016/2019/2021/365
+    "15.0",  // Office 2013
+    "14.0",  // Office 2010
 };
 
 /// Outlook profiles registry path template
-const QString kOutlookProfilesPath = QStringLiteral(
+constexpr QLatin1StringView kOutlookProfilesPath{
     "HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\%1"
-    "\\Outlook\\Profiles");
+    "\\Outlook\\Profiles"};
 
 /// Outlook data file registry path
-const QString kOutlookDefaultProfilePath = QStringLiteral(
+constexpr QLatin1StringView kOutlookDefaultProfilePath{
     "HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\%1"
-    "\\Outlook");
+    "\\Outlook"};
 
 /// Windows Messaging Subsystem path
-const QString kWmsProfilesPath = QStringLiteral(
+constexpr QLatin1StringView kWmsProfilesPath{
     "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows NT"
     "\\CurrentVersion\\Windows Messaging Subsystem"
-    "\\Profiles");
+    "\\Profiles"};
 
 /// Parse a registry QVariant value into a file path string
 QString parseRegistryPathValue(const QVariant& raw, bool is_unicode) {
@@ -806,12 +807,13 @@ void EmailProfileManager::cancel() {
 QVector<sak::EmailClientProfile> EmailProfileManager::discoverOutlookProfiles() {
     QVector<sak::EmailClientProfile> results;
 
-    for (const auto& version : kOutlookVersions) {
+    for (const char* const version_key : kOutlookVersions) {
         if (m_cancelled.load()) {
             break;
         }
 
-        const QString reg_path = kOutlookProfilesPath.arg(version);
+        const QString version = QString::fromLatin1(version_key);
+        const QString reg_path = QString(kOutlookProfilesPath).arg(version);
 
         // Use QSettings to read the registry
         QSettings registry(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft"

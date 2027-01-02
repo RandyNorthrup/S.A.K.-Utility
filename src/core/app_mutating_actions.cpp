@@ -78,6 +78,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -1406,7 +1407,7 @@ bool diskHostsSystemVolume(const PartitionDiskInfo& disk, const QString& system_
         if (part.is_boot || part.is_system || part.is_efi) {
             return true;
         }
-        if (part.hasVolume() && part.volume->hasDriveLetter() &&
+        if (part.volume && part.volume->hasDriveLetter() &&
             part.volume->drive_letter.left(1).toUpper() == system_letter) {
             return true;
         }
@@ -4762,7 +4763,7 @@ FlashTargetResolution resolveFlashTarget(const PartitionInventory& inventory, in
     }
     const auto target_it =
         std::ranges::find_if(inventory.disks, [disk_number](const PartitionDiskInfo& disk) {
-            return static_cast<int>(disk.disk_number.value()) == disk_number;
+            return std::cmp_equal(disk.disk_number.value(), disk_number);
         });
     const PartitionDiskInfo* target = target_it == inventory.disks.cend() ? nullptr : &(*target_it);
     if (target == nullptr) {
@@ -4873,7 +4874,7 @@ PartitionApplyResolution resolvePartitionApplyTarget(const PartitionInventory& i
     }
     const auto target_it =
         std::ranges::find_if(inventory.disks, [disk_number](const PartitionDiskInfo& disk) {
-            return static_cast<int>(disk.disk_number.value()) == disk_number;
+            return std::cmp_equal(disk.disk_number.value(), disk_number);
         });
     const PartitionDiskInfo* target = target_it == inventory.disks.cend() ? nullptr : &(*target_it);
     if (target == nullptr) {

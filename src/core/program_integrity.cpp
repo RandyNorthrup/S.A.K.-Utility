@@ -67,10 +67,10 @@ constexpr std::size_t kHashChunkBytes = 1U << 20U;  // 1 MiB reads while hashing
 constexpr int kModuleListInitial = 256;
 constexpr int kHexBase = 16;
 
-const std::array<QString, 3> kFirstPartyPrograms = {
-    QStringLiteral("sak_elevated_helper.exe"),
-    QStringLiteral("sak_apfs_writer_cli.exe"),
-    QStringLiteral("sak_hfs_writer_cli.exe"),
+constexpr std::array kFirstPartyPrograms{
+    "sak_elevated_helper.exe",
+    "sak_apfs_writer_cli.exe",
+    "sak_hfs_writer_cli.exe",
 };
 
 QString normalizedRelative(const QString& relative) {
@@ -119,7 +119,7 @@ FileIdentity identityOf(HANDLE handle) {
     if (GetFileInformationByHandle(handle, &info) == 0) {
         return {};
     }
-    constexpr int kHighShift = 32;
+    constexpr unsigned int kHighShift = 32;
     return {
         .volume = info.dwVolumeSerialNumber,
         .index = (static_cast<quint64>(info.nFileIndexHigh) << kHighShift) | info.nFileIndexLow,
@@ -409,8 +409,9 @@ QStringList pinnedPaths() {
 
 bool isFirstPartyProgram(const QString& relative) {
     const QString normal = normalizedRelative(relative);
-    return std::ranges::any_of(kFirstPartyPrograms,
-                               [&normal](const QString& name) { return normal == name; });
+    return std::ranges::any_of(kFirstPartyPrograms, [&normal](const char* name) {
+        return normal == QLatin1StringView(name);
+    });
 }
 
 namespace {

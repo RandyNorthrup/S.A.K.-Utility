@@ -146,12 +146,12 @@ auto ElevationManager::get_command_line_args() -> std::expected<std::wstring, sa
     }
 
     if (argc <= 1) {
-        LocalFree(argv);
+        LocalFree(static_cast<void*>(argv));
         return std::wstring{};  // legitimately no arguments
     }
 
     std::wstring args = serializeArgsForRelaunch(argc, argv);
-    LocalFree(argv);
+    LocalFree(static_cast<void*>(argv));
     return args;
 }
 

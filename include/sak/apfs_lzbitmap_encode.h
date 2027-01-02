@@ -29,8 +29,8 @@
 
 namespace sak::zbm {
 
-inline constexpr int kMaxBitmapsPerChunk = kMaxDecmpChunkSize >> 3;  // 4096 groups
-inline constexpr int kPossibleBmprots = 1 << 10;                     // (bitmap<<2)|pbc
+inline constexpr int kMaxBitmapsPerChunk = kMaxDecmpChunkSize / 8;  // 4096 groups
+inline constexpr int kPossibleBmprots = 1024;                       // (bitmap<<2)|pbc
 inline constexpr int kCantCompress = -1024;
 
 // Load up to eight bytes little-endian at @p, zero-filling past @end (safe near
@@ -44,16 +44,18 @@ inline constexpr int kCantCompress = -1024;
     return v;
 }
 
-[[nodiscard]] inline int bmprot(Bitmap b) {
-    return (static_cast<int>(b.bitmap) << 2) | static_cast<int>(b.period_bytecnt);
+[[nodiscard]] inline uint32_t bmprot(Bitmap b) {
+    return (static_cast<uint32_t>(b.bitmap) << 2U) | b.period_bytecnt;
 }
 
 // Count how many of the eight bytes differ between two 64-bit words.
 [[nodiscard]] inline uint8_t compareBytes(uint64_t a, uint64_t b) {
     const uint64_t x = a ^ b;
     uint8_t diff = 0;
-    for (int i = 0; i < 8; ++i) {
-        diff = static_cast<uint8_t>(diff + ((x & (0xFFULL << (i * 8))) != 0));
+    for (uint32_t i = 0; i < 8; ++i) {
+        if ((x & (0xFFULL << (i * 8))) != 0) {
+            ++diff;
+        }
     }
     return diff;
 }
@@ -131,7 +133,7 @@ inline void appendNewBitmap(EncodeState& s, uint8_t bitmap, uint16_t period) {
     uint8_t bitmap = 0;
     for (int i = 0; i < size; ++i) {
         if (a[i] != b[i]) {
-            bitmap = static_cast<uint8_t>(bitmap | (1 << i));
+            bitmap = static_cast<uint8_t>(bitmap | (1U << static_cast<uint32_t>(i)));
         }
     }
     return bitmap;
@@ -185,7 +187,7 @@ inline void findGoodPattern(EncodeState& s) {
     const int bytecnt = static_cast<int>(std::min<uint64_t>(8, s.decmp_len - s.read));
     uint64_t needle = 0;
     for (int i = 0; i < bytecnt; ++i) {
-        needle |= static_cast<uint64_t>(s.src[i]) << (i * 8);
+        needle |= static_cast<uint64_t>(s.src[i]) << (static_cast<uint32_t>(i) * 8);
     }
     PatternMatch m{.ref = s.src - s.period, .cost = 0};
     m.cost = compareBytes(loadU64(m.ref, s.src_limit), needle);
@@ -203,14 +205,14 @@ inline void findGoodPattern(EncodeState& s) {
 
 [[nodiscard]] inline int writeNewData(EncodeState& s) {
     const Bitmap& bm = s.bitmaps[s.bmp_cnt - 1];
-    for (int i = 0; i < 8; ++i) {
+    for (uint32_t i = 0; i < 8; ++i) {
         if (s.src == s.src_end) {
             break;
         }
         if (s.dest == s.dest_end) {
             return kCantCompress;
         }
-        if (bm.bitmap & (1 << i)) {
+        if ((bm.bitmap & (1U << i)) != 0) {
             *s.dest = *s.src;
             ++s.dest;
             ++s.written;
@@ -262,7 +264,7 @@ inline void findGoodPattern(EncodeState& s) {
         if (s.dest == s.dest_end) {
             return kCantCompress;
         }
-        *s.dest = static_cast<uint8_t>(period >> 8);
+        *s.dest = static_cast<uint8_t>(period >> 8U);
         ++s.dest;
         ++s.written;
     }
@@ -321,7 +323,7 @@ inline void findGoodPattern(EncodeState& s) {
         *addr = v;
         half = 1;
     } else {
-        *addr = static_cast<uint8_t>(*addr | (v << 4));
+        *addr = static_cast<uint8_t>(*addr | (static_cast<uint32_t>(v) << 4U));
         half = 0;
         ++addr;
     }
@@ -387,7 +389,7 @@ inline void findGoodPattern(EncodeState& s) {
     return 0;
 }
 
-inline void writeSingleBit(uint8_t*& addr, int& offset, int val) {
+inline void writeSingleBit(uint8_t*& addr, uint32_t& offset, uint32_t val) {
     *addr = static_cast<uint8_t>(*addr | (val << offset));
     ++offset;
     if (offset == 8) {
@@ -396,12 +398,12 @@ inline void writeSingleBit(uint8_t*& addr, int& offset, int val) {
     }
 }
 
-inline void writeSingleBitmap(uint8_t*& addr, int& offset, Bitmap bm) {
-    for (int i = 0; i < 8; ++i) {
-        writeSingleBit(addr, offset, (bm.bitmap >> i) & 1);
+inline void writeSingleBitmap(uint8_t*& addr, uint32_t& offset, Bitmap bm) {
+    for (uint32_t i = 0; i < 8; ++i) {
+        writeSingleBit(addr, offset, (static_cast<uint32_t>(bm.bitmap) >> i) & 1U);
     }
-    for (int i = 0; i < 2; ++i) {
-        writeSingleBit(addr, offset, (bm.period_bytecnt >> i) & 1);
+    for (uint32_t i = 0; i < 2; ++i) {
+        writeSingleBit(addr, offset, (static_cast<uint32_t>(bm.period_bytecnt) >> i) & 1U);
     }
 }
 
@@ -411,7 +413,7 @@ inline void writeSingleBitmap(uint8_t*& addr, int& offset, Bitmap bm) {
     }
     std::memset(s.dest, 0, kBitmapTableBytes);
     uint8_t* addr = s.dest;
-    int offset = 0;
+    uint32_t offset = 0;
     for (int i = 0; i < kBitmapCount; ++i) {
         writeSingleBitmap(addr, offset, s.top_bitmaps[i]);
     }

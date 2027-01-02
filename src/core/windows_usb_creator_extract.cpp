@@ -312,8 +312,9 @@ bool WindowsUSBCreator::splitInstallImageInto(const QString& dism,
             return false;
         }
         m_split_parts.append(part);
-        Q_EMIT progressUpdated(kSplitProgressDismDone +
-                               static_cast<int>((i + 1) * kSplitProgressCopySpan / parts.size()));
+        Q_EMIT progressUpdated(
+            kSplitProgressDismDone +
+            static_cast<int>(qsizetype{i + 1} * kSplitProgressCopySpan / parts.size()));
     }
     sak::logInfo(QString("install.wim split into %1 on the USB drive")
                      .arg(sak::countOf(

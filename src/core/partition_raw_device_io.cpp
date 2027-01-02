@@ -15,6 +15,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <optional>
@@ -269,7 +270,7 @@ private:
             setErrorString(win32ErrorMessage(GetLastError()));
             return -1;
         }
-        if (static_cast<qint64>(bytesRead) <= prefixBytes) {
+        if (std::cmp_less_equal(bytesRead, prefixBytes)) {
             return 0;
         }
 
@@ -539,7 +540,7 @@ bool copyHandleRange(HANDLE src, HANDLE dst, qint64 offset, qint64 length) {
     return true;
 }
 
-enum class ImageCopyMode {
+enum class ImageCopyMode : std::uint8_t {
     Sparse,
     Dense,
 };
@@ -581,7 +582,7 @@ std::optional<ImageCopyMode> chooseImageCopyMode(
                      .arg(win32ErrorMessage(GetLastError())));
         return std::nullopt;
     }
-    if (size < 0 || static_cast<quint64>(size) > available.QuadPart) {
+    if (size < 0 || std::cmp_greater(size, available.QuadPart)) {
         setError(errorMessage,
                  QStringLiteral("Dense image copy requires %1 bytes but only %2 bytes are "
                                 "available on the destination volume")

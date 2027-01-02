@@ -16,6 +16,7 @@
 #include <QSet>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <list>
 #include <memory>
@@ -65,7 +66,7 @@ class EmailInspectorController : public QObject {
 
 public:
     /// Controller state machine
-    enum class State {
+    enum class State : std::uint8_t {
         Idle,
         Opening,
         LoadingFolderItems,
@@ -278,7 +279,7 @@ private:
     uint64_t m_pending_detail_id{0};
 
     // File type tracking
-    enum class FileType {
+    enum class FileType : std::uint8_t {
         None,
         Pst,
         Ost,

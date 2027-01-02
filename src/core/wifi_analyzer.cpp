@@ -110,7 +110,7 @@ constexpr int kSuiteLen = 4;                     ///< OUI(3) + type(1)
 
 constexpr int kRsnVersion = 1;                   ///< the only RSN IE version defined by 802.11
 
-constexpr int kHighByteShift = 8;       ///< high-octet shift when assembling a 16-bit LE field
+constexpr unsigned int kHighByteShift = 8;  ///< high-octet shift when assembling a 16-bit LE field
 constexpr int kLe16FieldBytes = 2;      ///< a 16-bit little-endian field/count occupies 2 octets
 constexpr int kSuiteOuiByte2Index = 2;  ///< 3rd OUI octet within a 4-byte cipher/AKM suite
 constexpr int kSuiteTypeIndex = 3;      ///< suite type octet, after the 3-octet OUI
@@ -128,7 +128,8 @@ constexpr int kSaeAkmOui2 = 0xAC;
 constexpr int kSaeAkmType = 0x08;
 
 [[nodiscard]] int readLe16(const unsigned char* p) {
-    return static_cast<int>(p[0]) | (static_cast<int>(p[1]) << kHighByteShift);
+    return static_cast<int>(static_cast<unsigned int>(p[0]) |
+                            (static_cast<unsigned int>(p[1]) << kHighByteShift));
 }
 
 // A valid RSN IE carries at least the 2-byte Version field, and the only defined
@@ -270,7 +271,7 @@ void appendBssNetworks(const WLAN_BSS_LIST& bss_list, QVector<WiFiNetworkInfo>& 
 }
 
 struct AuthEntry {
-    DOT11_AUTH_ALGORITHM algo{};
+    DOT11_AUTH_ALGORITHM algo{DOT11_AUTH_ALGO_80211_OPEN};
     const char* label{};
 };
 
@@ -298,18 +299,18 @@ QString mapAuthAlgorithm(DOT11_AUTH_ALGORITHM algo) {
 }
 
 struct CipherEntry {
-    DOT11_CIPHER_ALGORITHM algo{};
     const char* label{};
+    DOT11_CIPHER_ALGORITHM algo{};
     bool secure{};
 };
 
 static constexpr CipherEntry kCipherTable[] = {
-    {.algo = DOT11_CIPHER_ALGO_NONE, .label = "None", .secure = false},
-    {.algo = DOT11_CIPHER_ALGO_WEP40, .label = "WEP", .secure = true},
-    {.algo = DOT11_CIPHER_ALGO_WEP104, .label = "WEP", .secure = true},
-    {.algo = DOT11_CIPHER_ALGO_WEP, .label = "WEP", .secure = true},
-    {.algo = DOT11_CIPHER_ALGO_TKIP, .label = "TKIP", .secure = true},
-    {.algo = DOT11_CIPHER_ALGO_CCMP, .label = "AES-CCMP", .secure = true},
+    {.label = "None", .algo = DOT11_CIPHER_ALGO_NONE, .secure = false},
+    {.label = "WEP", .algo = DOT11_CIPHER_ALGO_WEP40, .secure = true},
+    {.label = "WEP", .algo = DOT11_CIPHER_ALGO_WEP104, .secure = true},
+    {.label = "WEP", .algo = DOT11_CIPHER_ALGO_WEP, .secure = true},
+    {.label = "TKIP", .algo = DOT11_CIPHER_ALGO_TKIP, .secure = true},
+    {.label = "AES-CCMP", .algo = DOT11_CIPHER_ALGO_CCMP, .secure = true},
 };
 
 void mapCipherAlgorithm(DOT11_CIPHER_ALGORITHM algo, QString& encryption, bool& is_secure) {

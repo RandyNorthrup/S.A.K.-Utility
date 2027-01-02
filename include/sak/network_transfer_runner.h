@@ -12,6 +12,7 @@
 #include <QString>
 #include <QUrl>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -22,7 +23,7 @@ namespace sak {
 
 inline constexpr int kDefaultNetworkTransferTimeoutMs = kTimeoutProcessLongMs;
 
-enum class NetworkTransferMethod {
+enum class NetworkTransferMethod : std::uint8_t {
     Get,
     Post,
     Head

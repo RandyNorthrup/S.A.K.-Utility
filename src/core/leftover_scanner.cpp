@@ -61,25 +61,28 @@ QString system32Exe(const QString& exe) {
                            QStringLiteral("/System32/") + exe);
 }
 
-const QSet<QString> kGenericDirNames = {
-    "bin",
-    "app",
-    "application",
-    "program",
-    "data",
-    "files",
-    "lib",
-    "x64",
-    "x86",
-    "release",
-    "debug",
-    "build",
-    "common",
-    "shared",
-    "cache",
-    "logs",
-    "config",
-};
+const QSet<QString>& genericDirNames() {
+    static const QSet<QString> kNames{
+        "bin",
+        "app",
+        "application",
+        "program",
+        "data",
+        "files",
+        "lib",
+        "x64",
+        "x86",
+        "release",
+        "debug",
+        "build",
+        "common",
+        "shared",
+        "cache",
+        "logs",
+        "config",
+    };
+    return kNames;
+}
 
 /// What ties a program into this PC's Windows (windows_integration_scan.h).
 QVector<LeftoverItem> liveIntegrations(const ProgramOwnership& owned,
@@ -157,26 +160,29 @@ void appendStandardDir(QStringList& dirs, QStandardPaths::StandardLocation loc) 
 }
 
 bool isSignificantParentDir(const QString& parent) {
-    return !parent.isEmpty() && !kGenericDirNames.contains(parent) && parent != "program files" &&
+    return !parent.isEmpty() && !genericDirNames().contains(parent) && parent != "program files" &&
            parent != "program files (x86)" && parent != "programdata";
 }
 
 // Directory or registry-subkey leaf names that are shared OS or vendor containers, never a
 // single product's private location. Any path ending in one of these must never be
 // auto-selected for deletion.
-const QSet<QString> kSharedRootNames = {
-    "windows",
-    "system32",
-    "syswow64",
-    "winsxs",
-    "program files",
-    "program files (x86)",
-    "programdata",
-    "common files",
-    "microsoft",
-    "microsoft shared",
-    "windowsapps",
-};
+const QSet<QString>& sharedRootNames() {
+    static const QSet<QString> kNames{
+        "windows",
+        "system32",
+        "syswow64",
+        "winsxs",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "common files",
+        "microsoft",
+        "microsoft shared",
+        "windowsapps",
+    };
+    return kNames;
+}
 
 /// A leftover is pre-selected only when it may actually be deleted AND is classified Safe:
 /// a report-only item (one whose path could not be tied to the program) is never checked.
@@ -246,9 +252,9 @@ QString knownFolderPath(REFKNOWNFOLDERID folder_id) {
     return path.isEmpty() ? QString() : QDir::toNativeSeparators(QDir::cleanPath(path));
 }
 
-// kProtectedPaths plus the same folders where this machine keeps them, resolved once. A system
-// installed on D: (or with Users or ProgramData moved) is protected exactly like a C: install;
-// the C: entries stay, so a second Windows installation on C: keeps its protection too.
+// protectedPathsOnDriveC() plus the same folders where this machine keeps them, resolved once. A
+// system installed on D: (or with Users or ProgramData moved) is protected exactly like a C:
+// install; the C: entries stay, so a second Windows installation on C: keeps its protection too.
 const QStringList& protectedPathsOnThisMachine() {
     static const QStringList paths =
         LeftoverScanner::protectedPathsFor(LeftoverScanner::liveSystemFolders());
@@ -257,24 +263,25 @@ const QStringList& protectedPathsOnThisMachine() {
 
 }  // namespace
 
-// Protected system paths that should NEVER be auto-selected for deletion, as a C: install lays
-// them out; protectedPathsFor() rebases them onto this machine's own folders.
-const QStringList LeftoverScanner::kProtectedPaths = {
-    "C:\\Windows",
-    "C:\\Windows\\System32",
-    "C:\\Windows\\SysWOW64",
-    "C:\\Windows\\WinSxS",
-    "C:\\Program Files\\Common Files\\Microsoft Shared",
-    "C:\\Program Files\\Windows",
-    "C:\\ProgramData\\Microsoft",
-    "C:\\Users\\Default",
-    "C:\\Users\\Public",
-    "HKLM\\SOFTWARE\\Microsoft\\Windows",
-    "HKLM\\SOFTWARE\\Microsoft\\Windows NT",
-    "HKLM\\SYSTEM\\CurrentControlSet\\Control",
-    "HKLM\\SYSTEM\\CurrentControlSet\\Enum",
-    "HKCR\\CLSID\\{00000000-",
-};
+const QStringList& LeftoverScanner::protectedPathsOnDriveC() {
+    static const QStringList kPaths{
+        "C:\\Windows",
+        "C:\\Windows\\System32",
+        "C:\\Windows\\SysWOW64",
+        "C:\\Windows\\WinSxS",
+        "C:\\Program Files\\Common Files\\Microsoft Shared",
+        "C:\\Program Files\\Windows",
+        "C:\\ProgramData\\Microsoft",
+        "C:\\Users\\Default",
+        "C:\\Users\\Public",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows NT",
+        "HKLM\\SYSTEM\\CurrentControlSet\\Control",
+        "HKLM\\SYSTEM\\CurrentControlSet\\Enum",
+        "HKCR\\CLSID\\{00000000-",
+    };
+    return kPaths;
+}
 
 // ======================================================================
 // Construction
@@ -449,7 +456,7 @@ QString LeftoverScanner::uninstallerFolderName(const ProgramInfo& program) {
         const QString lower = folder.toLower();
         // Only a folder named for the program: an uninstaller kept in a shared or vendor folder
         // ("Common Files", "Uninstall Information") names nothing of this program's.
-        if (!lower.isEmpty() && !kGenericDirNames.contains(lower) &&
+        if (!lower.isEmpty() && !genericDirNames().contains(lower) &&
             foldedNamesMatch(foldedName(folder), foldedName(program.displayName))) {
             return lower;
         }
@@ -478,7 +485,7 @@ void LeftoverScanner::extractInstallDirNames() {
     }
     QDir install_dir(m_screenedInstallLocation);
     const QString dir_name = install_dir.dirName().toLower();
-    if (!dir_name.isEmpty() && !kGenericDirNames.contains(dir_name)) {
+    if (!dir_name.isEmpty() && !genericDirNames().contains(dir_name)) {
         m_installDirName = dir_name;
         if (!m_exactNames.contains(dir_name)) {
             m_exactNames.append(dir_name);
@@ -524,20 +531,23 @@ void LeftoverScanner::buildExactNames() {
 namespace {
 
 // Folded names of vendors whose name alone says nothing about one product.
-const QSet<QString> kVendorNames = {
-    "microsoft",      "microsoftcorporation",
-    "google",         "googlellc",
-    "adobe",          "apple",
-    "intel",          "nvidia",
-    "oracle",         "mozilla",
-    "hewlettpackard", "dell",
-    "lenovo",         "samsung",
-    "realtek",        "logitech",
-    "autodesk",       "vmware",
-    "citrix",         "cisco",
-    "asus",           "acer",
-    "sony",
-};
+const QSet<QString>& vendorNames() {
+    static const QSet<QString> kNames{
+        "microsoft",      "microsoftcorporation",
+        "google",         "googlellc",
+        "adobe",          "apple",
+        "intel",          "nvidia",
+        "oracle",         "mozilla",
+        "hewlettpackard", "dell",
+        "lenovo",         "samsung",
+        "realtek",        "logitech",
+        "autodesk",       "vmware",
+        "citrix",         "cisco",
+        "asus",           "acer",
+        "sony",
+    };
+    return kNames;
+}
 
 /// The lower-case leaf of a recorded install location, or empty.
 QString installFolderLeaf(const QString& installLocation) {
@@ -594,8 +604,8 @@ QString LeftoverScanner::nameOnlyNameRefusal(const QString& strippedName,
     if (folded.size() < kMinNameOnlyFoldedLen) {
         return QStringLiteral("it is shorter than four letters or digits");
     }
-    if (folded == foldedName(program.publisher) || kVendorNames.contains(folded) ||
-        kGenericDirNames.contains(strippedName) || kSharedRootNames.contains(strippedName)) {
+    if (folded == foldedName(program.publisher) || vendorNames().contains(folded) ||
+        genericDirNames().contains(strippedName) || sharedRootNames().contains(strippedName)) {
         return QStringLiteral("it is a publisher or shared folder name");
     }
     for (const ProgramInfo& other : stillInstalled) {
@@ -1669,7 +1679,7 @@ namespace {
 // caps exist only so a misbehaving provider cannot spin the grow loop forever. Past them we fail
 // closed (skip the value) rather than loop.
 constexpr DWORD kMaxRunValueNameChars = 32u * 1024u;
-constexpr std::size_t kMaxRunValueDataBytes = 1024u * 1024u;
+constexpr std::size_t kMaxRunValueDataBytes = 1024ULL * 1024ULL;
 // The API never reports the required NAME buffer size, so on ERROR_MORE_DATA the name buffer is
 // grown by doubling until the ceiling above is reached.
 constexpr std::size_t kNameBufferGrowthFactor = 2;
@@ -1926,7 +1936,7 @@ bool LeftoverScanner::isSharedContainerPath(const QString& path) {
     if (path.isEmpty()) {
         return false;
     }
-    return kSharedRootNames.contains(QDir(path).dirName().toLower());
+    return sharedRootNames().contains(QDir(path).dirName().toLower());
 }
 
 LeftoverItem::RiskLevel LeftoverScanner::classifyRisk(const QString& path,
@@ -2019,7 +2029,7 @@ bool LeftoverScanner::isProtectedPath(const QString& path) const {
     // The protected-root exemption is granted only to a TRUSTED install location. An
     // unverifiable registry value pointing inside C:\Windows must not be able to exempt
     // that subtree from the protected-path check.
-    return pathUnderProtectedRoot(path, kProtectedPaths, m_trustedInstallLocation) ||
+    return pathUnderProtectedRoot(path, protectedPathsOnDriveC(), m_trustedInstallLocation) ||
            pathUnderProtectedRoot(path, protectedPathsOnThisMachine(), m_trustedInstallLocation);
 }
 

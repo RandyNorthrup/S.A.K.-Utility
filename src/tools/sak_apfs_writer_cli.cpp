@@ -25,6 +25,8 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <cstdio>
+#include <exception>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -2327,7 +2329,9 @@ static QString rawTargetProtectedDiskRefusal(const CliInvocation& invocation) {
     return QString();
 }
 
-int main(int argc, char* argv[]) {
+namespace {
+
+int runApfsWriterCli(int argc, char** argv) {
     const QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("sak_apfs_writer_cli"));
     QCoreApplication::setApplicationVersion(QString::fromLatin1(sak::get_version()));
@@ -2380,4 +2384,19 @@ int main(int argc, char* argv[]) {
         return kExitReportFailed;
     }
     return report->value(QStringLiteral("ok")).toBool(false) ? kExitOk : kExitOperationFailed;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    try {
+        return runApfsWriterCli(argc, argv);
+    } catch (const std::exception& e) {
+        (void)std::fputs("sak_apfs_writer_cli: ended by an error: ", stderr);
+        (void)std::fputs(e.what(), stderr);
+        (void)std::fputs("\n", stderr);
+    } catch (...) {
+        (void)std::fputs("sak_apfs_writer_cli: ended by an unknown error\n", stderr);
+    }
+    return kExitOperationFailed;
 }

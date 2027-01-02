@@ -37,6 +37,8 @@ namespace sak {
 
 /// @brief IPC message types sent over the named pipe
 enum class PipeMessageType : uint8_t {
+    Invalid = 0x00,  ///< Never sent: what a message holds before its type byte is read
+
     // Client -> Server
     TaskRequest = 0x01,    ///< Execute a task: { task, payload }
     CancelRequest = 0x02,  ///< Cancel current task: { task }
@@ -172,9 +174,9 @@ static_assert(kElevatedTaskMaxTimeoutSeconds <= INT_MAX / kElevatedTaskMsPerSeco
 }
 
 inline constexpr uint32_t kPipeFrameByteMask = 0xFF;
-inline constexpr int kPipeFrameByteShift1 = 8;
-inline constexpr int kPipeFrameByteShift2 = 16;
-inline constexpr int kPipeFrameByteShift3 = 24;
+inline constexpr unsigned int kPipeFrameByteShift1 = 8;
+inline constexpr unsigned int kPipeFrameByteShift2 = 16;
+inline constexpr unsigned int kPipeFrameByteShift3 = 24;
 inline constexpr int kPipeFrameLengthByte0 = 0;
 inline constexpr int kPipeFrameLengthByte1 = 1;
 inline constexpr int kPipeFrameLengthByte2 = 2;
@@ -355,7 +357,9 @@ struct PipeMessage {
     case PipeMessageType::Shutdown:
     case PipeMessageType::Ready:
     case PipeMessageType::Heartbeat:
-        // These carry no payload at all; an accompanying JSON body is malformed.
+    case PipeMessageType::Invalid:
+        // The first three carry no payload at all, so a JSON body with one is malformed; Invalid
+        // never crosses the pipe.
         return false;
     }
     return false;  // unknown/out-of-range message type

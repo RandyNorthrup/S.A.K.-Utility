@@ -1241,9 +1241,10 @@ bool NetworkDiagnosticController::isLanTransferServerRunning() const {
 
 static QByteArray createPatternBuffer(int blockSizeKB) {
     const int blockSize = blockSizeKB * static_cast<int>(sak::kBytesPerKB);
-    QByteArray buffer(blockSize, '\0');
+    QByteArray buffer;
+    buffer.reserve(blockSize);
     for (int idx = 0; idx < blockSize; ++idx) {
-        buffer[idx] = static_cast<char>(idx & kBytePatternMask);
+        buffer.append(static_cast<char>(static_cast<unsigned int>(idx) & kBytePatternMask));
     }
     return buffer;
 }
@@ -1353,7 +1354,7 @@ private:
         if (m_socket->state() != QAbstractSocket::ConnectedState) {
             return;
         }
-        while (m_socket->bytesToWrite() < m_blockSize * kLanSocketQueueBlocks) {
+        while (m_socket->bytesToWrite() < qint64{m_blockSize} * kLanSocketQueueBlocks) {
             const qint64 written = m_socket->write(m_sendBuffer);
             if (written < 0) {
                 finish(false,

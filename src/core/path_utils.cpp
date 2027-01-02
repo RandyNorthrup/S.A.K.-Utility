@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <limits>
 #include <system_error>
 #include <vector>
@@ -65,7 +66,7 @@ bool accumulateFileEntry(const std::filesystem::directory_entry& entry,
 }
 
 /// @brief Outcome of trying to open a directory for enumeration.
-enum class OpenDirResult {
+enum class OpenDirResult : std::uint8_t {
     opened,
     SkippedDenied,
     failed

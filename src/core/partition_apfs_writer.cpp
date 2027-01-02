@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -68,7 +69,7 @@ constexpr qsizetype kApfsObjectChecksumBytes = 8;
 constexpr qsizetype kApfsChecksumWordBytes = 4;
 constexpr uint64_t kFletcherModulo = 0xFF'FF'FF'FFULL;
 constexpr uint64_t kFletcherModuloChunkWords = 1024ULL;
-constexpr int kFletcherHighWordShift = 32;
+constexpr unsigned int kFletcherHighWordShift = 32;
 // Block layout mirrored 1:1 from a container produced by Apple's newfs_apfs
 // at the same 16384-block geometry (build/test_results/maclab/apple-fresh.img),
 // including the genesis ghost checkpoint (xid 1) preceding the live
@@ -117,7 +118,7 @@ constexpr uint64_t kApfsFormatVolumeBaseAllocatedBlocks = 5;
 // map + that map's tree, extent-ref tree, snap-meta tree, root tree, and superblock.
 constexpr uint64_t kApfsExtraVolumeBlockSpan = 6;
 constexpr uint64_t kApfsFormatStaleSignatureClearBytes = 8ULL * 1024ULL * 1024ULL;
-constexpr qsizetype kApfsFormatZeroChunkBytes = 1024 * 1024;
+constexpr qsizetype kApfsFormatZeroChunkBytes = 1024LL * 1024;
 constexpr uint64_t kApfsMaximumSeedFileBytes = 256ULL * 1024ULL * 1024ULL;
 // APFS caps a name at 255 UTF-8 bytes. A snapshot name is stored as a j_snap_name key
 // (10 + name + 1 bytes); beyond this cap the key can exceed a B-tree node body, which the
@@ -182,24 +183,24 @@ constexpr uint64_t kApfsSeedFileId = 16;
 // omap-resolved root file-system tree are virtual.
 constexpr uint32_t kApfsObjStoragePhysical = 0x40'00'00'00;
 constexpr uint32_t kApfsObjStorageEphemeral = 0x80'00'00'00;
-constexpr uint32_t kApfsObjectTypeNxSuperblock = kApfsObjStorageEphemeral | 0x00'00'00'01;
+constexpr uint32_t kApfsObjectTypeNxSuperblock = kApfsObjStorageEphemeral | 0x00'00'00'01U;
 constexpr uint32_t kApfsObjectTypeBtree = 0x00'00'00'02;      // B-tree root node
 constexpr uint32_t kApfsObjectTypeBtreeNode = 0x00'00'00'03;  // non-root B-tree node
-constexpr uint32_t kApfsObjectTypeBtreePhysical = kApfsObjStoragePhysical | 0x00'00'00'02;
-constexpr uint32_t kApfsObjectTypeObjectMap = kApfsObjStoragePhysical | 0x00'00'00'0B;
+constexpr uint32_t kApfsObjectTypeBtreePhysical = kApfsObjStoragePhysical | 0x00'00'00'02U;
+constexpr uint32_t kApfsObjectTypeObjectMap = kApfsObjStoragePhysical | 0x00'00'00'0BU;
 constexpr uint32_t kApfsObjectTypeFs = 0x00'00'00'0D;
-constexpr uint32_t kApfsObjectTypeSpaceman = kApfsObjStorageEphemeral | 0x00'00'00'05;
-constexpr uint32_t kApfsObjectTypeCheckpointMap = kApfsObjStoragePhysical | 0x00'00'00'0C;
-constexpr uint32_t kApfsObjectTypeReaper = kApfsObjStorageEphemeral | 0x00'00'00'11;
+constexpr uint32_t kApfsObjectTypeSpaceman = kApfsObjStorageEphemeral | 0x00'00'00'05U;
+constexpr uint32_t kApfsObjectTypeCheckpointMap = kApfsObjStoragePhysical | 0x00'00'00'0CU;
+constexpr uint32_t kApfsObjectTypeReaper = kApfsObjStorageEphemeral | 0x00'00'00'11U;
 constexpr uint32_t kApfsObjectSubtypeExtentRef = 0x00'00'00'0F;
 constexpr uint32_t kApfsObjectSubtypeSnapMeta = 0x00'00'00'10;
-constexpr uint32_t kApfsObjectTypeBtreeEphemeral = kApfsObjStorageEphemeral | 0x00'00'00'02;
+constexpr uint32_t kApfsObjectTypeBtreeEphemeral = kApfsObjStorageEphemeral | 0x00'00'00'02U;
 constexpr uint32_t kApfsObjectSubtypeFreeQueue = 0x00'00'00'09;
-constexpr uint32_t kApfsObjectTypeChunkInfoBlock = kApfsObjStoragePhysical | 0x00'00'00'07;
+constexpr uint32_t kApfsObjectTypeChunkInfoBlock = kApfsObjStoragePhysical | 0x00'00'00'07U;
 // SPACEMAN_CAB: the chunk-info ADDRESS block (apfs_cib_addr_block) the CAB tier
 // uses when the inline cib-address array no longer fits the spaceman block. Each
 // holds up to cibs_per_cab (507) cib block numbers.
-constexpr uint32_t kApfsObjectTypeCibAddrBlock = kApfsObjStoragePhysical | 0x00'00'00'06;
+constexpr uint32_t kApfsObjectTypeCibAddrBlock = kApfsObjStoragePhysical | 0x00'00'00'06U;
 constexpr uint32_t kApfsObjectSubtypeFsTree = 0x00'00'00'0E;
 constexpr uint32_t kApfsObjectSubtypeObjectMap = 0x00'00'00'0B;
 // o_type packs the object kind in its low 16 bits and the storage class (PHYSICAL /
@@ -214,6 +215,9 @@ constexpr uint32_t kApfsContainerIncompatVersion2 = 0x00'00'00'02;
 constexpr uint16_t kApfsBtreeNodeRoot = 0x0001;
 constexpr uint16_t kApfsBtreeNodeLeaf = 0x0002;
 constexpr uint16_t kApfsBtreeNodeFixedKvSize = 0x0004;
+constexpr uint16_t kApfsBtreeRootLeafFlags = kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf;
+constexpr uint16_t kApfsBtreeFixedLeafFlags = kApfsBtreeNodeLeaf | kApfsBtreeNodeFixedKvSize;
+constexpr uint16_t kApfsBtreeFixedRootLeafFlags = kApfsBtreeNodeRoot | kApfsBtreeFixedLeafFlags;
 constexpr uint8_t kApfsRecordInode = 3;
 constexpr uint8_t kApfsRecordXattr = 4;
 constexpr uint8_t kApfsRecordSiblingLink = 5;  // APFS_TYPE_SIBLING_LINK (hard-link names)
@@ -376,7 +380,7 @@ constexpr uint64_t kApfsTreeRootEntityId = 1;
 constexpr uint64_t kApfsPrivateDirectoryId = 3;
 constexpr uint64_t kApfsFirstUserObjectId = 16;
 constexpr uint8_t kApfsInodeNameField = 4;
-constexpr int kApfsObjTypeShift = 60;
+constexpr unsigned int kApfsObjTypeShift = 60;
 constexpr uint16_t kApfsModeDirectory = 0040000;
 constexpr uint16_t kApfsModeRegularFile = 0100000;
 constexpr uint16_t kApfsModeTypeMask = 0170000;
@@ -391,7 +395,7 @@ struct ApfsRecoveredXattr {
     QByteArray xdata;
 };
 // A dirent's DT_* type is the inode's mode type nibble (IFTODT: mode >> 12).
-constexpr int kApfsModeToDirentShift = 12;
+constexpr unsigned int kApfsModeToDirentShift = 12;
 // INO_EXT_TYPE_RDEV: a device inode's dev_t rides in a 4-byte inode xfield.
 constexpr uint8_t kApfsInodeRdevField = 14;
 constexpr qsizetype kApfsObjectOidOffset = 0x08;
@@ -466,7 +470,8 @@ constexpr uint64_t apfsNxEphemeralInfoValue(uint64_t blockCount, uint32_t blockS
     const uint64_t minBlockCount = containerBytes < 128ULL * 1024ULL * 1024ULL
                                        ? mainFreeQueueNodeLimit(blockCount)
                                        : kApfsNxEphMinBlockCount;
-    return (minBlockCount << 32) | (kApfsNxMaxFileSystemEphStructs << 16) | kApfsNxEphInfoVersion1;
+    return (minBlockCount << 32U) | (kApfsNxMaxFileSystemEphStructs << 16U) |
+           kApfsNxEphInfoVersion1;
 }
 
 // nx_max_file_systems = ceil(container_bytes / 512 MiB), capped at the APFS
@@ -854,6 +859,23 @@ void writeLe64(QByteArray* bytes, qsizetype offset, uint64_t value) {
     qToLittleEndian<uint64_t>(value, reinterpret_cast<uchar*>(bytes->data() + offset));
 }
 
+// An APFS block map keeps block n in bit n % 8 of byte n / 8. The caller has checked that the
+// bit is inside the map.
+bool bitmapBitIsSet(const QByteArray& bitmap, uint64_t bit) {
+    const uint32_t byte = static_cast<uint8_t>(bitmap.at(static_cast<qsizetype>(bit / 8)));
+    return ((byte >> (bit % 8)) & 1U) != 0;
+}
+
+void setBitmapBit(QByteArray* bitmap, uint64_t bit) {
+    char& byte = bitmap->data()[static_cast<qsizetype>(bit / 8)];
+    byte = static_cast<char>(static_cast<uint8_t>(byte) | (1U << (bit % 8)));
+}
+
+void clearBitmapBit(QByteArray* bitmap, uint64_t bit) {
+    char& byte = bitmap->data()[static_cast<qsizetype>(bit / 8)];
+    byte = static_cast<char>(static_cast<uint8_t>(byte) & ~(1U << (bit % 8)));
+}
+
 uint16_t le16(const QByteArray& bytes, qsizetype offset) {
     if (offset < 0 || bytes.size() - offset < static_cast<qsizetype>(sizeof(uint16_t))) {
         return 0;
@@ -1163,9 +1185,7 @@ void writeOmapLeafNode(QByteArray* block,
                        bool isRoot) {
     const qsizetype tocBytes = omapLeafTocBytes(blockSize);
     const uint16_t rootFlag = isRoot ? kApfsBtreeNodeRoot : 0;
-    writeLe16(block,
-              kApfsBtreeNodeFlagsOffset,
-              rootFlag | kApfsBtreeNodeLeaf | kApfsBtreeNodeFixedKvSize);
+    writeLe16(block, kApfsBtreeNodeFlagsOffset, rootFlag | kApfsBtreeFixedLeafFlags);
     writeLe16(block, kApfsBtreeNodeLevelOffset, 0);
     writeLe32(block, kApfsBtreeNodeCountOffset, static_cast<uint32_t>(mappings.size()));
     writeLe16(block, kApfsBtreeNodeTableOffsetOffset, 0);
@@ -1692,10 +1712,10 @@ struct ApfsPreservedTreeRoots {
 };
 
 uint32_t crc32cWord(uint32_t crc, uint32_t word) {
-    for (int byteIndex = 0; byteIndex < 4; ++byteIndex) {
-        crc ^= (word >> (byteIndex * 8)) & 0xFF;
+    for (uint32_t byte_index = 0; byte_index < 4; ++byte_index) {
+        crc ^= (word >> (byte_index * 8)) & 0xFFU;
         for (int bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ (((crc & 1) != 0u) ? 0x82'F6'3B'78u : 0u);
+            crc = (crc >> 1U) ^ (((crc & 1U) != 0u) ? 0x82'F6'3B'78u : 0u);
         }
     }
     return crc;
@@ -1797,8 +1817,8 @@ uint32_t drecNameLenAndHash(const QString& name) {
     }
     // The stored length is the byte count of the ORIGINAL name (+ NUL), not the
     // normalized form.
-    const uint32_t nameLength = static_cast<uint32_t>(name.toUtf8().size() + 1) & 0x3FF;
-    return ((crc & 0x3F'FF'FF) << 10) | nameLength;
+    const uint32_t name_length = static_cast<uint32_t>(name.toUtf8().size() + 1) & 0x3FFU;
+    return ((crc & 0x3F'FF'FFU) << 10U) | name_length;
 }
 
 // Two names occupy the SAME j_drec key on the writer's case-insensitive volume
@@ -2040,7 +2060,8 @@ QByteArray inodeValue(const ApfsInodeParams& params) {
               inodeInternalFlags(compressed, extraInternalFlags, rsrcBitsExplicit));
     writeLe32(&value, 0x38, static_cast<uint32_t>(childOrLinkCount));
     writeLe32(&value, kApfsInodeDefaultProtectionClassOffset, protectionClass);
-    const uint16_t permissions = ((mode & 0777) != 0) ? 0 : (regularFile ? 0644 : 0755);
+    const uint16_t default_permissions = regularFile ? 0644 : 0755;
+    const uint16_t permissions = ((mode & 0777U) != 0) ? 0 : default_permissions;
     writeLe16(&value, kApfsInodeModeOffset, mode | permissions);
     stampCompressedInodeFields(&value, compressed, uncompressedSize);
     applyRecoveredInodeMetadata(&value, recovered);
@@ -2419,16 +2440,18 @@ void appendFileDataStreamRecords(QVector<ApfsBtreeKeyValue>* records,
     }
 }
 
+uint16_t direntTypeFromMode(uint16_t mode) {
+    return static_cast<uint16_t>((uint32_t{mode} & kApfsModeTypeMask) >> kApfsModeToDirentShift);
+}
+
 void appendRootFileRecords(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFilePayload& file) {
     const uint64_t logicalSize = file.sparse ? file.sparseLogicalSize : fileLogicalSize(file);
     const int32_t linkCount = 1 + static_cast<int32_t>(file.additionalLinks.size());
     // A preserved non-regular inode (symlink / FIFO / socket / device) keeps its full mode
     // and its dirent carries the matching DT_* type (IFTODT: the mode's type nibble).
     const uint16_t mode = file.specialMode != 0 ? file.specialMode : kApfsModeRegularFile;
-    const uint16_t direntType =
-        file.specialMode != 0 ? static_cast<uint16_t>((file.specialMode & kApfsModeTypeMask) >>
-                                                      kApfsModeToDirentShift)
-                              : kApfsDirTypeRegularFile;
+    const uint16_t dirent_type = file.specialMode != 0 ? direntTypeFromMode(file.specialMode)
+                                                       : kApfsDirTypeRegularFile;
     records->append({
         .key = fsKey(file.fileId, kApfsRecordInode),
         .value = inodeValue({
@@ -2454,9 +2477,9 @@ void appendRootFileRecords(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFi
     records->append({
         .key = directoryEntryKey(file.parentDirectoryId, file.fileName),
         .value = file.additionalLinks.isEmpty()
-                     ? directoryEntryValue(file.fileId, direntType, file.date_added)
+                     ? directoryEntryValue(file.fileId, dirent_type, file.date_added)
                      : directoryEntryValueWithSibling(
-                           file.fileId, direntType, file.primarySiblingId, file.date_added),
+                           file.fileId, dirent_type, file.primarySiblingId, file.date_added),
     });
     appendHardLinkRecords(records, file);
     if (file.specialMode != 0) {
@@ -2671,7 +2694,7 @@ QVector<ApfsBtreeKeyValue> buildFsTreeRecords(const QVector<ApfsRootFilePayload>
             .value = inodeValue({
                 .parentId = kApfsTreeRootEntityId,
                 .privateId = kApfsPrivateDirectoryId,
-                .mode = static_cast<uint16_t>(kApfsModeDirectory | 0644),
+                .mode = static_cast<uint16_t>(kApfsModeDirectory | 0644U),
                 .name = QStringLiteral("private-dir"),
                 .childOrLinkCount = 0,
                 .extraInternalFlags = recoveredXattrInodeFlags(roots.private_xattrs),
@@ -2835,7 +2858,7 @@ QVector<QVector<ApfsBtreeKeyValue>> distributeFsTreeRecordsIntoLeaves(
         const qsizetype toc = (((count * kApfsBtreeVariableTocEntryBytes) + 63) / 64) * 64;
         const qsizetype need = kApfsBtreeNodeHeaderBytes + toc + currentBytes + record.key.size() +
                                record.value.size();
-        if (need > blockSize && !current.isEmpty()) {
+        if (std::cmp_greater(need, blockSize) && !current.isEmpty()) {
             leaves.append(current);
             current.clear();
             currentBytes = 0;
@@ -3214,6 +3237,30 @@ struct ApfsFreeQueueEmit {
     uint64_t treeNodeCount{0};
 };
 
+// One TOC entry, key and (for a run longer than a block) value per free run. Values grow down from
+// @p value_area_end.
+void writeFreeQueueRecords(QByteArray* block,
+                           const QVector<ApfsFreeQueueEntry>& entries,
+                           qsizetype key_area_start,
+                           qsizetype value_area_end) {
+    qsizetype value_slot = 0;
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        const ApfsFreeQueueEntry& entry = entries.at(i);
+        const qsizetype toc_offset = kApfsBtreeNodeHeaderBytes + (i * 4);
+        const qsizetype key_offset = key_area_start + (i * 16);
+        writeLe16(block, toc_offset, static_cast<uint16_t>(i * 16));
+        uint16_t value_offset = 0xFFFF;
+        if (entry.length != 1) {
+            ++value_slot;
+            value_offset = static_cast<uint16_t>(value_slot * 8);
+            writeLe64(block, value_area_end - (value_slot * 8), entry.length);
+        }
+        writeLe16(block, toc_offset + 2, value_offset);
+        writeLe64(block, key_offset, entry.xid);
+        writeLe64(block, key_offset + 8, entry.paddr);
+    }
+}
+
 QByteArray buildFreeQueueLeafNode(const ApfsFreeQueueEmit& ident,
                                   const QVector<ApfsFreeQueueEntry>& entries,
                                   bool isRoot,
@@ -3236,11 +3283,10 @@ QByteArray buildFreeQueueLeafNode(const ApfsFreeQueueEmit& ident,
     }
     const uint32_t objectType = isRoot ? kApfsObjectTypeBtreeEphemeral
                                        : (kApfsObjStorageEphemeral | kApfsObjectTypeBtreeNode);
-    const uint16_t nodeFlags = static_cast<uint16_t>(
-        (isRoot ? kApfsBtreeNodeRoot : 0) | kApfsBtreeNodeLeaf | kApfsBtreeNodeFixedKvSize);
+    const uint16_t node_flags = isRoot ? kApfsBtreeFixedRootLeafFlags : kApfsBtreeFixedLeafFlags;
     QByteArray block = newApfsObjectBlock(blockSize, oid, xid, objectType);
     writeLe32(&block, kApfsObjectSubtypeOffset, kApfsObjectSubtypeFreeQueue);
-    writeLe16(&block, kApfsBtreeNodeFlagsOffset, nodeFlags);
+    writeLe16(&block, kApfsBtreeNodeFlagsOffset, node_flags);
     writeLe32(&block, kApfsBtreeNodeCountOffset, static_cast<uint32_t>(nkeys));
     writeLe16(&block, kApfsBtreeNodeTableOffsetOffset, 0);
     writeLe16(&block, kApfsBtreeNodeTableLengthOffset, 576);
@@ -3258,19 +3304,7 @@ QByteArray buildFreeQueueLeafNode(const ApfsFreeQueueEmit& ident,
     writeLe16(&block, 0x32, 0);
     writeLe16(&block, 0x34, 0xFFFF);
     writeLe16(&block, 0x36, 0);
-    int valueSlot = 0;
-    for (int i = 0; i < nkeys; ++i) {
-        writeLe16(&block, kApfsBtreeNodeHeaderBytes + (i * 4), static_cast<uint16_t>(i * 16));
-        uint16_t valueOffset = 0xFFFF;
-        if (entries[i].length != 1) {
-            ++valueSlot;
-            valueOffset = static_cast<uint16_t>(valueSlot * 8);
-            writeLe64(&block, infoOffset - (valueSlot * 8), entries[i].length);
-        }
-        writeLe16(&block, kApfsBtreeNodeHeaderBytes + (i * 4) + 2, valueOffset);
-        writeLe64(&block, keyAreaStart + (i * 16), entries[i].xid);
-        writeLe64(&block, keyAreaStart + (i * 16) + 8, entries[i].paddr);
-    }
+    writeFreeQueueRecords(&block, entries, keyAreaStart, infoOffset);
     if (isRoot) {
         writeLe32(&block, infoOffset + kApfsBtreeInfoFlagsOffset, 0x00'00'00'0E);
         writeLe32(&block, infoOffset + kApfsBtreeInfoNodeSizeOffset, blockSize);
@@ -3924,9 +3958,7 @@ QByteArray buildOmapSnapshotTreeBlock(uint32_t blockSize,
         return block;  // header-only; never published
     }
     writeLe32(&block, kApfsObjectSubtypeOffset, kApfsObjectSubtypeOmapSnapshot);
-    writeLe16(&block,
-              kApfsBtreeNodeFlagsOffset,
-              kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf | kApfsBtreeNodeFixedKvSize);
+    writeLe16(&block, kApfsBtreeNodeFlagsOffset, kApfsBtreeFixedRootLeafFlags);
     writeLe16(&block, kApfsBtreeNodeLevelOffset, 0);
     writeLe32(&block, kApfsBtreeNodeCountOffset, static_cast<uint32_t>(entries.size()));
     writeLe16(&block, kApfsBtreeNodeTableOffsetOffset, 0);
@@ -4248,7 +4280,8 @@ QByteArray emitVariableKvNode(const ApfsVarKvNodePlan& plan,
     QByteArray block = newApfsObjectBlock(ctx.blockSize, nodePaddr, ctx.xid, objectType);
     writeLe32(&block, kApfsObjectSubtypeOffset, ctx.subtype);
     const uint16_t leafFlag = plan.level == 0 ? kApfsBtreeNodeLeaf : 0;
-    writeLe16(&block, kApfsBtreeNodeFlagsOffset, (isRoot ? kApfsBtreeNodeRoot : 0) | leafFlag);
+    const uint16_t root_flag = isRoot ? kApfsBtreeNodeRoot : 0;
+    writeLe16(&block, kApfsBtreeNodeFlagsOffset, root_flag | leafFlag);
     writeLe16(&block, kApfsBtreeNodeLevelOffset, plan.level);
     QVector<ApfsBtreeKeyValue> records = plan.leafRecords;
     for (const qsizetype child : plan.childIndices) {
@@ -4405,8 +4438,7 @@ bool buildIpBitmapBlockFromUsedSet(uint32_t blockSize,
                 QStringLiteral("APFS commit: internal-pool bitmap index out of range"));
             return false;
         }
-        block[static_cast<qsizetype>(bit / 8)] = static_cast<char>(
-            block[static_cast<qsizetype>(bit / 8)] | static_cast<char>(1 << (bit % 8)));
+        setBitmapBit(&block, bit);
     }
     *out = block;
     return true;
@@ -4420,8 +4452,7 @@ QByteArray contiguousBitmapPrefix(uint32_t blockSize, uint64_t count) {
     QByteArray block(static_cast<qsizetype>(blockSize), '\0');
     const uint64_t bitCapacity = static_cast<uint64_t>(blockSize) * 8;
     for (uint64_t bit = 0; bit < count && bit < bitCapacity; ++bit) {
-        block[static_cast<qsizetype>(bit / 8)] = static_cast<char>(
-            block[static_cast<qsizetype>(bit / 8)] | static_cast<char>(1 << (bit % 8)));
+        setBitmapBit(&block, bit);
     }
     return block;
 }
@@ -4907,8 +4938,7 @@ std::optional<QByteArray> buildChunkRangeBitmapBlock(uint32_t blockSize,
     }
     QByteArray block(static_cast<qsizetype>(blockSize), '\0');
     for (uint64_t index = startBlock; index < startBlock + runBlocks; ++index) {
-        block[static_cast<qsizetype>(index / 8)] = static_cast<char>(
-            block[static_cast<qsizetype>(index / 8)] | static_cast<char>(1 << (index % 8)));
+        setBitmapBit(&block, index);
     }
     return block;
 }
@@ -5379,7 +5409,7 @@ QByteArray readLiveSpacemanObject(QIODevice* image,
     // count cannot fit the block (the same bound writeReemittedCheckpointMapEntries enforces).
     const qsizetype cpmCapacity = (checkpointMap.size() - kApfsCheckpointMapEntriesOffset) /
                                   kApfsCheckpointMapEntryBytes;
-    if (cpmCapacity <= 0 || count > static_cast<uint32_t>(cpmCapacity)) {
+    if (cpmCapacity <= 0 || std::cmp_greater(count, cpmCapacity)) {
         blockers->append(QStringLiteral(
             "APFS commit: checkpoint-map entry count exceeds the map block capacity"));
         return {};
@@ -5646,10 +5676,10 @@ bool rotateIpBitmapRingSlots(QByteArray* spaceman,
     const qsizetype bmAddrOff = le32(*spaceman, kApfsSpacemanIpBitmapOffsetField);
     const qsizetype ringOff = le32(*spaceman, kApfsSpacemanIpBmFreeNextOffsetField);
     const auto ringNext = [&](uint16_t i) {
-        return le16(*spaceman, ringOff + (i * 2));
+        return le16(*spaceman, ringOff + (qsizetype{i} * 2));
     };
     const auto setRing = [&](uint16_t i, uint16_t v) {
-        writeLe16(spaceman, ringOff + (i * 2), v);
+        writeLe16(spaceman, ringOff + (qsizetype{i} * 2), v);
     };
     const auto ringSlotOutOfRange = [&](uint16_t slot) {
         if (slot >= bmCount) {
@@ -6810,7 +6840,7 @@ QVector<uint64_t> readOmapIndexChildPaddrs(const QByteArray& indexNode, uint32_t
 // per-walk visited set already bounds a walk to distinct paddrs; this is a hard backstop so even
 // a pathologically wide-but-acyclic crafted tree cannot exhaust memory or IO. Real APFS trees on
 // the largest supported containers are far smaller.
-inline constexpr int kApfsMaxTreeWalkNodes = 1 << 20;
+inline constexpr int kApfsMaxTreeWalkNodes = 1024 * 1024;
 
 // The two products of a live-omap walk: the paddr of every node (root + interior + leaves)
 // and the {oid -> paddr} mapping of every leaf record.
@@ -7945,15 +7975,13 @@ void flipChunkBitmapBits(QByteArray* bitmap,
         if (block >= bitCapacity) {
             continue;
         }
-        (*bitmap)[static_cast<qsizetype>(block / 8)] = static_cast<char>(
-            (*bitmap)[static_cast<qsizetype>(block / 8)] & static_cast<char>(~(1 << (block % 8))));
+        clearBitmapBit(bitmap, block);
     }
     for (uint64_t block : allocated) {
         if (block >= bitCapacity) {
             continue;
         }
-        (*bitmap)[static_cast<qsizetype>(block / 8)] = static_cast<char>(
-            (*bitmap)[static_cast<qsizetype>(block / 8)] | static_cast<char>(1 << (block % 8)));
+        setBitmapBit(bitmap, block);
     }
 }
 
@@ -7974,8 +8002,7 @@ void findFreeBlocksInBitmapContent(const QByteArray& bitmap,
     for (uint64_t block = range.startBlock; block < range.maxBlock && freeBlocks->size() < count;
          ++block) {
         const uint64_t bit = block - range.chunkBase;
-        const bool used = ((bitmap.at(static_cast<qsizetype>(bit / 8)) >> (bit % 8)) & 1) != 0;
-        if (!used) {
+        if (!bitmapBitIsSet(bitmap, bit)) {
             freeBlocks->append(block);
         }
     }
@@ -9923,14 +9950,11 @@ bool materializeSpilledChunkBitmaps(const ApfsFileInsertAllocation& alloc,
         const uint64_t chunkBase = c * alloc.layout.chunk0Blocks;
         for (uint64_t block : chunkFreedBlocks(alloc, c)) {
             const uint64_t bit = block - chunkBase;
-            chunkBitmap[static_cast<qsizetype>(bit / 8)] =
-                static_cast<char>(chunkBitmap[static_cast<qsizetype>(bit / 8)] &
-                                  static_cast<char>(~(1 << (bit % 8))));
+            clearBitmapBit(&chunkBitmap, bit);
         }
         for (uint64_t block : chunkAllocatedBlocks(alloc, c)) {
             const uint64_t bit = block - chunkBase;
-            chunkBitmap[static_cast<qsizetype>(bit / 8)] = static_cast<char>(
-                chunkBitmap[static_cast<qsizetype>(bit / 8)] | static_cast<char>(1 << (bit % 8)));
+            setBitmapBit(&chunkBitmap, bit);
         }
         if (!writeApfsRepairBlock(
                 alloc.image, alloc.geometry, spilledChunkSlot(alloc, c), chunkBitmap, blockers)) {
@@ -10148,8 +10172,9 @@ QVector<ApfsFreeQueueEntry> parseFreeQueueEntries(QIODevice* image,
     const qsizetype keyStart = kApfsBtreeNodeHeaderBytes +
                                le16(node, kApfsBtreeNodeTableLengthOffset);
     for (uint32_t index = 0; index < nkeys; ++index) {
-        const uint16_t koff = le16(node, kApfsBtreeNodeHeaderBytes + (index * 4));
-        const uint16_t voff = le16(node, kApfsBtreeNodeHeaderBytes + (index * 4) + 2);
+        const qsizetype toc_offset = kApfsBtreeNodeHeaderBytes + (qsizetype{index} * 4);
+        const uint16_t koff = le16(node, toc_offset);
+        const uint16_t voff = le16(node, toc_offset + 2);
         const uint64_t entryXid = le64(node, keyStart + koff);
         const uint64_t entryPaddr = le64(node, keyStart + koff + 8);
         const uint64_t length = (voff == 0xFFFF) ? 1 : le64(node, valueAreaEnd - voff);
@@ -10227,7 +10252,7 @@ QVector<ApfsFreeQueueEntry> parseMainFreeQueueTree(QIODevice* image,
     const uint32_t nkeys = boundedNodeKeyCount(root, valueAreaEnd, kApfsBtreeFixedTocEntryBytes);
     QVector<ApfsFreeQueueEntry> entries;
     for (uint32_t index = 0; index < nkeys; ++index) {
-        const uint16_t voff = le16(root, kApfsBtreeNodeHeaderBytes + (index * 4) + 2);
+        const uint16_t voff = le16(root, kApfsBtreeNodeHeaderBytes + (qsizetype{index} * 4) + 2);
         const uint64_t childOid = le64(root, valueAreaEnd - voff);
         const uint64_t childPaddr =
             findEphemeralPaddrByOid(image, geometry, live, childOid, blockers);
@@ -10984,7 +11009,7 @@ bool buildFileInsertRequest(const ApfsFileInsertBuildInputs& in,
     request->date_added = in.date_added;
     // A trailing-hole sparse file: extents cover fileData, the inode logical size is
     // sparseLogicalSize, and the gap reads as zeros. Must exceed the data size.
-    if (in.sparseLogicalSize > static_cast<uint64_t>(in.fileData.size())) {
+    if (std::cmp_greater(in.sparseLogicalSize, in.fileData.size())) {
         request->sparse = true;
         request->sparseLogicalSize = in.sparseLogicalSize;
     }
@@ -11516,9 +11541,7 @@ QVector<uint64_t> foreignLiveIpUsedSet(const QByteArray& ipBitmap, uint64_t ipBl
     const uint64_t bits = std::min<uint64_t>(ipBlockCount,
                                              static_cast<uint64_t>(ipBitmap.size()) * 8);
     for (uint64_t bit = 0; bit < bits; ++bit) {
-        if (((static_cast<unsigned char>(ipBitmap.at(static_cast<qsizetype>(bit / 8))) >>
-              (bit % 8)) &
-             1U) != 0u) {
+        if (bitmapBitIsSet(ipBitmap, bit)) {
             used.append(bit);
         }
     }
@@ -11651,9 +11674,7 @@ bool foreignIpMetadataIsConsistent(const ApfsFsCommitContext& ctx, QStringList* 
             return false;
         }
         const uint64_t relative = block - ctx.layout.ipBase;
-        const auto byte =
-            static_cast<unsigned char>(bitmap.at(static_cast<qsizetype>(relative / 8)));
-        if (((byte >> (relative % 8)) & 1U) == 0u) {
+        if (!bitmapBitIsSet(bitmap, relative)) {
             blockers->append(QStringLiteral(
                 "APFS foreign internal-pool commit: bitmap marks live metadata free"));
             return false;
@@ -11693,7 +11714,7 @@ QSet<uint64_t> reclaimableForeignIpBlocks(const ApfsFsCommitContext& ctx, QStrin
     return reclaimable;
 }
 
-enum class ForeignIpCandidate {
+enum class ForeignIpCandidate : std::uint8_t {
     Unavailable,
     Available,
     Invalid
@@ -11743,10 +11764,7 @@ bool allocateForeignIpBlocks(const ApfsFsCommitContext& ctx,
     const uint64_t bits = std::min<uint64_t>(ctx.ipBlockCount,
                                              static_cast<uint64_t>(ipBitmap.size()) * 8);
     for (uint64_t bit = 0; bit < bits && outAbs->size() < count; ++bit) {
-        const bool set =
-            ((static_cast<unsigned char>(ipBitmap.at(static_cast<qsizetype>(bit / 8))) >>
-              (bit % 8)) &
-             1U) != 0u;
+        const bool set = bitmapBitIsSet(ipBitmap, bit);
         const uint64_t abs = ctx.layout.ipBase + bit;
         const ForeignIpCandidate candidate =
             classifyForeignIpCandidate(abs, set, reclaimable, liveMeta, blockers);
@@ -11927,7 +11945,7 @@ uint64_t chunk0MetadataReserve(int metaCount) {
 // commit's freed chunk-0 metadata a rollback window later. Returns 0 (caller fails
 // closed) only when chunk 0 cannot even hold the metadata chain.
 uint64_t chunk0SpillTake(uint64_t chunk0Avail, int metaCount, int need) {
-    if (chunk0Avail < static_cast<uint64_t>(metaCount)) {
+    if (std::cmp_less(chunk0Avail, metaCount)) {
         return 0;
     }
     const uint64_t reserve = chunk0MetadataReserve(metaCount);
@@ -13348,7 +13366,7 @@ bool clearReclaimedBits(const ApfsForeignReclaimChunk& ch,
                 "APFS foreign reclaim: reclaimed block is already free (double free)"));
             return false;
         }
-        (*bitmap)[byteIdx] = static_cast<char>((*bitmap)[byteIdx] & static_cast<char>(~mask));
+        clearBitmapBit(bitmap, bit);
     }
     return true;
 }
@@ -15062,7 +15080,7 @@ bool sizeOrVerifyResizeTarget(QIODevice* image,
                 QStringLiteral("APFS resize-grow: the raw device length could not be determined"));
             return false;
         }
-        if (static_cast<uint64_t>(deviceSize) < newSizeBytes) {
+        if (std::cmp_less(deviceSize, newSizeBytes)) {
             blockers->append(QStringLiteral(
                 "APFS resize-grow: the raw device is smaller than the requested new size"));
             return false;
@@ -15313,7 +15331,7 @@ QVector<uint64_t> readSourceCibAddrs(ApfsFsCommitContext* ctx,
         readLiveSpacemanCibArray(ctx->image, ctx->geometry, ctx->nxsb, cabCount, blockers);
     QVector<uint64_t> cibAddrs;
     QByteArray cab(ctx->geometry.blockSize, '\0');
-    for (uint64_t c = 0; c < static_cast<uint64_t>(cabAddrs.size()); ++c) {
+    for (uint64_t c = 0; std::cmp_less(c, cabAddrs.size()); ++c) {
         const uint64_t cabAddr = cabAddrs.at(static_cast<qsizetype>(c));
         if (!readApfsRepairBlock(ctx->image, ctx->geometry, cabAddr, &cab, blockers) ||
             !authenticateApfsObject(
@@ -15340,7 +15358,7 @@ bool readMultiChunkGrowSource(ApfsFsCommitContext* ctx,
                               QStringList* blockers) {
     const uint64_t cibCount = cibCountForChunks(oldChunks);
     QVector<uint64_t> cibAddrs = readSourceCibAddrs(ctx, cibCount, ctx->layout.cabCount, blockers);
-    if (static_cast<uint64_t>(cibAddrs.size()) != cibCount) {
+    if (std::cmp_not_equal(cibAddrs.size(), cibCount)) {
         blockers->append(
             QStringLiteral("APFS resize: unable to read the source cib-address array"));
         return false;
@@ -15409,8 +15427,7 @@ struct ApfsMultiChunkLayout {
 // A source data chunk that already carries a materialized allocation bitmap (a prior commit set
 // its cib entry's ci_bitmap_addr non-zero); a fresh chunk starts implicit-all-free (0).
 bool srcChunkHasBitmap(const QVector<ApfsSourceChunkState>& src, uint64_t k) {
-    return k < static_cast<uint64_t>(src.size()) &&
-           src.at(static_cast<qsizetype>(k)).bitmapAddr != 0;
+    return std::cmp_less(k, src.size()) && src.at(static_cast<qsizetype>(k)).bitmapAddr != 0;
 }
 
 // Fail closed if any IP-relative used-set index exceeds the internal-pool bitmap's full span
@@ -15859,9 +15876,7 @@ bool reclaimWithinChunk0(const QVector<uint64_t>& reclaimed, QStringList* blocke
 uint64_t chunkBitmapUsedBits(const QByteArray& bitmap) {
     uint64_t used = 0;
     for (qsizetype i = 0; i < bitmap.size(); ++i) {
-        for (int bit = 0; bit < 8; ++bit) {
-            used += (static_cast<uint8_t>(bitmap.at(i)) >> bit) & 1U;
-        }
+        used += qPopulationCount(static_cast<quint8>(bitmap.at(i)));
     }
     return used;
 }
@@ -15875,18 +15890,14 @@ uint64_t buildGrownChunk0Bitmap(const QByteArray& source,
                                 QByteArray* out) {
     *out = source;
     for (uint64_t block : reclaimed) {
-        (*out)[static_cast<qsizetype>(block / 8)] = static_cast<char>(
-            (*out)[static_cast<qsizetype>(block / 8)] & static_cast<char>(~(1 << (block % 8))));
+        clearBitmapBit(out, block);
     }
     for (uint64_t block = poolBase; block < poolBase + poolBlocks; ++block) {
-        (*out)[static_cast<qsizetype>(block / 8)] = static_cast<char>(
-            (*out)[static_cast<qsizetype>(block / 8)] | static_cast<char>(1 << (block % 8)));
+        setBitmapBit(out, block);
     }
     uint64_t used = 0;
     for (qsizetype i = 0; i < out->size(); ++i) {
-        for (int bit = 0; bit < 8; ++bit) {
-            used += (static_cast<uint8_t>(out->at(i)) >> bit) & 1U;
-        }
+        used += qPopulationCount(static_cast<quint8>(out->at(i)));
     }
     return used;
 }
@@ -15962,7 +15973,7 @@ bool buildGrownAllocatorSubtree(ApfsFsCommitContext* ctx,
         return false;
     }
     out->liveCib = liveCib;
-    out->ipUsedSet = ipBitmapPrefixSet(2 * 2);
+    out->ipUsedSet = ipBitmapPrefixSet(2ULL * 2);
     return true;
 }
 
@@ -16147,7 +16158,7 @@ bool buildMultiChunkGrownAllocator(ApfsFsCommitContext* ctx,
         return false;
     }
     for (uint64_t b : reclaimed) {
-        chunk0[static_cast<qsizetype>(b / 8)] &= static_cast<char>(~(1 << (b % 8)));
+        clearBitmapBit(&chunk0, b);
     }
     ApfsMultiChunkLayout lay;
     if (!layoutMultiChunkGrow(ctx, plan, src, &lay, blockers)) {
@@ -16510,8 +16521,7 @@ uint64_t findFreeRunInChunk0(const QByteArray& bitmap,
     uint64_t run = 0;
     uint64_t start = 0;
     for (uint64_t b = minStart; b < limit; ++b) {
-        const bool used =
-            ((static_cast<uint8_t>(bitmap.at(static_cast<qsizetype>(b / 8))) >> (b % 8)) & 1U) != 0;
+        const bool used = bitmapBitIsSet(bitmap, b);
         if (used) {
             run = 0;
             continue;
@@ -16567,8 +16577,7 @@ bool chunkHoldsOnlyPool(ApfsFsCommitContext* ctx,
     }
     const uint64_t chunkStart = chunkIndex * kApfsSpacemanBlocksPerChunk;
     for (uint64_t b = 0; b < kApfsSpacemanBlocksPerChunk; ++b) {
-        const bool used =
-            ((static_cast<uint8_t>(bm.at(static_cast<qsizetype>(b / 8))) >> (b % 8)) & 1U) != 0;
+        const bool used = bitmapBitIsSet(bm, b);
         if (used && !blockIsPoolOrRing(chunkStart + b, s)) {
             return false;  // a used block outside the pool/ring region = real user data
         }
@@ -16588,8 +16597,7 @@ bool chunk0RangeIsFree(ApfsFsCommitContext* ctx,
         return false;
     }
     for (uint64_t b = firstBlock; b < lastBlock; ++b) {
-        if (((static_cast<uint8_t>(chunk0.at(static_cast<qsizetype>(b / 8))) >> (b % 8)) & 1U) !=
-            0u) {
+        if (bitmapBitIsSet(chunk0, b)) {
             blockers->append(
                 QStringLiteral("APFS resize-shrink: the truncated tail holds used blocks (data "
                                "past the new size)"));
@@ -16785,8 +16793,7 @@ bool ipBitmapRingHasBitAtOrAbove(QIODevice* image,
             return true;  // fail safe: treat an unreadable ring as needing relocation
         }
         for (uint64_t bit = threshold; bit < static_cast<uint64_t>(geometry.blockSize) * 8; ++bit) {
-            if (((static_cast<uint8_t>(block.at(static_cast<qsizetype>(bit / 8))) >> (bit % 8)) &
-                 1U) != 0u) {
+            if (bitmapBitIsSet(block, bit)) {
                 return true;
             }
         }
@@ -16934,8 +16941,7 @@ bool poolChunkHoldsUserData(ApfsFsCommitContext* ctx,
     const uint64_t poolOffset = plan.oldIpBase -
                                 (plan.survivingPoolChunk * kApfsSpacemanBlocksPerChunk);
     for (uint64_t b = 0; b < kApfsSpacemanBlocksPerChunk; ++b) {
-        const bool used =
-            ((static_cast<uint8_t>(bm.at(static_cast<qsizetype>(b / 8))) >> (b % 8)) & 1U) != 0;
+        const bool used = bitmapBitIsSet(bm, b);
         if (used && (b < poolOffset || b >= poolOffset + plan.oldIpBlockCount)) {
             return true;  // a used block outside the pool prefix = real user data
         }
@@ -16957,7 +16963,7 @@ bool classifyShrinkSurvivors(ApfsFsCommitContext* ctx,
                              QStringList* blockers) {
     const uint64_t poolChunk = plan->oldIpBase == 0 ? 0
                                                     : plan->oldIpBase / kApfsSpacemanBlocksPerChunk;
-    for (uint64_t k = 1; k < plan->newChunkCount && k < static_cast<uint64_t>(src.size()); ++k) {
+    for (uint64_t k = 1; k < plan->newChunkCount && std::cmp_less(k, src.size()); ++k) {
         if (k != poolChunk && src.at(static_cast<qsizetype>(k)).bitmapAddr != 0) {
             plan->survivingUserData = true;
             break;
@@ -17090,15 +17096,15 @@ bool layoutDataShrink(ApfsFsCommitContext* ctx,
             e.bitmapAddr = base + 3;  // liveBmp
             e.xid = plan.newXid;
         } else if (srcChunkHasBitmap(src, k)) {
+            const auto& source = src.at(static_cast<qsizetype>(k));
             QByteArray bm(bs, '\0');
-            if (!readApfsRepairBlock(
-                    ctx->image, ctx->geometry, src.at(k).bitmapAddr, &bm, blockers)) {
+            if (!readApfsRepairBlock(ctx->image, ctx->geometry, source.bitmapAddr, &bm, blockers)) {
                 return false;
             }
             const uint64_t slot = nextSlot++;
             out->writes.append({slot, bm});
             e.bitmapAddr = slot;
-            e.freeCount = src.at(k).freeCount;
+            e.freeCount = source.freeCount;
             e.xid = plan.newXid;
             out->ipUsedSet.append(slot - base);
         }
@@ -19094,8 +19100,9 @@ bool buildDeleteLayout(const ApfsDeleteLayoutInput& in,
     }
     const uint64_t tailBase =
         omapChainLayout(static_cast<uint64_t>(nodeCount), volMappings, ctx.geometry.blockSize).tail;
-    out->extentRefBlocks = extentRefSlots != 0 ? out->newBlocks.mid(tailBase, extentRefSlots)
-                                               : QVector<uint64_t>{};
+    out->extentRefBlocks =
+        extentRefSlots != 0 ? out->newBlocks.mid(static_cast<qsizetype>(tailBase), extentRefSlots)
+                            : QVector<uint64_t>{};
     return true;
 }
 
@@ -20062,7 +20069,7 @@ bool preflightReplacedStreamSource(const ApfsRootFileWriteRequest& request, QStr
                 .arg(request.streamPath));
         return false;
     }
-    if (static_cast<uint64_t>(stream.size()) < request.streamSize) {
+    if (std::cmp_less(stream.size(), request.streamSize)) {
         blockers->append(QStringLiteral("APFS file-write-commit: streamed replacement source '%1' "
                                         "is shorter than its declared size")
                              .arg(request.streamPath));
@@ -20937,8 +20944,7 @@ bool appendGeneratedObjectMapTreeBlockers(const GeneratedObjectMapTreeExpectatio
                                    .blockers = expected.blockers});
     const uint16_t flags = le16(*expected.block, kApfsBtreeNodeFlagsOffset);
     appendGeneratedLayoutBlocker(
-        (flags & (kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf | kApfsBtreeNodeFixedKvSize)) ==
-            (kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf | kApfsBtreeNodeFixedKvSize),
+        (flags & kApfsBtreeFixedRootLeafFlags) == kApfsBtreeFixedRootLeafFlags,
         QStringLiteral("APFS generated/minimal object-map tree block %1 flags mismatch")
             .arg(expected.blockIndex),
         expected.blockers);
@@ -20986,8 +20992,7 @@ bool appendGeneratedRootTreeBlockers(const GeneratedRootTreeExpectation& expecte
                                    .blockers = expected.blockers});
     const uint16_t flags = le16(*expected.block, kApfsBtreeNodeFlagsOffset);
     const uint32_t keys = le32(*expected.block, kApfsBtreeNodeCountOffset);
-    appendGeneratedLayoutBlocker((flags & (kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf)) ==
-                                     (kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf),
+    appendGeneratedLayoutBlocker((flags & kApfsBtreeRootLeafFlags) == kApfsBtreeRootLeafFlags,
                                  QStringLiteral("APFS generated/minimal root tree flags mismatch"),
                                  expected.blockers);
     appendGeneratedLayoutBlocker(
@@ -22490,7 +22495,7 @@ static bool appendFileFormatTargetBlockers(const PartitionApfsImageFormatRequest
         result->blockers.append(QStringLiteral("APFS existing-image format target is required"));
         return false;
     }
-    if (static_cast<uint64_t>(target.size()) != request.target_container_bytes) {
+    if (std::cmp_not_equal(target.size(), request.target_container_bytes)) {
         result->blockers.append(QStringLiteral(
             "APFS existing-image format target size must match requested container size"));
         return false;
@@ -22820,8 +22825,17 @@ static ExtraApfsVolumes layOutExtraApfsVolumes(const QStringList& names, uint64_
 constexpr uint64_t kApfsEncryptionIterations = 100'000;
 // Harvested inner-keyblob `flags` integers for a pure-software (AES-256 wrap,
 // no CoreStorage/hardware bits) FileVault volume: VEK keyblob vs KEK keyblob.
-const QByteArray kApfsVekBlobFlags = QByteArray::fromHex("000000000100bcac");
-const QByteArray kApfsKekBlobFlags = QByteArray::fromHex("000000000200bcac");
+namespace {
+
+QByteArray apfsVekBlobFlags() {
+    return QByteArray::fromHex("000000000100bcac");
+}
+
+QByteArray apfsKekBlobFlags() {
+    return QByteArray::fromHex("000000000200bcac");
+}
+
+}  // namespace
 
 struct ApfsEncryptionMaterial {
     bool ok{false};
@@ -22874,7 +22888,7 @@ static sak::apfs_keybag::KeybagEntry buildVolumeUnlockRecord(const QByteArray& k
     const QByteArray kekBlob =
         sak::apfs_keybag::buildKekBlob({.uuid = uuid,
                                         .wrappedKey = wrappedKek,
-                                        .flags8 = kApfsKekBlobFlags,
+                                        .flags8 = apfsKekBlobFlags(),
                                         .outerSalt = randomBytes(8),
                                         .iterations = kApfsEncryptionIterations,
                                         .salt = salt});
@@ -22922,7 +22936,7 @@ static ApfsEncryptionMaterial buildApfsEncryptionMaterial(const ApfsEncryptionIn
     // VOLUME_KEY = the VEK blob (both keyed by the volume UUID).
     const QByteArray vekBlob = buildVekBlob({.uuid = volumeUuid,
                                              .wrappedKey = wrappedVek,
-                                             .flags8 = kApfsVekBlobFlags,
+                                             .flags8 = apfsVekBlobFlags(),
                                              .outerSalt = randomBytes(8)});
     QByteArray prange(16, '\0');
     writeLe64(&prange, 0, in.volumeKbBlock);
@@ -23831,7 +23845,7 @@ static bool appendSeedFileBlockers(const PartitionApfsImageFormatRequest& reques
     if (request.seed_file_data.isEmpty()) {
         result->blockers.append(QStringLiteral("APFS seed-file data must not be empty"));
     }
-    if (static_cast<uint64_t>(request.seed_file_data.size()) > kApfsMaximumSeedFileBytes) {
+    if (std::cmp_greater(request.seed_file_data.size(), kApfsMaximumSeedFileBytes)) {
         result->blockers.append(
             QStringLiteral("APFS seed-file data exceeds the current image-only cap"));
     }
@@ -24173,7 +24187,7 @@ static ApfsImageSource validateImageOnlySource(const QString& path,
         blockers->append(QStringLiteral("APFS %1 source image is empty").arg(purpose));
         return source;
     }
-    if (static_cast<uint64_t>(source.info.size()) > maxBytes) {
+    if (std::cmp_greater(source.info.size(), maxBytes)) {
         blockers->append(
             QStringLiteral("APFS %1 source image exceeds the current image-only cap").arg(purpose));
         return source;
@@ -25519,7 +25533,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     const QString cleanDirectoryName = request.directory_name.trimmed();
     const QString cleanFileName = request.file_name.trimmed();
     const QLatin1StringView purpose("directory-child-write-commit");
-    if (static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
+    if (std::cmp_greater(request.file_data.size(), kApfsMaximumSeedFileBytes)) {
         result.blockers.append(QStringLiteral(
             "APFS directory-child-write-commit payload exceeds the current size cap"));
         return result;
@@ -25971,7 +25985,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     if (!appendFileWriteUnsupportedBlockers(request, &result.blockers)) {
         return result;
     }
-    if (static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
+    if (std::cmp_greater(request.file_data.size(), kApfsMaximumSeedFileBytes)) {
         result.blockers.append(
             QStringLiteral("APFS file-write-commit payload exceeds the current size cap"));
         return result;
@@ -26057,7 +26071,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
         !appendInsertShapeBlockers(request, &result.blockers)) {
         return result;
     }
-    if (static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
+    if (std::cmp_greater(request.file_data.size(), kApfsMaximumSeedFileBytes)) {
         result.blockers.append(
             QStringLiteral("APFS file-insert-commit payload exceeds the current size cap"));
         return result;
@@ -26446,7 +26460,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileWrite
     // real bound is the container's free space (the multi-chunk allocator places it
     // across chunks 0..K and the commit's "exceeds target container size" check fails
     // closed when it will not fit). A buffered payload stays bounded to keep it in RAM.
-    if (!streaming && static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
+    if (!streaming && std::cmp_greater(request.file_data.size(), kApfsMaximumSeedFileBytes)) {
         result.blockers.append(
             QStringLiteral("APFS raw file-write-commit payload exceeds the current size cap"));
         return result;
@@ -26511,7 +26525,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileInser
             cleanFileName, QLatin1StringView("raw file-insert-commit"), &result.blockers)) {
         return result;
     }
-    if (static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
+    if (std::cmp_greater(request.file_data.size(), kApfsMaximumSeedFileBytes)) {
         result.blockers.append(
             QStringLiteral("APFS raw file-insert-commit payload exceeds the current size cap"));
         return result;
@@ -26784,7 +26798,7 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawDirectory
     // its real bound is the container's free space (the multi-chunk allocator places it
     // across chunks 0..K and fails closed when it will not fit). A buffered payload stays
     // bounded to keep it in RAM.
-    if (!streaming && static_cast<uint64_t>(request.file_data.size()) > kApfsMaximumSeedFileBytes) {
+    if (!streaming && std::cmp_greater(request.file_data.size(), kApfsMaximumSeedFileBytes)) {
         result.blockers.append(QStringLiteral(
             "APFS raw directory-child-write-commit payload exceeds the current size cap"));
         return result;

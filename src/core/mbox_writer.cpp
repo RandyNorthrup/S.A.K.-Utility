@@ -41,7 +41,7 @@ constexpr qsizetype kMaxUnfoldableRunBytes = 900;
 // Assembly ceiling for a single message. Base64 encoding, MIME assembly and From_ escaping each
 // hold a full copy, so an unbounded body/attachment set from a hostile mail store would exhaust
 // memory; refuse it instead of dying mid-export.
-constexpr qint64 kMaxMboxEntryBytes = 1LL << 30;  // 1 GiB
+constexpr qint64 kMaxMboxEntryBytes = 1024LL * 1024 * 1024;  // 1 GiB
 constexpr qint64 kUtf8WorstBytesPerUnit = 3;
 constexpr qint64 kBase64GrowthNumerator = 4;
 constexpr qint64 kBase64GrowthDenominator = 3;

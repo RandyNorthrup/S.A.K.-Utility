@@ -56,11 +56,11 @@ constexpr double kBitsPerByte = 8.0;
 constexpr double kMegabit = 1'000'000.0;
 // Upload ACK / HEAD responses carry no meaningful body; cap them small so a hostile
 // server cannot make us buffer a large reply on the control legs of the speed test.
-constexpr qint64 kSpeedTestControlResponseCap = 64 * 1024;  // 64 KB
+constexpr qint64 kSpeedTestControlResponseCap = 64LL * 1024;  // 64 KB
 // iPerf3 -J output is a compact summary (start/intervals/end); even a long test stays
 // far under a megabyte. Cap the bytes before parsing so a corrupt or hostile stream
 // cannot drive an unbounded JSON allocation; oversized output fails closed (unparseable).
-constexpr qint64 kMaxIperfJsonBytes = 16 * 1024 * 1024;  // 16 MiB
+constexpr qint64 kMaxIperfJsonBytes = 16LL * 1024 * 1024;  // 16 MiB
 
 // iPerf3 client parameters arrive from the GUI/AI layer; clamp them to sane bands before they
 // reach the argv so a negative, zero, or absurd value cannot produce a nonsensical invocation.
@@ -72,7 +72,7 @@ constexpr int kMaxIperfStreams = 128;         // iperf3's own parallel-stream ma
 constexpr int kMinUdpBandwidthMbps = 1;
 constexpr int kMaxUdpBandwidthMbps = 10'000;  // 10 Gbps
 
-const auto kIperf3Exe = QStringLiteral("iperf3.exe");
+constexpr QLatin1StringView kIperf3Exe{"iperf3.exe"};
 
 QStringList extractAcceptedClientLines(const QString& rawText) {
     const auto text = rawText.trimmed();

@@ -96,7 +96,8 @@ auto logger::ensureLogDirectory(const std::filesystem::path& dir)
         const auto probe_name = ".sak_log_probe_" + std::to_string(stamp) + "_" +
                                 std::to_string(seq);
         const auto test_file = dir / probe_name;
-        std::ofstream test(test_file, std::ios::out | std::ios::noreplace);
+        // An ofstream adds ios::out itself.
+        std::ofstream test(test_file, std::ios::noreplace);
         if (!test.is_open()) {
             return std::unexpected(error_code::permission_denied);
         }

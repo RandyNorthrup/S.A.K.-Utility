@@ -16,6 +16,7 @@
 #include <array>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace sak {
@@ -99,7 +100,7 @@ constexpr qsizetype kHfsWrapperAllocationBlockStartOffset = 0x1C;
 constexpr qsizetype kHfsWrapperEmbeddedSignatureOffset = 0x7C;
 constexpr qsizetype kHfsWrapperEmbeddedExtentStartOffset = 0x7E;
 constexpr qsizetype kHfsWrapperEmbeddedExtentCountOffset = 0x80;
-constexpr qsizetype kBtrfsSuperblockOffset = 64 * 1024;
+constexpr qsizetype kBtrfsSuperblockOffset = 64LL * 1024;
 constexpr qsizetype kBtrfsUuidOffset = 0x20;
 constexpr qsizetype kBtrfsMagicOffset = 0x40;
 constexpr qsizetype kBtrfsMagicSize = 8;
@@ -123,7 +124,7 @@ constexpr qsizetype kSwapBadPagesOffset = kSwapInfoOffset + 8;
 constexpr qsizetype kSwapUuidOffset = kSwapInfoOffset + 12;
 constexpr qsizetype kSwapLabelOffset = kSwapInfoOffset + 28;
 constexpr qsizetype kSwapLabelSize = 16;
-constexpr qsizetype kHfsWrapperProbeBytes = 2 * 1024 * 1024;
+constexpr qsizetype kHfsWrapperProbeBytes = 2LL * 1024 * 1024;
 constexpr qsizetype kMaxProbeBytes = kHfsWrapperProbeBytes;
 constexpr qsizetype kUint16Size = 2;
 constexpr qsizetype kUint32Size = 4;
@@ -210,7 +211,7 @@ constexpr int kHex16FieldWidth = 4;
 constexpr int kHex32FieldWidth = 8;
 constexpr int kHex64FieldWidth = 16;
 constexpr int kHexBase = 16;
-constexpr int kBitsPerUint32 = 32;
+constexpr unsigned int kBitsPerUint32 = 32;
 constexpr qsizetype kBootSectorSignatureOffset = 510;
 constexpr qsizetype kBootSectorSignatureSize = 2;
 constexpr qsizetype kBootSectorOemOffset = 3;
@@ -712,7 +713,7 @@ std::optional<PartitionFileSystemDetection> detectHfsPlusFamily(const QByteArray
 std::optional<SwapSignatureInfo> swapSignatureInfo(const QByteArray& bytes,
                                                    uint64_t partitionSizeBytes) {
     for (const qsizetype pageSize : kSwapPageSizes) {
-        if (partitionSizeBytes > 0 && static_cast<uint64_t>(pageSize) > partitionSizeBytes) {
+        if (partitionSizeBytes > 0 && std::cmp_greater(pageSize, partitionSizeBytes)) {
             continue;
         }
         const qsizetype offset = pageSize - kSwapSignatureSize;
@@ -1130,7 +1131,7 @@ std::vector<ApfsObjectReference> apfsObjectReferences(const QByteArray& bytes,
     std::vector<ApfsObjectReference> references;
     appendApfsContainerObjectReferences(&references, bytes, max_file_systems);
     if (blockSize < kMinimumApfsBlockSize || blockSize > kMaximumApfsBlockSize ||
-        !isPowerOfTwo(blockSize) || blockSize > static_cast<uint32_t>(bytes.size())) {
+        !isPowerOfTwo(blockSize) || std::cmp_greater(blockSize, bytes.size())) {
         return references;
     }
 
@@ -1183,7 +1184,7 @@ bool apfsObjectMapLabels(const QStringList& labels) {
 
 bool apfsProbeBlockScanSupported(const QByteArray& bytes, uint32_t blockSize) {
     return blockSize >= kMinimumApfsBlockSize && blockSize <= kMaximumApfsBlockSize &&
-           isPowerOfTwo(blockSize) && blockSize <= static_cast<uint32_t>(bytes.size());
+           isPowerOfTwo(blockSize) && std::cmp_less_equal(blockSize, bytes.size());
 }
 
 QString apfsObjectMapDetailSummary(const QByteArray& bytes,
@@ -1292,8 +1293,9 @@ QStringList apfsSpaceManagerWarnings(const ApfsSpaceManagerContext& context,
 
 void appendApfsSpaceManagerSuccess(PartitionFileSystemDetection* detection,
                                    const ApfsSpaceManagerContext& context,
-                                   const ApfsSpaceManagerCandidate& candidate) {
-    detection->free_bytes = *candidate.freeBytes;
+                                   const ApfsSpaceManagerCandidate& candidate,
+                                   uint64_t free_bytes) {
+    detection->free_bytes = free_bytes;
     detection->details.append(
         QStringLiteral("APFS space manager block: %1")
             .arg(static_cast<qulonglong>(candidate.block_offset / context.container_block_size)));
@@ -1309,7 +1311,7 @@ void appendApfsSpaceManagerSuccess(PartitionFileSystemDetection* detection,
         QStringLiteral("APFS space manager CIBs: %1").arg(candidate.cib_count));
     detection->details.append(
         QStringLiteral("APFS space manager free blocks: %1").arg(candidate.free_blocks));
-    detection->details.append(QStringLiteral("APFS free bytes: %1").arg(*candidate.freeBytes));
+    detection->details.append(QStringLiteral("APFS free bytes: %1").arg(free_bytes));
 }
 
 std::optional<ApfsSpaceManagerCandidate> apfsSpaceManagerCandidateAt(const QByteArray& bytes,
@@ -1376,7 +1378,9 @@ bool appendApfsSpaceManagerDetails(PartitionFileSystemDetection* detection,
     const ApfsSpaceManagerContext context{.container_block_size = blockSize,
                                           .containerBlockCount = blockCount};
     const QStringList warnings = apfsSpaceManagerWarnings(context, *candidate);
-    if (!warnings.isEmpty()) {
+    // A free byte count that overflows is one of the warnings.
+    const std::optional<uint64_t> free_bytes = candidate->freeBytes;
+    if (!warnings.isEmpty() || !free_bytes.has_value()) {
         detection->details.append(QStringLiteral("APFS space manager block %1 ignored")
                                       .arg(static_cast<qulonglong>(candidate->block_offset /
                                                                    context.container_block_size)));
@@ -1386,7 +1390,7 @@ bool appendApfsSpaceManagerDetails(PartitionFileSystemDetection* detection,
         return false;
     }
 
-    appendApfsSpaceManagerSuccess(detection, context, *candidate);
+    appendApfsSpaceManagerSuccess(detection, context, *candidate, *free_bytes);
     return true;
 }
 
@@ -1553,7 +1557,9 @@ bool appendApfsSupplementalCandidate(PartitionFileSystemDetection* detection,
     const ApfsSpaceManagerContext space_context{.container_block_size = context.blockSize,
                                                 .containerBlockCount = context.blockCount};
     const QStringList warnings = apfsSpaceManagerWarnings(space_context, candidate);
-    if (!warnings.isEmpty()) {
+    // A free byte count that overflows is one of the warnings.
+    const std::optional<uint64_t> free_bytes = candidate.freeBytes;
+    if (!warnings.isEmpty() || !free_bytes.has_value()) {
         detection->details.append(
             QStringLiteral("APFS supplemental space manager block %1 ignored")
                 .arg(static_cast<qulonglong>(candidate.block_offset / context.blockSize)));
@@ -1565,7 +1571,7 @@ bool appendApfsSupplementalCandidate(PartitionFileSystemDetection* detection,
 
     detection->details.append(
         QStringLiteral("APFS space manager source: checkpoint data random read"));
-    appendApfsSpaceManagerSuccess(detection, space_context, candidate);
+    appendApfsSpaceManagerSuccess(detection, space_context, candidate, *free_bytes);
     return true;
 }
 
@@ -1971,7 +1977,7 @@ void appendApfsVolumeCandidateDetails(PartitionFileSystemDetection* detection,
                                       const QByteArray& bytes,
                                       uint32_t blockSize) {
     if (blockSize < kMinimumApfsBlockSize || blockSize > kMaximumApfsBlockSize ||
-        !isPowerOfTwo(blockSize) || blockSize > static_cast<uint32_t>(bytes.size())) {
+        !isPowerOfTwo(blockSize) || std::cmp_greater(blockSize, bytes.size())) {
         return;
     }
 

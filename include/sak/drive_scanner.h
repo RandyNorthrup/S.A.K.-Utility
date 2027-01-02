@@ -10,6 +10,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include <windows.h>
@@ -61,7 +62,7 @@ struct DriveScanResult {
  * Undetermined MUST be treated as unsafe by safety-critical callers (fail closed):
  * an inability to inspect the disk is never reported as "safe".
  */
-enum class DiskProbe {
+enum class DiskProbe : std::uint8_t {
     No,
     Yes,
     Undetermined,
@@ -74,7 +75,7 @@ enum class DiskProbe {
  * be repeated with a grown buffer instead of dropping that volume's mount paths. Failed means the
  * mount-path list could NOT be read and must never be presented as "this volume is not mounted".
  */
-enum class VolumePathQuery {
+enum class VolumePathQuery : std::uint8_t {
     Complete,
     Retry,
     Failed,

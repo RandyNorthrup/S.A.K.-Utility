@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <future>
 #include <memory>
@@ -43,7 +44,7 @@ constexpr qsizetype kMaxTextSearchLines = 500'000;
 /// a single very long line. Lines past this length are not scanned at all and
 /// the file is recorded as unreadable, so the omission is surfaced rather than
 /// silently swallowed.
-constexpr qsizetype kMaxScanLineChars = 256 * 1024;
+constexpr qsizetype kMaxScanLineChars = 256LL * 1024;
 
 /// GetDriveTypeW() value for a mapped network drive. Named here so the
 /// classification is available on every platform; the value is checked against
@@ -62,9 +63,9 @@ constexpr int kMaxNetworkTimeoutSec = 300;
 
 constexpr int kByteIndex2 = 2;
 constexpr int kByteIndex3 = 3;
-constexpr int kByteShift8 = 8;
-constexpr int kByteShift16 = 16;
-constexpr int kByteShift24 = 24;
+constexpr unsigned int kByteShift8 = 8;
+constexpr unsigned int kByteShift16 = 16;
+constexpr unsigned int kByteShift24 = 24;
 constexpr int kExifTagHexWidth = 4;
 constexpr int kExifShortBytes = 2;
 constexpr int kExifLongBytes = 4;
@@ -200,7 +201,7 @@ struct BoundedReadWindow {
                                                                       DWORD& read_bytes) {
     using Step = AdvancedSearchWorker::NetworkReadStep;
     constexpr quint64 kLow32BitMask = 0xFF'FF'FF'FFULL;
-    constexpr int kDwordBitCount = 32;
+    constexpr unsigned int kDwordBitCount = 32;
     read_bytes = 0;
 
     OVERLAPPED overlapped{};
@@ -962,7 +963,7 @@ auto AdvancedSearchWorker::execute() -> std::expected<void, sak::error_code> {
 // -- File Search Dispatcher --------------------------------------------------
 
 static bool shouldSearchText(const QString& ext, bool handled_as_special) {
-    if (handled_as_special && kArchiveExtensions.contains(ext)) {
+    if (handled_as_special && archiveExtensions().contains(ext)) {
         return false;
     }
     static const QSet<QString> kBinaryImageExts = {
@@ -987,17 +988,17 @@ QVector<SearchMatch> AdvancedSearchWorker::searchFile(const QString& filePath,
 
     bool handled_as_special = false;
 
-    if (m_config.search_image_metadata && kImageExtensions.contains(ext)) {
+    if (m_config.search_image_metadata && imageExtensions().contains(ext)) {
         matches.append(searchImageMetadata(filePath, regex));
         handled_as_special = true;
     }
 
-    if (m_config.search_file_metadata && kFileMetadataExtensions.contains(ext)) {
+    if (m_config.search_file_metadata && fileMetadataExtensions().contains(ext)) {
         matches.append(searchFileMetadata(filePath, regex));
         handled_as_special = true;
     }
 
-    if (m_config.search_in_archives && kArchiveExtensions.contains(ext)) {
+    if (m_config.search_in_archives && archiveExtensions().contains(ext)) {
         matches.append(searchArchive(filePath, regex));
         handled_as_special = true;
     }
@@ -1184,8 +1185,9 @@ namespace {
 
 /// @brief Read a 16-bit big-endian unsigned integer from raw bytes
 [[nodiscard]] inline uint16_t readBE16(const char* data) {
-    return static_cast<uint16_t>((static_cast<uint8_t>(data[0]) << kByteShift8) |
-                                 static_cast<uint8_t>(data[1]));
+    return static_cast<uint16_t>(
+        (static_cast<uint32_t>(static_cast<uint8_t>(data[0])) << kByteShift8) |
+        static_cast<uint8_t>(data[1]));
 }
 
 /// @brief Read a 32-bit unsigned integer respecting byte order
@@ -1205,11 +1207,11 @@ namespace {
 /// @brief Read a 16-bit unsigned integer respecting byte order
 [[nodiscard]] inline uint16_t readU16(const char* data, bool littleEndian) {
     if (littleEndian) {
-        return static_cast<uint16_t>(static_cast<uint8_t>(data[0]) |
-                                     (static_cast<uint8_t>(data[1]) << kByteShift8));
+        return static_cast<uint16_t>(
+            static_cast<uint8_t>(data[0]) |
+            (static_cast<uint32_t>(static_cast<uint8_t>(data[1])) << kByteShift8));
     }
-    return static_cast<uint16_t>((static_cast<uint8_t>(data[0]) << kByteShift8) |
-                                 static_cast<uint8_t>(data[1]));
+    return readBE16(data);
 }
 
 struct ExifTagEntry {
@@ -1360,7 +1362,7 @@ QString formatExifMultiValues(int type_size, uint32_t count, const char* valuePt
     const uint32_t limit = std::min(count, kMaxMultiValues);
     QStringList parts;
     for (uint32_t idx = 0; idx < limit; ++idx) {
-        parts.append(QString::number(reader(valuePtr + (idx * type_size))));
+        parts.append(QString::number(reader(valuePtr + (qsizetype{idx} * type_size))));
     }
     return parts.join(QStringLiteral(", "));
 }
@@ -1372,7 +1374,7 @@ QString formatExifRationals(uint32_t count, const char* valuePtr, bool littleEnd
     const uint32_t limit = std::min(count, kMaxMultiValues);
     QStringList parts;
     for (uint32_t idx = 0; idx < limit; ++idx) {
-        const QString rat = extractExifRational(valuePtr + (idx * kExifRationalBytes),
+        const QString rat = extractExifRational(valuePtr + (qsizetype{idx} * kExifRationalBytes),
                                                 littleEndian);
         if (!rat.isEmpty()) {
             parts.append(rat);
@@ -1789,7 +1791,7 @@ QVector<SearchMatch> AdvancedSearchWorker::searchImageMetadata(const QString& fi
                                                                const QRegularExpression& regex) {
     QVector<SearchMatch> matches;
 
-    constexpr qint64 kMaxImageMetadataRead = 256 * 1024;
+    constexpr qint64 kMaxImageMetadataRead = 256LL * 1024;
     const auto read = readSearchFileBytes(filePath, kMaxImageMetadataRead);
     if (!read) {
         // Unreadable image: count it so an empty result is not mistaken for a
@@ -1881,8 +1883,8 @@ constexpr std::uint16_t kZipZip64EndOfCentralDirTail = 0x0606;
     if (raw[0] != kZipSignaturePk0 || raw[1] != kZipSignaturePk1) {
         return false;
     }
-    const auto tail =
-        static_cast<std::uint16_t>((raw[kByteIndex2] << kByteShift8) | raw[kByteIndex3]);
+    const auto tail = static_cast<std::uint16_t>(
+        (static_cast<std::uint32_t>(raw[kByteIndex2]) << kByteShift8) | raw[kByteIndex3]);
     return tail == kZipCentralDirTail || tail == kZipEndOfCentralDirTail ||
            tail == kZipZip64EndOfCentralDirTail;
 }
@@ -1920,7 +1922,7 @@ constexpr std::uint8_t kId3EncodingLatin1 = 0;
 constexpr std::uint8_t kId3EncodingUtf16 = 1;
 constexpr std::uint8_t kId3EncodingUtf16Be = 2;
 constexpr std::uint8_t kId3EncodingUtf8 = 3;
-constexpr qint64 kMaxMetadataRead = 512 * 1024;
+constexpr qint64 kMaxMetadataRead = 512LL * 1024;
 constexpr qint64 kMaxZipMetadataRead = 10LL * 1024 * 1024;
 constexpr qint64 kMaxArchiveSize = 100LL * 1024 * 1024;
 constexpr int kZipLocalHeaderSize = 30;
@@ -2037,7 +2039,7 @@ QByteArray decompressZipEntry(
     // /Key (value) Info entries. This is a deliberately shallow parse: an Info
     // dictionary that lives near the tail of a large PDF (past this window) is
     // not extracted -- filesystem metadata still applies via the caller.
-    constexpr qsizetype kPdfScanMaxBytes = 32 * 1024;
+    constexpr qsizetype kPdfScanMaxBytes = 32LL * 1024;
     const qsizetype scanSizeBytes = std::min(kPdfScanMaxBytes, fileData.size());
     const int scanSize = static_cast<int>(scanSizeBytes);
     const QString pdfText = QString::fromLatin1(fileData.left(scanSize));

@@ -14,6 +14,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <optional>
 
 namespace sak {
@@ -69,7 +70,7 @@ public:
     };
 
     /// @brief Supported release channels
-    enum class ReleaseChannel {
+    enum class ReleaseChannel : std::uint8_t {
         Retail,          ///< Latest public release (stable)
         ReleasePreview,  ///< Release Preview channel
         Beta,            ///< Beta channel

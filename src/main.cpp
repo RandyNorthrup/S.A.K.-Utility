@@ -117,7 +117,7 @@ void writeStartupSmokePhase(bool startup_smoke_test, const char* phase) {
     if (!startup_smoke_test) {
         return;
     }
-    const auto tick = static_cast<unsigned long long>(::GetTickCount64());
+    const ULONGLONG tick = ::GetTickCount64();
     if (std::fprintf(stderr, "SAK_STARTUP_PHASE tick_ms=%llu phase=%s\n", tick, phase) < 0 ||
         std::fflush(stderr) != 0) {
         throw std::runtime_error("Startup smoke phase output failed");
@@ -194,8 +194,8 @@ qint64 msSinceProcessStart() {
     FILETIME now{};
     ::GetSystemTimeAsFileTime(&now);
     const auto ticks = [](const FILETIME& time) {
-        return (static_cast<qint64>(time.dwHighDateTime) << 32) |
-               static_cast<qint64>(time.dwLowDateTime);
+        return static_cast<qint64>((static_cast<quint64>(time.dwHighDateTime) << 32U) |
+                                   time.dwLowDateTime);
     };
     constexpr qint64 kFileTimeTicksPerMs = 10'000;
     return (std::max)(qint64{0}, (ticks(now) - ticks(created)) / kFileTimeTicksPerMs);

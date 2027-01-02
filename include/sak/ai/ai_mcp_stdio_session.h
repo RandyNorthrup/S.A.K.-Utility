@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -179,7 +180,7 @@ private:
         mutable QMutex mutex;
         QString reason;
     };
-    enum class CancellableDispatch {
+    enum class CancellableDispatch : std::uint8_t {
         NotDispatched,  ///< The worker's event loop refused the call.
         Completed,      ///< The work ran to its own result.
         Cancelled,      ///< Canceled; the work returned after its Job was terminated.

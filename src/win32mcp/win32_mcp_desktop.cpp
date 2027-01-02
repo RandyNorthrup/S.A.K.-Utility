@@ -15,6 +15,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <cstdint>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -193,7 +194,8 @@ constexpr int kRgb32BytesPerPixel = 4;  // Format_RGB32 stores 4 bytes per pixel
 // Encode a top-down 32bpp buffer as base64 PNG. Format_RGB32 reads the B,G,R,X bytes a screen
 // DIB holds (little-endian) and ignores the unused 4th byte, so an opaque capture round-trips.
 QString encodePng(const uchar* bits, int width, int height) {
-    const QImage image(bits, width, height, width * kRgb32BytesPerPixel, QImage::Format_RGB32);
+    const QImage image(
+        bits, width, height, qsizetype{width} * kRgb32BytesPerPixel, QImage::Format_RGB32);
     if (image.isNull()) {
         return {};
     }
@@ -613,7 +615,8 @@ QString buildOutline(const QVector<UiaNode>& nodes) {
     lines.reserve(nodes.size());
     for (int i = 0; i < nodes.size(); ++i) {
         const UiaNode& node = nodes[i];
-        const QString indent(std::min(node.m_depth, kMaxIndentDepth) * 2, QLatin1Char(' '));
+        const QString indent(qsizetype{std::min(node.m_depth, kMaxIndentDepth)} * 2,
+                             QLatin1Char(' '));
         QString line = QStringLiteral("%1[%2] %3").arg(indent).arg(i).arg(node.m_role);
         if (!node.m_name.isEmpty()) {
             line += QStringLiteral(" \"%1\"").arg(escapeOutlineText(node.m_name));
@@ -788,7 +791,7 @@ ToolResult toolUiaGetControlValue(const QJsonObject& args) {
 // pattern (Absent) is a reason to try the next one; a pattern that IS present but whose call
 // fails (Failed) is a real error to surface, not a reason to silently fall through to a different
 // action on the same control.
-enum class PatternResult {
+enum class PatternResult : std::uint8_t {
     Absent,
     Done,
     Failed

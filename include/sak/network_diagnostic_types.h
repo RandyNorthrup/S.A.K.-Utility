@@ -252,7 +252,7 @@ struct PortScanResult {
     QString target;
     uint16_t port = 0;
 
-    enum class State {
+    enum class State : std::uint8_t {
         Open,
         Closed,
         Filtered,
@@ -280,7 +280,7 @@ struct PortPreset {
 
 /// @brief Bandwidth test result (iPerf3 or HTTP)
 struct BandwidthTestResult {
-    enum class TestMode {
+    enum class TestMode : std::uint8_t {
         LanIperf3,
         WanHttp
     };
@@ -377,7 +377,7 @@ struct WiFiChannelUtilization {
 
 /// @brief Active network connection info
 struct ConnectionInfo {
-    enum class Protocol {
+    enum class Protocol : std::uint8_t {
         TCP,
         UDP
     };
@@ -408,19 +408,19 @@ struct FirewallRule {
     QString description;
     bool enabled = false;
 
-    enum class Direction {
+    enum class Direction : std::uint8_t {
         Inbound,
         Outbound
     };
     Direction direction = Direction::Inbound;
 
-    enum class Action {
+    enum class Action : std::uint8_t {
         Allow,
         Block
     };
     Action action = Action::Allow;
 
-    enum class Protocol {
+    enum class Protocol : std::uint8_t {
         TCP,
         UDP,
         ICMPv4,
@@ -438,12 +438,17 @@ struct FirewallRule {
     QString applicationPath;
     QString serviceName;
 
-    enum class Profile : int {
+    enum class Profile : std::uint8_t {
         Domain = 1,
         Private = 2,
         Public = 4
     };
     int profiles = 0;
+
+    /// True when the rule's mask names @p profile.
+    [[nodiscard]] bool appliesTo(Profile profile) const {
+        return (static_cast<unsigned int>(profiles) & static_cast<unsigned int>(profile)) != 0;
+    }
 
     QString grouping;
 
@@ -460,7 +465,7 @@ struct FirewallConflict {
     FirewallRule ruleB;
     QString conflictDescription;
 
-    enum class Severity {
+    enum class Severity : std::uint8_t {
         Info,
         Warning,
         Critical
@@ -473,7 +478,7 @@ struct FirewallGap {
     QString description;
     QString recommendation;
 
-    enum class Severity {
+    enum class Severity : std::uint8_t {
         Info,
         Warning
     };
@@ -490,7 +495,7 @@ struct NetworkShareInfo {
     QString shareName;
     QString uncPath;
 
-    enum class ShareType {
+    enum class ShareType : std::uint8_t {
         Disk,
         Printer,
         Device,

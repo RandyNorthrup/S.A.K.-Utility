@@ -38,14 +38,14 @@ constexpr int kJpegMarkerSize = 2;
 constexpr int kJpegSignatureSize = 3;
 constexpr int kPdfSignatureSize = 5;
 constexpr int kPdfEofMarkerSize = 5;
-constexpr int kByteBits = 8;
+constexpr unsigned int kByteBits = 8;
 constexpr int kOffsetBaseHex = 16;
 constexpr int kRecoveredOffsetDigits = 12;
 constexpr int kWindowsDevicePrefixLength = 4;
 constexpr int kDriveLetterPathLength = 2;
 constexpr int kDriveLetterSeparatorIndex = 1;
 constexpr uint64_t kMinimumCandidateAdvance = 1;
-constexpr qint64 kHashChunkBytes = 1024 * 1024;
+constexpr qint64 kHashChunkBytes = 1024LL * 1024;
 // Forward-scan work budget (B8-14): a real image scans ~= its data size in total
 // (sparse, terminated signatures); allow a small multiple of that plus a floor so a
 // hostile image of repeated unterminated signatures fails closed to a partial result
@@ -111,7 +111,7 @@ std::optional<uint64_t> pngSizeAt(const QByteArray& data,
         if (chunkEnd < cursor || chunkEnd > data.size()) {
             return std::nullopt;
         }
-        if (static_cast<uint64_t>(chunkEnd - offset) > maxCandidateBytes) {
+        if (std::cmp_greater(chunkEnd - offset, maxCandidateBytes)) {
             return std::nullopt;
         }
         const auto type = QByteArrayView(data).sliced(cursor + kPngChunkTypeOffset,
@@ -156,7 +156,7 @@ std::optional<uint64_t> jpegSizeAt(const QByteArray& data,
     // uint64 and clamp it to the bytes actually available (offset <= data.size(), guaranteed by
     // hasBytesAt above), so offset + span never exceeds data.size() (F2).
     const qsizetype available = data.size() - offset;
-    const qsizetype span = maxCandidateBytes >= static_cast<uint64_t>(available)
+    const qsizetype span = std::cmp_greater_equal(maxCandidateBytes, available)
                                ? available
                                : static_cast<qsizetype>(maxCandidateBytes);
     const qsizetype limit = offset + span;
@@ -182,7 +182,7 @@ std::optional<uint64_t> pdfSizeAt(const QByteArray& data,
     // uint64 and clamp it to the bytes actually available (offset <= data.size(), guaranteed by
     // hasBytesAt above), so offset + span never exceeds data.size() (F2).
     const qsizetype available = data.size() - offset;
-    const qsizetype span = maxCandidateBytes >= static_cast<uint64_t>(available)
+    const qsizetype span = std::cmp_greater_equal(maxCandidateBytes, available)
                                ? available
                                : static_cast<qsizetype>(maxCandidateBytes);
     const qsizetype limit = offset + span;
@@ -338,7 +338,7 @@ QByteArray readSequentialBytes(QFile* image, uint64_t offset, uint64_t size) {
     // abort. Anything larger grows through append instead, still bounded by the source (F3).
     bytes.reserve(
         static_cast<qsizetype>(std::min<uint64_t>(whole, kFileRecoveryDefaultMaxCandidateBytes)));
-    while (static_cast<uint64_t>(bytes.size()) < whole) {
+    while (std::cmp_less(bytes.size(), whole)) {
         const qint64 chunkSize = static_cast<qint64>(std::min<uint64_t>(
             static_cast<uint64_t>(kHashChunkBytes), whole - static_cast<uint64_t>(bytes.size())));
         const QByteArray chunk = image->read(chunkSize);
@@ -356,7 +356,7 @@ QByteArray readCandidateBytes(QFile* image, const FileRecoveryCandidate& candida
     // caller-influenced bytes, so fall through and re-read from the read-only source rather than
     // writing them verbatim as "recovered" (F4).
     if (!candidate.sha256.isEmpty() &&
-        static_cast<uint64_t>(candidate.recovered_bytes.size()) == candidate.size_bytes) {
+        std::cmp_equal(candidate.recovered_bytes.size(), candidate.size_bytes)) {
         return candidate.recovered_bytes;
     }
     if (isWindowsRawDevicePath(image->fileName())) {
@@ -367,7 +367,7 @@ QByteArray readCandidateBytes(QFile* image, const FileRecoveryCandidate& candida
     }
     if (image->seek(static_cast<qint64>(candidate.offset_bytes))) {
         const QByteArray bytes = image->read(static_cast<qint64>(candidate.size_bytes));
-        if (static_cast<uint64_t>(bytes.size()) == candidate.size_bytes) {
+        if (std::cmp_equal(bytes.size(), candidate.size_bytes)) {
             return bytes;
         }
     }
@@ -450,7 +450,7 @@ bool candidateBytesMatch(const QByteArray& bytes,
         warnings->append(QStringLiteral("Skipped zero-size candidate: %1").arg(candidate.id));
         return false;
     }
-    if (static_cast<uint64_t>(bytes.size()) != candidate.size_bytes) {
+    if (std::cmp_not_equal(bytes.size(), candidate.size_bytes)) {
         warnings->append(
             QStringLiteral("Skipped candidate with unreadable byte range: %1").arg(candidate.id));
         return false;
@@ -629,7 +629,7 @@ struct ScanSource {
 // genuine read error becomes a partial result rather than a clean-looking empty scan (F2/F10/F11).
 void fillScanWindow(const ScanSource& source, ScanWindow* window, FileRecoveryScanResult* result) {
     window->reaches_end = false;
-    while (static_cast<uint64_t>(window->data.size()) < source.wanted_in_memory) {
+    while (std::cmp_less(window->data.size(), source.wanted_in_memory)) {
         if (result->bytes_read >= source.scan_bytes) {
             window->reaches_end = true;
             break;

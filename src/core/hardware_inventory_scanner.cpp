@@ -168,13 +168,38 @@ QString dxgiVendorName(unsigned int vendor_id) {
 ///         (WARP) adapter that should be skipped.
 bool tryBuildGpuFromAdapter(IDXGIAdapter1* adapter, sak::GpuInfo& out) {
     DXGI_ADAPTER_DESC1 desc{};
-    if (!SUCCEEDED(adapter->GetDesc1(&desc)) || ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0u)) {
+    if (!SUCCEEDED(adapter->GetDesc1(&desc)) ||
+        ((desc.Flags & static_cast<UINT>(DXGI_ADAPTER_FLAG_SOFTWARE)) != 0u)) {
         return false;
     }
     out.name = QString::fromWCharArray(desc.Description);
     out.vram_bytes = desc.DedicatedVideoMemory;
     out.manufacturer = dxgiVendorName(desc.VendorId);
     return true;
+}
+
+// Charging is the battery's own flag. ACLineStatus says only that a charger is connected, and a
+// full battery on a charger is not charging.
+QString batteryStatusText(const SYSTEM_POWER_STATUS& power) {
+    constexpr unsigned int kChargingFlag = 8;
+    constexpr unsigned int kUnknownBatteryStatus = 255;
+    constexpr unsigned int kOnBattery = 0;
+    constexpr unsigned int kOnAcPower = 1;
+    const unsigned int battery_flag = power.BatteryFlag;
+    const unsigned int ac_line_status = power.ACLineStatus;
+    if (battery_flag == kUnknownBatteryStatus) {
+        return QStringLiteral("Unknown");
+    }
+    if ((battery_flag & kChargingFlag) != 0) {
+        return QStringLiteral("Charging");
+    }
+    if (ac_line_status == kOnAcPower) {
+        return QStringLiteral("On AC power");
+    }
+    if (ac_line_status == kOnBattery) {
+        return QStringLiteral("Discharging");
+    }
+    return QStringLiteral("Unknown");
 }
 
 }  // namespace
@@ -948,26 +973,11 @@ bool HardwareInventoryScanner::queryBatteryPowerStatus(BatteryInfo& info) {
         return false;
     }
 
-    info.estimated_minutes = (power_status.BatteryLifeTime == static_cast<DWORD>(-1))
+    info.estimated_minutes = (power_status.BatteryLifeTime == BATTERY_LIFE_UNKNOWN)
                                  ? 0
                                  : power_status.BatteryLifeTime / sak::kSecondsPerMinute;
 
-    // Charging is the battery's own flag. ACLineStatus says only that a charger is connected,
-    // and a full battery on a charger is not charging.
-    constexpr BYTE kChargingFlag = 8;
-    constexpr BYTE kUnknownBatteryStatus = 255;
-    if (power_status.BatteryFlag == kUnknownBatteryStatus) {
-        info.status = "Unknown";
-    } else if ((power_status.BatteryFlag & kChargingFlag) != 0) {
-        info.status = "Charging";
-    } else if (power_status.ACLineStatus == 1) {
-        info.status = "On AC power";
-    } else if (power_status.ACLineStatus == 0) {
-        info.status = "Discharging";
-    } else {
-        info.status = "Unknown";
-    }
-
+    info.status = batteryStatusText(power_status);
     return true;
 }
 

@@ -18,6 +18,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -44,9 +45,9 @@ constexpr const char* kWin32McpBrowserHostEnv = "SAK_WIN32_MCP_BROWSER_HOST";
 // A single MCP request is one compact JSON object on its own line; a legitimate one is small. Cap
 // the read so a peer that never sends a newline cannot force unbounded memory growth on this
 // process. 4 MiB comfortably clears any real tool call while bounding a hostile/runaway stream.
-constexpr std::size_t kMaxRequestLineBytes = 4u * 1024u * 1024u;
+constexpr std::size_t kMaxRequestLineBytes = 4ULL * 1024ULL * 1024ULL;
 
-enum class LineRead {
+enum class LineRead : std::uint8_t {
     Ok,
     Eof,
     TooLong

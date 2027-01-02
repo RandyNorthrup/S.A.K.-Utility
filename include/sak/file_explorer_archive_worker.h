@@ -16,11 +16,13 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
+
 namespace sak {
 
 /// Extraction destination policy (Files DecompressArchiveHere /
 /// DecompressArchiveHereSmart / DecompressArchiveToChildFolder).
-enum class FileExplorerArchiveWrapMode {
+enum class FileExplorerArchiveWrapMode : std::uint8_t {
     None,   ///< Extract directly into the current folder.
     Smart,  ///< Wrap unless the archive has a single top-level root.
     Wrap,   ///< Always wrap in "{archive stem}".

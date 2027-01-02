@@ -18,12 +18,87 @@
 
 namespace sak {
 
-/// @brief A path as UTF-8. Use this where a path becomes text, not path::string(): that converts to
-/// the system code page and throws on any character the code page does not have, so one file with
-/// a name from another language can end a whole operation.
+namespace detail {
+
+/// @brief Append one code point as UTF-8. A surrogate value gets the three bytes its number maps
+/// to, which is not valid UTF-8 and so can never equal the text of another name.
+inline void appendCodePointAsUtf8(std::string& out, char32_t code_point) {
+    constexpr char32_t kOneByteEnd = 0x80;
+    constexpr char32_t kTwoByteEnd = 0x800;
+    constexpr char32_t kThreeByteEnd = 0x10000;
+    constexpr char32_t kTwoByteLead = 0xC0;
+    constexpr char32_t kThreeByteLead = 0xE0;
+    constexpr char32_t kFourByteLead = 0xF0;
+    constexpr char32_t kContinuationLead = 0x80;
+    constexpr char32_t kContinuationMask = 0x3F;
+    constexpr unsigned int kSecondLast = 6;
+    constexpr unsigned int kThirdLast = 12;
+    constexpr unsigned int kFourthLast = 18;
+    const auto append_byte = [&out](char32_t value) {
+        out.push_back(static_cast<char>(static_cast<unsigned char>(value)));
+    };
+    const auto append_continuation = [&append_byte, code_point](unsigned int shift) {
+        append_byte(kContinuationLead | ((code_point >> shift) & kContinuationMask));
+    };
+    if (code_point < kOneByteEnd) {
+        append_byte(code_point);
+        return;
+    }
+    if (code_point < kTwoByteEnd) {
+        append_byte(kTwoByteLead | (code_point >> kSecondLast));
+    } else if (code_point < kThreeByteEnd) {
+        append_byte(kThreeByteLead | (code_point >> kThirdLast));
+        append_continuation(kSecondLast);
+    } else {
+        append_byte(kFourByteLead | (code_point >> kFourthLast));
+        append_continuation(kThirdLast);
+        append_continuation(kSecondLast);
+    }
+    append_continuation(0);
+}
+
+}  // namespace detail
+
+/// @brief A path as UTF-8. Use this where a path becomes text, not path::string() or
+/// path::u8string(). The first converts to the system code page and throws on any character the
+/// code page does not have; the second throws on half of a surrogate pair, which NTFS allows in a
+/// name. Either way one oddly named file ends a whole operation. Half a pair is kept here as the
+/// bytes of its own value, so two different names never give the same text.
 [[nodiscard]] inline std::string pathAsUtf8(const std::filesystem::path& path) {
-    const std::u8string utf8 = path.u8string();
-    return {utf8.begin(), utf8.end()};
+    constexpr char32_t kHighSurrogateFirst = 0xD800;
+    constexpr char32_t kLowSurrogateFirst = 0xDC00;
+    constexpr char32_t kLowSurrogateEnd = 0xE000;
+    constexpr char32_t kSupplementaryFirst = 0x10000;
+    constexpr unsigned int kHighSurrogateShift = 10;
+    const std::wstring& name = path.native();
+    std::string utf8;
+    utf8.reserve(name.size());
+    char32_t high = 0;  // a high surrogate still waiting for its other half
+    for (const wchar_t unit : name) {
+        const auto value = static_cast<char32_t>(unit);
+        const bool is_low = value >= kLowSurrogateFirst && value < kLowSurrogateEnd;
+        if (high != 0 && is_low) {
+            detail::appendCodePointAsUtf8(
+                utf8,
+                kSupplementaryFirst + ((high - kHighSurrogateFirst) << kHighSurrogateShift) +
+                    (value - kLowSurrogateFirst));
+            high = 0;
+            continue;
+        }
+        if (high != 0) {
+            detail::appendCodePointAsUtf8(utf8, high);
+            high = 0;
+        }
+        if (value >= kHighSurrogateFirst && value < kLowSurrogateFirst) {
+            high = value;
+            continue;
+        }
+        detail::appendCodePointAsUtf8(utf8, value);
+    }
+    if (high != 0) {
+        detail::appendCodePointAsUtf8(utf8, high);
+    }
+    return utf8;
 }
 
 /// @brief Path utility functions for file system operations

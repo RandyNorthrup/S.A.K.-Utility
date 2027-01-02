@@ -143,11 +143,12 @@ void redactRegisteredSecrets(QString& result) {
 // quote as \x22 (the same character to the regex engine). A quote inside a raw string makes
 // lizard's C++ tokenizer lose its place, after which it measures none of the functions that
 // follow -- the complexity gate then passes code it never saw.
-const QRegularExpression kCookieHeaderRegex(
-    QStringLiteral(R"((?<![A-Za-z0-9_\-])((?:set-)?cookie)[ \t]*:[ \t]*[^\s\x22'][^\r\n]*)"),
-    QRegularExpression::CaseInsensitiveOption);
+constexpr QLatin1StringView kCookieHeaderPattern{
+    R"((?<![A-Za-z0-9_\-])((?:set-)?cookie)[ \t]*:[ \t]*[^\s\x22'][^\r\n]*)"};
 
 void redactCookieHeaders(QString& result) {
+    static const QRegularExpression kCookieHeaderRegex(kCookieHeaderPattern,
+                                                       QRegularExpression::CaseInsensitiveOption);
     result.replace(kCookieHeaderRegex, QStringLiteral("\\1: [redacted]"));
 }
 
@@ -156,11 +157,12 @@ void redactCookieHeaders(QString& result) {
 // which captures one identifier, judged only "Content" and printed the passphrase. A passphrase
 // may contain spaces, so the rest of the line goes. netsh's English label only: a localized
 // Windows prints its own words, which this does not know.
-const QRegularExpression kWifiKeyContentRegex(
-    QStringLiteral(R"((?<![A-Za-z0-9_])(key content[ \t]*:[ \t]*)[^\s][^\r\n]*)"),
-    QRegularExpression::CaseInsensitiveOption);
+constexpr QLatin1StringView kWifiKeyContentPattern{
+    R"((?<![A-Za-z0-9_])(key content[ \t]*:[ \t]*)[^\s][^\r\n]*)"};
 
 void redactWifiKeyContent(QString& result) {
+    static const QRegularExpression kWifiKeyContentRegex(kWifiKeyContentPattern,
+                                                         QRegularExpression::CaseInsensitiveOption);
     result.replace(kWifiKeyContentRegex, QStringLiteral("\\1[redacted]"));
 }
 
@@ -191,11 +193,10 @@ constexpr int kAssignmentNameGroup = 1;
 constexpr int kAssignmentSeparatorGroup = 2;
 constexpr int kAssignmentSchemeGroup = 3;
 constexpr int kAssignmentBareValueGroup = 4;
-const QRegularExpression kSecretAssignmentRegex(
-    QStringLiteral(R"((?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.\-]*)(\x22?\s*[:=]\s*))"
-                   R"((?:\x22[^\x22]*\x22|'[^']*'|)"
-                   R"((?:(basic|bearer|digest|negotiate|ntlm)\s+)?([^\s\x22';,]{4,}))\x22?)"),
-    QRegularExpression::CaseInsensitiveOption);
+constexpr QLatin1StringView kSecretAssignmentPattern{
+    R"((?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.\-]*)(\x22?\s*[:=]\s*))"
+    R"((?:\x22[^\x22]*\x22|'[^']*'|)"
+    R"((?:(basic|bearer|digest|negotiate|ntlm)\s+)?([^\s\x22';,]{4,}))\x22?)"};
 
 // A bare true or false is a FACT about a secret, never one: Get-LocalUser prints
 // `UserMayChangePassword : True` and Active Directory `CannotChangePassword : False` for every
@@ -240,6 +241,8 @@ void appendRedactedAssignment(QString& rewritten,
 }
 
 void redactAssignmentSecrets(QString& result) {
+    static const QRegularExpression kSecretAssignmentRegex(
+        kSecretAssignmentPattern, QRegularExpression::CaseInsensitiveOption);
     QString rewritten;
     qsizetype copied_to = 0;
     qsizetype offset = 0;

@@ -370,7 +370,11 @@ ExecutionBroker::~ExecutionBroker() {
         }
     }
     if (m_job) {
-        static_cast<void>(m_job->terminate());
+        if (const auto terminated = m_job->terminate(); !terminated) {
+            // Custody still holds the Job, whose kill-on-close ends the processes at exit.
+            sak::logError("Could not terminate the AI command's Job before handing it over: {}",
+                          terminated.error().toStdString());
+        }
         quarantineCommandJob(std::move(m_job),
                              QStringLiteral("the broker was destroyed with the command's "
                                             "processes still active"));

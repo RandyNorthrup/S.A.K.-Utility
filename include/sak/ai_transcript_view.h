@@ -48,7 +48,7 @@ public:
     [[nodiscard]] bool appendLoadedLine(const QString& line);
     /// Removes every message and its bubble at once.
     void clearMessages();
-    [[nodiscard]] int messageCount() const noexcept { return m_messages.size(); }
+    [[nodiscard]] int messageCount() const noexcept { return static_cast<int>(m_messages.size()); }
 
     void setActivityText(const QString& text);
     void updateActivityFrame();

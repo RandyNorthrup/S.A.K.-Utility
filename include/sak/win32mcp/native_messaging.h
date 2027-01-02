@@ -7,6 +7,8 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <cstdint>
+
 /// @file native_messaging.h
 /// @brief Chrome Native Messaging wire framing for the browser-control bridge.
 ///
@@ -47,7 +49,7 @@ inline constexpr int kBrowserBridgeProtocol = 2;
 
 /// One attempt to decode a frame from the front of a byte buffer.
 struct NativeFrame {
-    enum class Status {
+    enum class Status : std::uint8_t {
         Ok,        ///< A complete, valid frame was decoded into `message`.
         NeedMore,  ///< The buffer does not yet hold a full frame; read more bytes.
         Error      ///< The frame is malformed (bad length or non-object JSON).

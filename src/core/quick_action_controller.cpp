@@ -333,9 +333,11 @@ void QuickActionController::requestRun(const QuickActionRun& run) {
         return;
     }
     if (m_current.has_value()) {
+        // Copied: a slot on runLog may end the current run before runQueued is emitted.
+        const QString running_action = m_current->action_name;
         m_queue.enqueue(run);
-        logRun(run, QStringLiteral("Queued behind %1").arg(m_current->action_name));
-        Q_EMIT runQueued(run, m_current->action_name);
+        logRun(run, QStringLiteral("Queued behind %1").arg(running_action));
+        Q_EMIT runQueued(run, running_action);
         return;
     }
     if (retiring != nullptr) {
@@ -400,7 +402,7 @@ void QuickActionController::startRun(const QuickActionRun& run) {
     Q_EMIT runStarted(run);
     logRun(run, QStringLiteral("Execution started"));
     if (m_current_elevated) {
-        startElevated(action);
+        startElevated(action, run);
     } else {
         startInProcess(action);
     }
@@ -432,14 +434,15 @@ void QuickActionController::startInProcess(QuickAction* action) {
     m_thread->start();
 }
 
-QString QuickActionController::elevatedRunRefusal(const QString& task_id) const {
+QString QuickActionController::elevatedRunRefusal(const QString& task_id,
+                                                  const QString& output_folder) {
     if (task_id.isEmpty()) {
         return QStringLiteral("No elevated helper task is registered for this action");
     }
     // Fail closed: the folder goes to the ELEVATED helper as the place it writes with
     // administrator rights. A relative path (resolved against a mutable CWD), a UNC/device
     // literal or a path reached through a symlink/junction is refused rather than handed over.
-    const QString folder = m_current->output_folder.trimmed();
+    const QString folder = output_folder.trimmed();
     if (!folder.isEmpty() && (!QDir::isAbsolutePath(folder) || isNetworkOrDevicePath(folder) ||
                               pathReparseUnsafe(folder))) {
         return QStringLiteral(
@@ -467,22 +470,23 @@ ElevationBroker& QuickActionController::elevationBroker() {
     return *m_broker;
 }
 
-void QuickActionController::startElevated(QuickAction* action) {
+void QuickActionController::startElevated(QuickAction* action, const QuickActionRun& run) {
     action->updateStatus(QuickAction::ActionStatus::Running);
     const QString task_id = elevatedTaskIdForQuickAction(action->name());
-    if (const QString refusal = elevatedRunRefusal(task_id); !refusal.isEmpty()) {
-        logRun(*m_current, refusal);
+    if (const QString refusal = elevatedRunRefusal(task_id, run.output_folder);
+        !refusal.isEmpty()) {
+        logRun(run, refusal);
         const QuickAction::ExecutionResult result = failedResult(refusal);
         action->applyExecutionResult(result, QuickAction::ActionStatus::Failed);
         finishCurrent(result, QuickAction::ActionStatus::Failed);
         return;
     }
-    const QJsonObject payload = buildElevatedActionPayload(
-        task_id, m_current->output_folder, m_current->output_folder_warning_accepted);
-    Q_EMIT runProgress(*m_current,
+    const QJsonObject payload =
+        buildElevatedActionPayload(task_id, run.output_folder, run.output_folder_warning_accepted);
+    Q_EMIT runProgress(run,
                        QStringLiteral("Requesting administrator approval..."),
                        kElevationRequestProgress);
-    logRun(*m_current, QStringLiteral("Requesting administrator elevation via helper"));
+    logRun(run, QStringLiteral("Requesting administrator elevation via helper"));
 
     ElevationBroker* broker = &elevationBroker();
     m_thread = new QThread(this);
@@ -628,7 +632,8 @@ void QuickActionController::finishCurrent(const QuickAction::ExecutionResult& re
     if (!m_current.has_value()) {
         return;
     }
-    const QuickActionRun run = *std::exchange(m_current, std::nullopt);
+    const QuickActionRun run = std::move(*m_current);
+    m_current.reset();
     QuickAction* const action = std::exchange(m_current_action, nullptr);
     m_current_elevated = false;
     // Retired before the public signal: a slot on runFinished may request a new run, and that

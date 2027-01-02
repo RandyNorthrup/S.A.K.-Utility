@@ -33,7 +33,9 @@ public:
     [[nodiscard]] bool active() const noexcept { return m_active; }
     [[nodiscard]] const QString& responseId() const noexcept { return m_response_id; }
     [[nodiscard]] int callIndex() const noexcept { return m_call_index; }
-    [[nodiscard]] int completedOutputCount() const noexcept { return m_outputs.size(); }
+    [[nodiscard]] int completedOutputCount() const noexcept {
+        return static_cast<int>(m_outputs.size());
+    }
     [[nodiscard]] int remainingCallCount() const noexcept;
     [[nodiscard]] bool hasCurrentCall() const noexcept;
     [[nodiscard]] const OpenAIFunctionCall* currentCall() const noexcept;

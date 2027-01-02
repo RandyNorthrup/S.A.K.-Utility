@@ -63,7 +63,7 @@ constexpr std::array kPstFiles{"*.pst"};
 // Firefox and Thunderbird keep profiles.ini beside their Profiles folder. It names which profile to
 // open, so the parent folder is the source: a restored Profiles folder without it would sit unused
 // while the program opened a new, empty profile.
-const std::array kCommonSources = std::to_array<CommonSource>({
+constexpr std::array kCommonSources = std::to_array<CommonSource>({
     {
         .name = "Chrome Profiles",
         .category = "Browsers",

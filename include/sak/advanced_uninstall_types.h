@@ -45,7 +45,7 @@ struct ProgramInfo {
     qint64 actualSizeBytes = 0;
 
     // Classification
-    enum class Source {
+    enum class Source : std::uint8_t {
         RegistryHKLM,
         RegistryHKLM_WOW64,
         RegistryHKCU,
@@ -71,7 +71,7 @@ struct ProgramInfo {
 // -- ScanLevel ---------------------------------------------------------------
 
 /// @brief Scan level for leftover detection
-enum class ScanLevel {
+enum class ScanLevel : std::uint8_t {
     Safe,      ///< Only obvious leftovers in known locations (fast)
     Moderate,  ///< Extended scanning with pattern matching (recommended)
     Advanced   ///< Deep scan including services, tasks, firewall rules, startup entries
@@ -81,7 +81,7 @@ enum class ScanLevel {
 
 /// @brief A single leftover item found after uninstallation
 struct LeftoverItem {
-    enum class Type {
+    enum class Type : std::uint8_t {
         File,
         Folder,
         RegistryKey,
@@ -93,7 +93,7 @@ struct LeftoverItem {
         ShellExtension
     };
 
-    enum class RiskLevel {
+    enum class RiskLevel : std::uint8_t {
         Safe,    ///< Green -- clearly belongs to the uninstalled app
         Review,  ///< Yellow -- likely belongs, but shared component possible
         Risky    ///< Red -- may be shared or system-related
@@ -154,7 +154,7 @@ struct UninstallReport {
     QString restorePointName;
 
     // Uninstall phase
-    enum class UninstallResult {
+    enum class UninstallResult : std::uint8_t {
         Success,
         Failed,
         Cancelled,
@@ -200,7 +200,7 @@ struct UninstallQueueItem {
     ScanLevel scanLevel = ScanLevel::Moderate;
     bool autoCleanSafeLeftovers = true;
 
-    enum class Status {
+    enum class Status : std::uint8_t {
         Queued,
         InProgress,
         Completed,
@@ -216,7 +216,7 @@ struct UninstallQueueItem {
 // -- ViewFilter --------------------------------------------------------------
 
 /// @brief View filter presets for the program list
-enum class ViewFilter {
+enum class ViewFilter : std::uint8_t {
     All = 0,
     Win32Only,
     UwpOnly,

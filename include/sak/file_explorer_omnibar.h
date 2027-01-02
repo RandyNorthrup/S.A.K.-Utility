@@ -10,6 +10,8 @@
 #include <QPushButton>
 #include <QWidget>
 
+#include <cstdint>
+
 class QAction;
 class QFrame;
 class QHBoxLayout;
@@ -24,7 +26,7 @@ class FileExplorerStatusCenterButton;
 
 /// Files Omnibar modes (Files.App.Controls.Omnibar): the address text box
 /// serves path editing (default), the command palette, and search.
-enum class FileExplorerOmnibarMode {
+enum class FileExplorerOmnibarMode : std::uint8_t {
     Path,
     Palette,
     Search,

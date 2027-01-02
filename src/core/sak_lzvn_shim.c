@@ -10,7 +10,6 @@
 #include "lzvn_encode_base.h"
 
 #include <stdlib.h>
-#include <string.h>
 
 size_t sakLzvnEncode(void* dst, size_t dst_size, const void* src, size_t src_size) {
     void* work = malloc(LZVN_ENCODE_WORK_SIZE);
@@ -23,10 +22,9 @@ size_t sakLzvnEncode(void* dst, size_t dst_size, const void* src, size_t src_siz
 }
 
 size_t sakLzvnDecode(void* dst, size_t dst_size, const void* src, size_t src_size) {
-    lzvn_decoder_state state;
+    lzvn_decoder_state state = {0};
     const unsigned char* src_bytes = src;
     unsigned char* dst_bytes = dst;
-    memset(&state, 0, sizeof state);
     state.src = src_bytes;
     state.src_end = src_bytes + src_size;
     state.dst = dst_bytes;

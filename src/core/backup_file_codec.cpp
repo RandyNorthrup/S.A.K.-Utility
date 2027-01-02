@@ -20,7 +20,6 @@
 #include <QFileInfo>
 
 #include <memory>
-#include <optional>
 
 #include <zlib.h>
 
@@ -213,16 +212,13 @@ auto publishStaged(no_follow::StagedFile* staged) -> std::expected<void, error_c
 /// @brief Destination file plus the optional encryptor, so the write path has one sink.
 class ContainerSink {
 public:
-    [[nodiscard]] auto open(const QString& dest_path, const BackupCodecOptions& options)
-        -> std::expected<void, error_code> {
-        // A fresh random name in the destination folder, opened without following a link and
-        // published by a rename relative to that held folder (security brief 4b B3): a link
-        // planted at the destination name, or a junction above it, is never written through.
-        auto staged = stageBeside(dest_path);
-        if (!staged) {
-            return std::unexpected(staged.error());
-        }
-        m_staged.emplace(std::move(*staged));
+    /// @p staged is a fresh random name in the destination folder, opened without following a link
+    /// and published by a rename relative to that held folder (security brief 4b B3): a link
+    /// planted at the destination name, or a junction above it, is never written through.
+    explicit ContainerSink(no_follow::StagedFile staged) : m_staged(std::move(staged)) {}
+
+    /// @brief Write the magic and, for an encrypted container, the encryptor's header.
+    [[nodiscard]] auto begin(const BackupCodecOptions& options) -> std::expected<void, error_code> {
         if (!options.encrypt) {
             return writeRaw(plainMagic());
         }
@@ -260,36 +256,32 @@ public:
             }
         }
         // flush() surfaces a full disk that close() alone would swallow.
-        if (!m_staged->device().flush()) {
-            logError("Backup codec: flush failed for {}", m_staged->stagingPath().toStdString());
+        if (!m_staged.device().flush()) {
+            logError("Backup codec: flush failed for {}", m_staged.stagingPath().toStdString());
             return std::unexpected(error_code::write_error);
         }
-        stampModifiedTime(m_staged->device(), modified);
-        return publishStaged(&*m_staged);
+        stampModifiedTime(m_staged.device(), modified);
+        return publishStaged(&m_staged);
     }
 
     [[nodiscard]] qint64 bytesWritten() const { return m_written; }
 
-    void discard() {
-        if (m_staged) {
-            m_staged->discard();
-        }
-    }
+    void discard() { m_staged.discard(); }
 
 private:
     [[nodiscard]] auto writeRaw(const QByteArray& bytes) -> std::expected<void, error_code> {
         if (bytes.isEmpty()) {
             return {};
         }
-        if (m_staged->device().write(bytes) != bytes.size()) {
-            logError("Backup codec: short write to {}", m_staged->stagingPath().toStdString());
+        if (m_staged.device().write(bytes) != bytes.size()) {
+            logError("Backup codec: short write to {}", m_staged.stagingPath().toStdString());
             return std::unexpected(error_code::write_error);
         }
         m_written += bytes.size();
         return {};
     }
 
-    std::optional<no_follow::StagedFile> m_staged;
+    no_follow::StagedFile m_staged;
     std::unique_ptr<StreamEncryptor> m_encryptor;
     qint64 m_written{0};
 };
@@ -401,10 +393,14 @@ auto writeBackupFile(const QString& source_path,
         return std::unexpected(error_code::read_error);
     }
 
-    ContainerSink sink;
-    if (auto opened = sink.open(dest_path, options); !opened.has_value()) {
+    auto staged = stageBeside(dest_path);
+    if (!staged) {
+        return std::unexpected(staged.error());
+    }
+    ContainerSink sink(std::move(*staged));
+    if (auto begun = sink.begin(options); !begun.has_value()) {
         sink.discard();
-        return std::unexpected(opened.error());
+        return std::unexpected(begun.error());
     }
 
     std::unique_ptr<ZlibStream> deflater;

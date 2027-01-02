@@ -29,6 +29,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -139,7 +140,7 @@ inline constexpr int kMaxAdapterNameLength = 255;
 [[nodiscard]] QString staticDnsProblem(const QStringList& servers);
 
 /// @brief Which DNS suffix a static primary-DNS apply registers the connection under.
-enum class DnsRegistration {
+enum class DnsRegistration : std::uint8_t {
     /// Omit `register=` and take netsh's own default.
     NetshDefault,
     /// Pass `register=primary`.
@@ -312,7 +313,7 @@ void completeDhcpSwitch(const QString& adapter_name,
 [[nodiscard]] bool isIpv6Literal(const QString& value);
 
 /// @brief The IP family a command addresses.
-enum class IpFamily {
+enum class IpFamily : std::uint8_t {
     V4,
     V6,
 };

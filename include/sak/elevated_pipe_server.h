@@ -13,6 +13,7 @@
 #include <QObject>
 #include <QString>
 
+#include <cstdint>
 #include <expected>
 
 #include <windows.h>
@@ -68,7 +69,7 @@ public:
     /// @brief Tri-state pipe poll that distinguishes a broken pipe from merely no-data, so a
     ///        caller can cancel a privileged task when the client has died instead of looping
     ///        forever treating a dead pipe as "no message".
-    enum class PipePoll {
+    enum class PipePoll : std::uint8_t {
         NoData,
         MessageReady,
         Broken,

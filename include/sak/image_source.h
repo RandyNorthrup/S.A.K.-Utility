@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QString>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -17,7 +18,7 @@ namespace sak {
 /**
  * @brief Supported image formats
  */
-enum class ImageFormat {
+enum class ImageFormat : std::uint8_t {
     Unknown,
     ISO,    // ISO 9660 CD/DVD image
     IMG,    // Raw disk image

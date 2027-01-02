@@ -38,6 +38,7 @@
 #include <cstring>
 #include <numeric>
 #include <optional>
+#include <utility>
 
 namespace sak {
 
@@ -175,7 +176,7 @@ template <class EncodeChunkFn>
     int chunkOffset = firstChunkOffset;
     for (int i = 0; i < chunkCount; ++i) {
         char* entry = dataArea + kApfsResourceForkDataPrefixBytes +
-                      i * kApfsResourceForkBlockEntryBytes;
+                      (qsizetype{i} * kApfsResourceForkBlockEntryBytes);
         // block[i].offs is measured from the `num` field (data_offs + 4): the
         // kernel reads block bytes at data_offs + offs + 4 == chunkOffset.
         qToLittleEndian<quint32>(
@@ -224,7 +225,7 @@ struct ApfsResourceForkLayout {
     const quint32 num = qFromLittleEndian<quint32>(blob.constData() + dataOffs + 4);
     const qint64 tableBytes = static_cast<qint64>(kApfsResourceForkDataPrefixBytes) +
                               static_cast<qint64>(num) * kApfsResourceForkBlockEntryBytes;
-    if (num == 0 || tableBytes > dataSize) {
+    if (num == 0 || std::cmp_greater(tableBytes, dataSize)) {
         return std::nullopt;
     }
     return ApfsResourceForkLayout{dataOffs, num};
@@ -242,7 +243,7 @@ template <class DecodeChunkFn>
     const char* dataArea = blob.constData() + layout.data_offs;
     for (quint32 i = 0; i < layout.num; ++i) {
         const char* entry = dataArea + kApfsResourceForkDataPrefixBytes +
-                            i * kApfsResourceForkBlockEntryBytes;
+                            (qsizetype{i} * kApfsResourceForkBlockEntryBytes);
         const quint32 offs = qFromLittleEndian<quint32>(entry);
         const quint32 size = qFromLittleEndian<quint32>(entry + 4);
         const qint64 chunk_start = static_cast<qint64>(layout.data_offs) + offs + 4;
@@ -276,7 +277,7 @@ template <class DecodeChunkFn>
     QByteArray out;
     out.reserve(static_cast<qsizetype>(uncompressedSize));
     if (!apfsDecodeResourceForkBlocksWith(blob, *layout, uncompressedSize, decodeChunk, &out) ||
-        static_cast<uint64_t>(out.size()) != uncompressedSize) {
+        std::cmp_not_equal(out.size(), uncompressedSize)) {
         return std::nullopt;
     }
     return out;

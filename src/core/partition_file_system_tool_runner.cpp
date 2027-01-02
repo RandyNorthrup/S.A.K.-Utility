@@ -45,9 +45,9 @@ constexpr qsizetype kHfsVolumeLabelMaxChars = 255;
 
 // e2fsck's exit code is a bit mask (e2fsck(8)): 4 errors left uncorrected, 8 operational error,
 // 32 canceled by the user. 1 and 2 (corrected) are an accepted code only for a repair.
-constexpr int kE2fsckErrorsLeft = 4;
-constexpr int kE2fsckOperationalError = 8;
-constexpr int kE2fsckCancelled = 32;
+constexpr unsigned int kE2fsckErrorsLeft = 4;
+constexpr unsigned int kE2fsckOperationalError = 8;
+constexpr unsigned int kE2fsckCancelled = 32;
 // What e2fsck prints when the superblock says the file system is larger than its device, before it
 // asks "Abort?". A check answers no and goes on, and exits 0 (operation proof, 2026-11-11).
 constexpr auto kE2fsckCorruptLine = "the partition table is likely to be corrupt";
@@ -482,13 +482,14 @@ QString PartitionFileSystemToolRunner::e2fsckProblem(int exit_code,
     if (exit_code < 0) {
         return e2fsckExitMessage(kE2fsckOtherMessage, exit_code);
     }
-    if ((exit_code & kE2fsckOperationalError) != 0) {
+    const auto status_bits = static_cast<unsigned int>(exit_code);
+    if ((status_bits & kE2fsckOperationalError) != 0) {
         return e2fsckExitMessage(kE2fsckOperationalMessage, exit_code);
     }
-    if ((exit_code & kE2fsckErrorsLeft) != 0) {
+    if ((status_bits & kE2fsckErrorsLeft) != 0) {
         return e2fsckExitMessage(kE2fsckErrorsLeftMessage, exit_code);
     }
-    if ((exit_code & kE2fsckCancelled) != 0) {
+    if ((status_bits & kE2fsckCancelled) != 0) {
         return e2fsckExitMessage(kE2fsckCancelledMessage, exit_code);
     }
     return e2fsckExitMessage(kE2fsckOtherMessage, exit_code);

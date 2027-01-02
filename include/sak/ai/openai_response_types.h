@@ -33,7 +33,7 @@ struct OpenAIFunctionOutput {
 };
 
 struct OpenAIInputAttachment {
-    enum class Type {
+    enum class Type : std::uint8_t {
         Text,
         Image,
         File,
@@ -48,7 +48,7 @@ struct OpenAIInputAttachment {
     QString detail{QStringLiteral("auto")};
 };
 
-enum class OpenAIInputMessageRole {
+enum class OpenAIInputMessageRole : std::uint8_t {
     User,
 };
 

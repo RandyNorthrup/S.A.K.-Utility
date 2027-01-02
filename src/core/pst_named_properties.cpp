@@ -28,7 +28,7 @@ constexpr int kEntryIndexFieldOffset = 6;
 // wGuid values 0-2 are reserved (none, PS_MAPI, PS_PUBLIC_STRINGS); stream GUIDs start at 3.
 constexpr int kFirstStreamGuidIndex = 3;
 constexpr uint16_t kEntryIsStringBit = 0x0001;
-constexpr int kEntryGuidIndexShift = 1;
+constexpr unsigned int kEntryGuidIndexShift = 1;
 constexpr int kPropertySetTagOffset = 0;
 
 // The sets are all {000620xx-0000-0000-C000-000000000046}. On disk a GUID's first DWORD is
@@ -227,7 +227,8 @@ QVector<sak::PstDistListMember> oneOffMembers(const QByteArray& raw) {
         return members;
     }
     const auto offset_of = [&raw](uint32_t index) {
-        return qFromLittleEndian<uint32_t>(raw.constData() + kFieldBytes + index * kFieldBytes);
+        return qFromLittleEndian<uint32_t>(raw.constData() + kFieldBytes +
+                                           (qsizetype{index} * kFieldBytes));
     };
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t start = offset_of(i);
@@ -251,10 +252,9 @@ void applyAddress(sak::PstItemDetail& detail, uint32_t lid, const sak::MapiPrope
     }
     // A contact can carry up to three addresses. Email1 is the primary; the others only fill a
     // gap, so a contact with just a second address still shows one.
-    if (lid == kLidEmail1EmailAddress) {
-        detail.email_address = prop.display_value;
-    } else if ((lid == kLidEmail2EmailAddress || lid == kLidEmail3EmailAddress) &&
-               detail.email_address.isEmpty()) {
+    const bool is_primary = lid == kLidEmail1EmailAddress;
+    const bool is_secondary = lid == kLidEmail2EmailAddress || lid == kLidEmail3EmailAddress;
+    if (is_primary || (is_secondary && detail.email_address.isEmpty())) {
         detail.email_address = prop.display_value;
     }
 }

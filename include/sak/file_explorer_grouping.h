@@ -12,13 +12,15 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
+
 namespace sak {
 
 // Files Data/Enums/GroupOption.cs. SyncStatus, OriginalFolder, DateDeleted,
 // and FolderPath are cloud-drive / recycle-bin / library specific in Files
 // and have no S.A.K. equivalent surface, so only the folder-general options
 // are cloned here.
-enum class FileExplorerGroupOption {
+enum class FileExplorerGroupOption : std::uint8_t {
     None = 0,
     Name,
     DateModified,
@@ -29,7 +31,7 @@ enum class FileExplorerGroupOption {
 };
 
 // Files GroupByDateUnit: how date groups bucket beyond the relative labels.
-enum class FileExplorerGroupDateUnit {
+enum class FileExplorerGroupDateUnit : std::uint8_t {
     Year = 0,
     Month,
     Day,

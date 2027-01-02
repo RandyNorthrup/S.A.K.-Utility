@@ -55,15 +55,15 @@ struct Bitmap {
 
 // Read a little-endian 24-bit integer at @off (caller guarantees 3 bytes).
 [[nodiscard]] inline uint32_t readU24(const uint8_t* p, size_t off) {
-    return static_cast<uint32_t>(p[off]) | (static_cast<uint32_t>(p[off + 1]) << 8) |
-           (static_cast<uint32_t>(p[off + 2]) << 16);
+    return static_cast<uint32_t>(p[off]) | (static_cast<uint32_t>(p[off + 1]) << 8U) |
+           (static_cast<uint32_t>(p[off + 2]) << 16U);
 }
 
 // Write a little-endian 24-bit integer at @off.
 inline void writeU24(uint8_t* p, size_t off, uint32_t value) {
     p[off] = static_cast<uint8_t>(value);
-    p[off + 1] = static_cast<uint8_t>(value >> 8);
-    p[off + 2] = static_cast<uint8_t>(value >> 16);
+    p[off + 1] = static_cast<uint8_t>(value >> 8U);
+    p[off + 2] = static_cast<uint8_t>(value >> 16U);
 }
 
 // ---------------------------------------------------------------------------
@@ -124,10 +124,10 @@ struct DecodeState {
         return false;
     }
     if (n.nibble == 0) {
-        *out = base[n.addr] & 0x0F;
+        *out = static_cast<uint8_t>(base[n.addr] & 0x0FU);
         n.nibble = 1;
     } else {
-        *out = (base[n.addr] >> 4) & 0x0F;
+        *out = static_cast<uint8_t>(base[n.addr] >> 4U);
         n.nibble = 0;
         ++n.addr;
     }
@@ -161,11 +161,11 @@ inline void rewindNibble(NibbleCursor& n) {
         return true;
     }
     s.period = 0;
-    for (int i = 0; i < bm.period_bytecnt; ++i) {
+    for (uint32_t i = 0; i < uint32_t{bm.period_bytecnt}; ++i) {
         if (s.meta_1 >= s.chunk_end) {
             return false;
         }
-        s.period |= static_cast<uint16_t>(s.src[s.meta_1]) << (i * 8);
+        s.period |= static_cast<uint16_t>(static_cast<uint32_t>(s.src[s.meta_1]) << (i * 8));
         ++s.meta_1;
     }
     return true;
@@ -179,11 +179,11 @@ inline void rewindNibble(NibbleCursor& n) {
     if (s.period == 0) {
         return false;
     }
-    for (int i = 0; i < 8; ++i) {
+    for (uint32_t i = 0; i < 8; ++i) {
         if (s.written == s.decmp_len) {
             break;
         }
-        if (bm.bitmap & (1 << i)) {
+        if ((bm.bitmap & (1U << i)) != 0) {
             if (s.data >= s.chunk_end || s.out_pos >= s.dest_size) {
                 return false;
             }
@@ -269,11 +269,11 @@ inline void rewindNibble(NibbleCursor& n) {
 // A cursor over single bits within the source buffer.
 struct BitCursor {
     size_t addr{0};
-    int offset{0};
+    uint32_t offset{0};
 };
 
-[[nodiscard]] inline int readSingleBit(const uint8_t* p, BitCursor& b) {
-    int res = (p[b.addr] >> b.offset) & 1;
+[[nodiscard]] inline uint32_t readSingleBit(const uint8_t* p, BitCursor& b) {
+    const uint32_t res = (static_cast<uint32_t>(p[b.addr]) >> b.offset) & 1U;
     ++b.offset;
     if (b.offset == 8) {
         b.offset = 0;
@@ -288,13 +288,13 @@ struct BitCursor {
                                               Bitmap* out) {
     out->bitmap = 0;
     out->period_bytecnt = 0;
-    for (int i = 0; i < 8; ++i) {
+    for (uint32_t i = 0; i < 8; ++i) {
         if (b.addr >= limit) {
             return false;
         }
         out->bitmap |= static_cast<uint8_t>(readSingleBit(p, b) << i);
     }
-    for (int i = 0; i < 2; ++i) {
+    for (uint32_t i = 0; i < 2; ++i) {
         if (b.addr >= limit) {
             return false;
         }

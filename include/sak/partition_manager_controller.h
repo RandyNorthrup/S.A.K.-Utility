@@ -16,6 +16,7 @@
 #include <QObject>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -153,7 +154,7 @@ Q_SIGNALS:
     void fileSystemCheckFinished(const sak::PartitionFileSystemToolRunResult& result);
 
 private:
-    enum class InventoryScanPurpose {
+    enum class InventoryScanPurpose : std::uint8_t {
         None,
         Refresh,
         ApplyPreflight,

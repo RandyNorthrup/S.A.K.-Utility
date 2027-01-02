@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <utility>
 
 #include <windows.h>
 
@@ -369,14 +370,14 @@ constexpr std::array<const char*, 3> kProtectionStatusLabels = {"Off", "On", "Un
 constexpr std::array<const char*, 2> kLockStatusLabels = {"Unlocked", "Locked"};
 
 QString protectionStatusLabel(int status) {
-    if (status >= 0 && status < static_cast<int>(kProtectionStatusLabels.size())) {
+    if (status >= 0 && std::cmp_less(status, kProtectionStatusLabels.size())) {
         return QString::fromLatin1(kProtectionStatusLabels[status]);
     }
     return QStringLiteral("Unknown");
 }
 
 QString lockStatusLabel(int status) {
-    if (status >= 0 && status < static_cast<int>(kLockStatusLabels.size())) {
+    if (status >= 0 && std::cmp_less(status, kLockStatusLabels.size())) {
         return QString::fromLatin1(kLockStatusLabels[status]);
     }
     return QStringLiteral("Unknown");

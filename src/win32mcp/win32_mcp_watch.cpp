@@ -171,12 +171,12 @@ bool windowVisibleExists(const QString& needle_lower, bool& enum_ok) {
 
 // Pack 8-bit R/G/B channels into a single 24-bit value and format it as a fixed-width "#RRGGBB"
 // hexadecimal string.
-constexpr int kRedShiftBits = 16;
-constexpr int kGreenShiftBits = 8;
+constexpr unsigned int kRedShiftBits = 16;
+constexpr unsigned int kGreenShiftBits = 8;
 constexpr int kHexColorDigits = 6;
 constexpr int kHexBase = 16;
 
-QString hexColor(int r, int g, int b) {
+QString hexColor(unsigned int r, unsigned int g, unsigned int b) {
     return QStringLiteral("#%1").arg((r << kRedShiftBits) | (g << kGreenShiftBits) | b,
                                      kHexColorDigits,
                                      kHexBase,
@@ -204,7 +204,7 @@ ToolResult toolGetPixelColor(const QJsonObject& args) {
         {QStringLiteral("r"), r},
         {QStringLiteral("g"), g},
         {QStringLiteral("b"), b},
-        {QStringLiteral("hex"), hexColor(r, g, b)},
+        {QStringLiteral("hex"), hexColor(GetRValue(color), GetGValue(color), GetBValue(color))},
     });
 }
 

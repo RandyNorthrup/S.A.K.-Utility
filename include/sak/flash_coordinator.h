@@ -19,6 +19,7 @@
 #include <QStringList>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -34,7 +35,7 @@ namespace sak {
 // translation units that must not inherit that. A scoped enum has a known underlying type
 // (int), so an opaque declaration is sufficient to hold one by value.
 struct ValidationResult;
-enum class ValidationMode;
+enum class ValidationMode : std::uint8_t;
 
 /**
  * @brief Flash operation state
@@ -69,7 +70,7 @@ struct FlashProgress {
         if (totalBytes == 0) {
             return 0.0;
         }
-        return (static_cast<double>(bytesWritten) / totalBytes) * kPercentMaxF;
+        return (static_cast<double>(bytesWritten) / static_cast<double>(totalBytes)) * kPercentMaxF;
     }
 };
 
@@ -103,7 +104,9 @@ struct FlashResult {
     bool verified = false;
 
     [[nodiscard]] bool hasErrors() const { return !failedDrives.isEmpty(); }
-    int totalDrives() const { return successfulDrives.size() + failedDrives.size(); }
+    [[nodiscard]] int totalDrives() const {
+        return static_cast<int>(successfulDrives.size() + failedDrives.size());
+    }
 };
 
 }  // namespace sak

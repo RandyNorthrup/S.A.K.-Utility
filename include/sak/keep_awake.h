@@ -5,6 +5,7 @@
 
 #include "sak/error_codes.h"
 
+#include <cstdint>
 #include <expected>
 #include <mutex>
 
@@ -23,7 +24,7 @@ public:
     /**
      * @brief Power request flags
      */
-    enum class PowerRequest {
+    enum class PowerRequest : std::uint8_t {
         System = 0x01,   ///< Keep system awake
         Display = 0x02,  ///< Keep display awake
         Both = 0x03,     ///< Keep both system and display awake
@@ -59,7 +60,7 @@ public:
      *         not pull in <windows.h>).
      * @note Pure + static so the flag-union logic can be unit tested directly.
      */
-    [[nodiscard]] static unsigned executionStateForFlags(int power_flags) noexcept;
+    [[nodiscard]] static unsigned executionStateForFlags(unsigned power_flags) noexcept;
 
 private:
     // Serializes every execution-state transition so the refcount, the
@@ -76,7 +77,7 @@ private:
     // in and re-applied so they are no longer ignored. Accumulates while any
     // guard is active (never downgraded early -- staying awake is the safe
     // direction) and resets to 0 on full release.
-    static inline int s_active_flags{0};
+    static inline unsigned s_active_flags{0};
 };
 
 /**

@@ -21,7 +21,7 @@ namespace sak {
 
 namespace {
 
-constexpr qint64 kMaxConfiguredPipeBytes = 64 * 1024 * 1024;
+constexpr qint64 kMaxConfiguredPipeBytes = 64LL * 1024 * 1024;
 
 bool hasExpectedPipeChannels(const QProcessPrivate& process_private) {
     return process_private.stdoutChannel.type == QProcessPrivate::Channel::Normal &&
@@ -252,7 +252,7 @@ std::expected<void, QString> WindowsProcessJob::prepare() {
     if (m_api.update_attribute(m_attribute_list,
                                0,
                                PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                               m_job_values.data(),
+                               static_cast<void*>(m_job_values.data()),
                                sizeof(m_job_values[0]) * m_job_values.size(),
                                nullptr,
                                nullptr) == FALSE) {

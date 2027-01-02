@@ -21,7 +21,7 @@ namespace sak {
 /// helper were gone. cipher.exe /w and convert.exe stop at once when killed, and extending a
 /// partition, Clear-Disk, a quick format and Optimize-Volume -Analyze end too quickly to matter,
 /// so none of those is listed.
-enum class WindowsContinuedWork {
+enum class WindowsContinuedWork : std::uint8_t {
     FullFormat,       ///< Format-Volume -Full (storage job "Format Volume").
     Defragment,       ///< Optimize-Volume -Defrag (storage job "Optimize Volume").
     Retrim,           ///< Optimize-Volume -ReTrim (the same job type as a defrag).

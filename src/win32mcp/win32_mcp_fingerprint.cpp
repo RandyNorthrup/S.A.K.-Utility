@@ -16,7 +16,7 @@ QByteArray fingerprint(const QByteArray& bgra, int width, int height) {
     if (bgra.size() < needed) {
         return {};  // short/degenerate capture: treat as no fingerprint (reads as changed)
     }
-    QByteArray fp(kFingerprintGrid * kFingerprintGrid, 0);
+    QByteArray fp(qsizetype{kFingerprintGrid} * kFingerprintGrid, 0);
     const auto* pixels = reinterpret_cast<const unsigned char*>(bgra.constData());
     for (int gy = 0; gy < kFingerprintGrid; ++gy) {
         for (int gx = 0; gx < kFingerprintGrid; ++gx) {

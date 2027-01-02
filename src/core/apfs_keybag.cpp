@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace sak::apfs_keybag {
 
@@ -34,6 +35,12 @@ uint32_t getLe32(const QByteArray& b, int off) {
     return qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(b.constData() + off));
 }
 
+/// @brief Bytes a 16-byte-aligned keybag entry with @p key_bytes of key data takes: the
+/// 24-byte entry header and the key, rounded up to the next multiple of 16.
+int packedEntryBytes(int key_bytes) {
+    return (0x18 + key_bytes + 15) / 16 * 16;
+}
+
 /// @brief One parsed DER TLV field (tag + value; constructed values re-parsed).
 struct DerField {
     uint8_t tag{0};
@@ -44,7 +51,7 @@ struct DerField {
 uint64_t derBigEndianU64(const QByteArray& value) {
     uint64_t v = 0;
     for (const char c : value) {
-        v = (v << 8) | static_cast<uint8_t>(c);
+        v = (v << 8U) | static_cast<uint8_t>(c);
     }
     return v;
 }
@@ -84,10 +91,10 @@ QList<DerField> derParse(const QByteArray& buf) {
     qsizetype i = 0;
     while (i + 2 <= buf.size()) {
         const auto tag = static_cast<uint8_t>(buf.at(i++));
-        qint64 len = static_cast<uint8_t>(buf.at(i++));
-        if ((len & 0x80) != 0) {
-            const int n = static_cast<int>(len & 0x7f);
-            len = 0;
+        const auto lead = static_cast<uint8_t>(buf.at(i++));
+        qint64 len = lead;
+        if ((lead & 0x80U) != 0) {
+            const int n = static_cast<int>(lead & 0x7FU);
             // Reject the indefinite form (n==0), a length that cannot fit qint64 (n>8), or one
             // whose length bytes run off the buffer -- accumulating them unchecked overflowed
             // the old signed int to a NEGATIVE len that slipped past the i+len bound and drove
@@ -102,9 +109,9 @@ QList<DerField> derParse(const QByteArray& buf) {
             // overflow the later test would otherwise have to survive.
             quint64 accumulated = 0;
             for (int k = 0; k < n; ++k) {
-                accumulated = (accumulated << 8) | static_cast<uint8_t>(buf.at(i++));
+                accumulated = (accumulated << 8U) | static_cast<uint8_t>(buf.at(i++));
             }
-            if (accumulated > static_cast<quint64>(buf.size() - i)) {
+            if (std::cmp_greater(accumulated, buf.size() - i)) {
                 break;
             }
             len = static_cast<qint64>(accumulated);
@@ -126,11 +133,11 @@ QByteArray derIntegerBytes(uint64_t value) {
         be.append('\0');
     } else {
         while (value != 0) {
-            be.prepend(static_cast<char>(value & 0xFF));
-            value >>= 8;
+            be.prepend(static_cast<char>(value & 0xFFU));
+            value >>= 8U;
         }
     }
-    if ((static_cast<unsigned char>(be.at(0)) & 0x80) != 0) {
+    if ((static_cast<unsigned char>(be.at(0)) & 0x80U) != 0) {
         be.prepend('\0');
     }
     return be;
@@ -165,7 +172,7 @@ QList<KeybagEntry> parseKeybagBlock(const QByteArray& block, bool align16) {
             .tag = getLe16(block, p + 0x10),
             .keydata = block.mid(p + 0x18, klen),
         });
-        p += align16 ? ((0x18 + klen + 15) & ~15) : (0x18 + klen);
+        p += align16 ? packedEntryBytes(klen) : (0x18 + klen);
     }
     return out;
 }
@@ -197,12 +204,12 @@ QByteArray derLength(int length) {
         return out;
     }
     QByteArray be;
-    int v = length;
+    auto v = static_cast<uint32_t>(length);
     while (v != 0) {
-        be.prepend(static_cast<char>(v & 0xFF));
-        v >>= 8;
+        be.prepend(static_cast<char>(v & 0xFFU));
+        v >>= 8U;
     }
-    out.append(static_cast<char>(0x80 | be.size()));
+    out.append(static_cast<char>(0x80U | static_cast<uint32_t>(be.size())));
     out.append(be);
     return out;
 }
@@ -267,7 +274,7 @@ QByteArray buildKeybagBlock(
         if (e.uuid.size() != 16) {
             return {};
         }
-        packedBytes += (0x18 + static_cast<int>(e.keydata.size()) + 15) & ~15;
+        packedBytes += packedEntryBytes(static_cast<int>(e.keydata.size()));
     }
     if (packedBytes > blockSize) {
         return {};
@@ -283,7 +290,7 @@ QByteArray buildKeybagBlock(
         putLe16(b, p + 0x10, e.tag);
         putLe16(b, p + 0x12, static_cast<uint16_t>(klen));
         std::memcpy(b.data() + p + 0x18, e.keydata.constData(), static_cast<size_t>(klen));
-        p += (0x18 + klen + 15) & ~15;
+        p += packedEntryBytes(klen);
     }
     putLe16(b, 0x20, kApfsKeybagVersion);
     putLe16(b, 0x22, static_cast<uint16_t>(entries.size()));

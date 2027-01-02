@@ -37,15 +37,15 @@
 
 namespace {
 
-constexpr unsigned long kInitialBufferSize = 15'000;
+constexpr ULONG kInitialBufferSize = 15'000;
 constexpr uint64_t kGigabit = 1'000'000'000ULL;
 constexpr uint64_t kMegabit = 1'000'000ULL;
 constexpr uint64_t kKilobit = 1000ULL;
 constexpr ULONG kIpv4PrefixBits = 32;
 constexpr uint32_t kIpv4OctetMask = 0xFF;
-constexpr int kIpv4OctetShift3 = 24;
-constexpr int kIpv4OctetShift2 = 16;
-constexpr int kIpv4OctetShift1 = 8;
+constexpr unsigned int kIpv4OctetShift3 = 24;
+constexpr unsigned int kIpv4OctetShift2 = 16;
+constexpr unsigned int kIpv4OctetShift1 = 8;
 
 constexpr ULONG kGetAdapterFlags = GAA_FLAG_INCLUDE_PREFIX | GAA_FLAG_INCLUDE_GATEWAYS;
 // How much of a failed query's own error a scan error quotes.
@@ -55,8 +55,7 @@ constexpr qsizetype kMaxAdapterErrorChars = 300;
 // against the fixed sockaddr the family implies BEFORE the reinterpret_cast, so a short or
 // malformed record can never drive an out-of-bounds read past the supplied buffer.
 bool tryIpv4String(const sockaddr* sa, int sa_len, QString& out) {
-    if (sa == nullptr || sa_len < static_cast<int>(sizeof(sockaddr_in)) ||
-        sa->sa_family != AF_INET) {
+    if (sa == nullptr || std::cmp_less(sa_len, sizeof(sockaddr_in)) || sa->sa_family != AF_INET) {
         return false;
     }
 
@@ -68,8 +67,7 @@ bool tryIpv4String(const sockaddr* sa, int sa_len, QString& out) {
 }
 
 bool tryIpv6String(const sockaddr* sa, int sa_len, QString& out) {
-    if (sa == nullptr || sa_len < static_cast<int>(sizeof(sockaddr_in6)) ||
-        sa->sa_family != AF_INET6) {
+    if (sa == nullptr || std::cmp_less(sa_len, sizeof(sockaddr_in6)) || sa->sa_family != AF_INET6) {
         return false;
     }
 
@@ -237,6 +235,7 @@ void populateDnsServers(const IP_ADAPTER_ADDRESSES* addr, sak::NetworkAdapterInf
 }
 
 void populateIfStats(ULONG ifIndex, sak::NetworkAdapterInfo& info) {
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) ; GetIfEntry2 takes a zeroed row
     MIB_IF_ROW2 ifRow{};
     ifRow.InterfaceIndex = ifIndex;
     const DWORD status = GetIfEntry2(&ifRow);
@@ -244,9 +243,7 @@ void populateIfStats(ULONG ifIndex, sak::NetworkAdapterInfo& info) {
         // Surface the failed stats read instead of leaving the counters at their zero
         // defaults, where a failure is indistinguishable from genuine zero traffic. The
         // NetworkAdapterInfo struct carries no stats-valid field, so report via the log.
-        sak::logWarning("GetIfEntry2 failed for interface index {}: error {}",
-                        static_cast<unsigned long>(ifIndex),
-                        static_cast<unsigned long>(status));
+        sak::logWarning("GetIfEntry2 failed for interface index {}: error {}", ifIndex, status);
         return;
     }
 
@@ -439,12 +436,12 @@ QString NetworkAdapterInspector::formatLinkSpeed(uint64_t bps) {
     return QString::number(kbps, 'f', 0) + QStringLiteral(" Kbps");
 }
 
-QString NetworkAdapterInspector::formatMacAddress(const unsigned char* addr, unsigned long length) {
+QString NetworkAdapterInspector::formatMacAddress(const unsigned char* addr, std::uint32_t length) {
     if (addr == nullptr || length == 0) {
         return {};
     }
     QString mac;
-    for (unsigned long i = 0; i < length; ++i) {
+    for (std::uint32_t i = 0; i < length; ++i) {
         if (i > 0) {
             mac += QLatin1Char(':');
         }

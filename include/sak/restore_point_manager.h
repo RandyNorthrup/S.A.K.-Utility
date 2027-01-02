@@ -12,6 +12,7 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
 #include <functional>
 #include <type_traits>
 
@@ -55,7 +56,7 @@ public:
 
     /// @brief What a "make sure there is a rollback point" request came to.
     struct Outcome {
-        enum class Kind {
+        enum class Kind : std::uint8_t {
             Created,
             ReusedRecent,
             Failed,

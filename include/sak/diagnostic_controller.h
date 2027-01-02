@@ -15,6 +15,7 @@
 #include <QString>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -65,7 +66,7 @@ class DiagnosticController : public QObject {
 
 public:
     /// @brief Current state of the full diagnostic suite
-    enum class SuiteState {
+    enum class SuiteState : std::uint8_t {
         Idle,
         HardwareScan,
         SmartAnalysis,

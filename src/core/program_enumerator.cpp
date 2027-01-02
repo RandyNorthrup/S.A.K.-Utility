@@ -114,7 +114,7 @@ struct IconLocation {
     return {};
 }
 
-const auto kUwpPackagesCommand = QStringLiteral(
+constexpr QLatin1StringView kUwpPackagesCommand{
     // -ErrorAction Stop: a per-user package-enumeration error must FAIL the scan (non-zero exit)
     // rather than emit valid JSON for only the packages that did enumerate. Reporting that partial
     // set as complete is a fail-open; a failed scan instead warns (enumerateAll) or safely refuses
@@ -139,7 +139,7 @@ const auto kUwpPackagesCommand = QStringLiteral(
     "@{n='PublisherDisplayName';e={if ($_.Publisher -notmatch '(^|,)\\s*O=') "
     "{try {[string](Get-AppxPackageManifest -Package $_.PackageFullName -ErrorAction Stop)"
     ".Package.Properties.PublisherDisplayName} catch {''}} else {''}}} | "
-    "ConvertTo-Json -Compress");
+    "ConvertTo-Json -Compress"};
 }  // namespace
 
 ProgramEnumerator::ProgramEnumerator(QObject* parent) : QObject(parent) {}
@@ -545,9 +545,9 @@ QString hivePrefix(HKEY hive) {
 // denied/erroring hive, or a subkey that could not be counted, enumerated, or opened). Mirrors
 // warnIfAppxIncomplete: the partial list is still returned, but the caller is told it may be
 // incomplete rather than silently reading fewer programs as the whole truth.
-const auto kRegistryIncompleteMessage = QStringLiteral(
+constexpr QLatin1StringView kRegistryIncompleteMessage{
     "Some installed programs could not be read from the registry; "
-    "the installed-programs list may be incomplete.");
+    "the installed-programs list may be incomplete."};
 
 // Number of direct subkeys under an opened Uninstall key. @p ok is false when the count could not
 // be read: the hive then enumerates as empty, which is an INCOMPLETE result (surfaced by the
@@ -688,7 +688,7 @@ QString ProgramEnumerator::readRegString(HKEY key, const wchar_t* valueName) {
     // Bound the allocation: DisplayName/paths are tiny, but the size comes from an
     // attacker-writable value, so a hostile multi-hundred-MB REG_SZ must not force an unbounded
     // allocation (OOM). Reject anything past a generous ceiling.
-    constexpr DWORD kMaxRegStringBytes = 1u << 20;  // 1 MiB
+    constexpr DWORD kMaxRegStringBytes = 1024U * 1024U;  // 1 MiB
     if (size > kMaxRegStringBytes) {
         return {};
     }

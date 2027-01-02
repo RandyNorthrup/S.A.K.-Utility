@@ -9,6 +9,7 @@
 #include "sak/logger.h"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QFutureWatcher>
 #include <QMetaObject>
 #include <QMutex>
@@ -16,6 +17,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <exception>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -26,7 +28,7 @@ namespace {
 
 // Reaping runs after the thread emitted finished(), so this join only waits out the last few
 // instructions of QThread's own epilogue. A thread still running past it stays in custody.
-constexpr unsigned long kFinishedThreadJoinMs = 1000;
+constexpr qint64 kFinishedThreadJoinMs = 1000;
 
 struct RetainedThread {
     quint64 id{0};
@@ -91,7 +93,7 @@ void reap(quint64 id) {
         retained->state.reset();
         return;
     }
-    if (!retained->thread->wait(kFinishedThreadJoinMs)) {
+    if (!retained->thread->wait(QDeadlineTimer(kFinishedThreadJoinMs))) {
         logError("Retained thread signaled finished but did not exit; keeping it in custody: {}",
                  retained->reason.toStdString());
         putBack(std::move(*retained));
@@ -99,6 +101,28 @@ void reap(quint64 id) {
     }
     // Destroyed outside the registry lock: a destructor may hand something else to custody.
     retained->state.reset();
+}
+
+// A stop request is the owner's own code. If it throws, the thread is waited for all the same.
+void askToStop(const std::function<void()>& request_stop) noexcept {
+    try {
+        if (request_stop) {
+            request_stop();
+        }
+    } catch (const std::exception& e) {
+        logError("A thread's stop request failed: {}", e.what());
+    } catch (...) {
+        logError("A thread's stop request failed for an unknown reason");
+    }
+}
+
+// Qt aborts the process when a running QThread is destroyed. Custody lets go of a thread only once
+// it has finished, so one still running here is one custody could not take (out of memory): it is
+// left alone until the process ends.
+void deleteUnlessRunning(QThread* thread) {
+    if (!thread->isRunning()) {
+        const std::unique_ptr<QThread> finished(thread);
+    }
 }
 
 }  // namespace
@@ -133,16 +157,11 @@ bool ThreadCustody::release(std::unique_ptr<QThread> thread,
     if (!thread || !thread->isRunning()) {
         return true;  // Destroyed here; nothing is running in it.
     }
-    if (request_stop) {
-        request_stop();
-    }
-    if (thread->wait(static_cast<unsigned long>(std::max(stop_wait_ms, 0)))) {
+    askToStop(request_stop);
+    if (thread->wait(QDeadlineTimer(std::max(stop_wait_ms, 0)))) {
         return true;
     }
     // Report + contain (owner decision 2026-10-24) instead of terminate() or an unbounded wait.
-    const QString reason = QStringLiteral("%1 still running %2 ms after its stop request")
-                               .arg(QString::fromLatin1(thread->metaObject()->className()))
-                               .arg(stop_wait_ms);
     // The owner gave it up: nothing it emits from now on may reach that owner.
     QObject::disconnect(thread.get(), nullptr, nullptr, nullptr);
     // A QObject parent would otherwise delete it from underneath custody.
@@ -152,13 +171,23 @@ bool ThreadCustody::release(std::unique_ptr<QThread> thread,
     if (application != nullptr && thread->thread() != application->thread()) {
         thread->moveToThread(application->thread());
     }
-    QThread* const raw = thread.get();
-    retain(raw, std::shared_ptr<QThread>(std::move(thread)), reason);
+    QThread* const raw = thread.release();
+    try {
+        const QString reason = QStringLiteral("%1 still running %2 ms after its stop request")
+                                   .arg(QString::fromLatin1(raw->metaObject()->className()))
+                                   .arg(stop_wait_ms);
+        retain(raw, std::shared_ptr<QThread>(raw, &deleteUnlessRunning), reason);
+    } catch (const std::exception& e) {
+        logError("Custody could not take a thread that is still running; it is left alone: {}",
+                 e.what());
+    } catch (...) {
+        logError("Custody could not take a thread that is still running; it is left alone");
+    }
     return false;
 }
 
 void ThreadCustody::joinOrFailInDestructor(QThread& thread, int stop_wait_ms) noexcept {
-    if (thread.wait(static_cast<unsigned long>(std::max(stop_wait_ms, 0)))) {
+    if (thread.wait(QDeadlineTimer(std::max(stop_wait_ms, 0)))) {
         return;
     }
     logError(

@@ -25,6 +25,7 @@
 #include <cstring>
 #include <limits>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -243,7 +244,7 @@ bool physicalDriveBacksWindows(int drive_number) {
         return false;
     }
     for (DWORD i = 0; i < extents->NumberOfDiskExtents && i < kMaxExtents; ++i) {
-        if (static_cast<int>(extents->Extents[i].DiskNumber) == drive_number) {
+        if (std::cmp_equal(extents->Extents[i].DiskNumber, drive_number)) {
             return true;
         }
     }
@@ -890,7 +891,7 @@ bool FlashWorker::writeChunk(const char* buffer, qint64 bytes_read) {
     // Sole caller writeImage() passes its AlignedBuffer, allocated (non-null) or it returned.
     Q_ASSERT(buffer != nullptr);
     // Guard against qint64 -> DWORD truncation
-    if (bytes_read > static_cast<qint64>(MAXDWORD)) {
+    if (std::cmp_greater(bytes_read, MAXDWORD)) {
         sak::logError("Write size exceeds DWORD range");
         return false;
     }
@@ -908,7 +909,7 @@ bool FlashWorker::writeChunk(const char* buffer, qint64 bytes_read) {
 
     // Fail closed on a short write: WriteFile can succeed yet write fewer bytes (device full,
     // failing sector). Accepting it drops the chunk's tail and misaligns every later write.
-    if (bytes_written_this_time != static_cast<DWORD>(bytes_read)) {
+    if (std::cmp_not_equal(bytes_written_this_time, bytes_read)) {
         sak::logError(QString("Short write: wrote %1 of %2 bytes")
                           .arg(bytes_written_this_time)
                           .arg(bytes_read)
@@ -1083,7 +1084,7 @@ bool FlashWorker::compareDeviceBlock(sak::ValidationResult& result,
 
     // Fail closed on a short device read: fewer bytes back than we compare means
     // the target buffer tail is stale, so this block cannot count as verified.
-    if (static_cast<qint64>(bytes_read_from_device) != compare_len) {
+    if (std::cmp_not_equal(bytes_read_from_device, compare_len)) {
         result.passed = false;
         result.errors.append(QString("Short device read at offset %1: %2 of %3 bytes")
                                  .arg(offset_bytes)
@@ -1199,7 +1200,7 @@ void FlashWorker::verifySmallImage(sak::ValidationResult& result) {
                   static_cast<DWORD>(aligned_len),
                   &bytes_read_from_device,
                   nullptr) == 0) ||
-        static_cast<qint64>(bytes_read_from_device) < len) {
+        std::cmp_less(bytes_read_from_device, len)) {
         result.passed = false;
         result.errors.append("Failed to read full device for small-image verification");
         return;

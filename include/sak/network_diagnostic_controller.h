@@ -19,6 +19,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <type_traits>
@@ -50,7 +51,7 @@ class NetworkDiagnosticController : public QObject {
     Q_OBJECT
 
 public:
-    enum class State {
+    enum class State : std::uint8_t {
         Idle,
         ScanningAdapters,
         RunningPing,

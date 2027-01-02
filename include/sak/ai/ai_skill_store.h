@@ -33,7 +33,7 @@ public:
 
     [[nodiscard]] QVector<Skill> skills() const { return m_skills; }
     [[nodiscard]] const Skill* skillById(const QString& id) const;
-    [[nodiscard]] int size() const { return m_skills.size(); }
+    [[nodiscard]] int size() const { return static_cast<int>(m_skills.size()); }
 
     [[nodiscard]] static QString builtInResourceRoot();
     [[nodiscard]] static QString defaultUserSkillDirectory();

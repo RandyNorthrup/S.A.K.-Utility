@@ -38,8 +38,6 @@
 // File-scope regex patterns (kept outside functions for Lizard compatibility)
 // ============================================================================
 
-static const QRegularExpression kAria2SpeedPattern(R"(\[DL:(\d+)\])");
-static const QRegularExpression kAria2HrSpeedPattern(R"(DL:([0-9.]+)\s*(KiB|MiB|GiB))");
 constexpr int kProgressCreateWorkDir = 1;
 constexpr int kProgressDownloadManifest = 2;
 constexpr int kPercentComplete = 100;
@@ -752,20 +750,22 @@ void UupIsoBuilder::parseAria2Progress(const QString& line) {
     }
 
     // Parse download speed: [DL:12345678] (bytes/sec with --human-readable=false)
-    const QRegularExpressionMatch speedMatch = kAria2SpeedPattern.match(line);
-    if (speedMatch.hasMatch()) {
-        const qint64 bytesPerSec = speedMatch.captured(1).toLongLong();
-        m_currentSpeedMBps = static_cast<double>(bytesPerSec) / sak::kBytesPerMBf;
+    static const QRegularExpression kSpeedPattern(R"(\[DL:(\d+)\])");
+    const QRegularExpressionMatch speed_match = kSpeedPattern.match(line);
+    if (speed_match.hasMatch()) {
+        const qint64 bytes_per_sec = speed_match.captured(1).toLongLong();
+        m_currentSpeedMBps = static_cast<double>(bytes_per_sec) / sak::kBytesPerMBf;
         Q_EMIT speedUpdated(m_currentSpeedMBps);
     }
 
     // Parse human-readable speed: DL:50MiB or DL:1.2GiB
-    if (!speedMatch.hasMatch()) {
-        const QRegularExpressionMatch hrMatch = kAria2HrSpeedPattern.match(line);
-        if (hrMatch.hasMatch()) {
-            m_currentSpeedMBps =
-                convertHrSpeedToMBps(hrMatch.captured(kAria2SpeedValueCaptureGroup).toDouble(),
-                                     hrMatch.captured(kAria2SpeedUnitCaptureGroup));
+    if (!speed_match.hasMatch()) {
+        static const QRegularExpression kReadableSpeedPattern(R"(DL:([0-9.]+)\s*(KiB|MiB|GiB))");
+        const QRegularExpressionMatch readable_match = kReadableSpeedPattern.match(line);
+        if (readable_match.hasMatch()) {
+            m_currentSpeedMBps = convertHrSpeedToMBps(
+                readable_match.captured(kAria2SpeedValueCaptureGroup).toDouble(),
+                readable_match.captured(kAria2SpeedUnitCaptureGroup));
             Q_EMIT speedUpdated(m_currentSpeedMBps);
         }
     }
@@ -1446,8 +1446,8 @@ constexpr qint64 kIsoLogicalBlockSize = 2048;
 constexpr qint64 kElToritoBootRecordSector = 17;
 
 // El Torito on-disk field offsets/markers (ECMA-167 / "El Torito" bootable-CD spec).
-constexpr int kByteBits = 8;                        // bits per byte for LE assembly
-constexpr int kLe32Bytes = 4;                       // bytes in a little-endian u32
+constexpr unsigned int kByteBits = 8;               // bits per byte for LE assembly
+constexpr unsigned int kLe32Bytes = 4;              // bytes in a little-endian u32
 constexpr int kCatalogPointerOffset = 0x47;         // LE u32 -> boot catalog LBA
 constexpr quint8 kBootRecordDescriptorType = 0x00;  // BRVD descriptor type
 constexpr int kCd001Length = 5;                     // "CD001" at offset 1
@@ -1466,7 +1466,7 @@ constexpr quint8 kBootableIndicator = 0x88;  // entry[0] of a bootable slot
 // half first).
 quint32 readLe32(const quint8* p) {
     quint32 value = 0;
-    for (int i = 0; i < kLe32Bytes; ++i) {
+    for (unsigned int i = 0; i < kLe32Bytes; ++i) {
         value |= static_cast<quint32>(p[i]) << (i * kByteBits);
     }
     return value;
@@ -1503,7 +1503,7 @@ quint32 elToritoCatalogLba(QFile& file) {
 // 0x55 0xAA at offsets 30-31) and carries at least one bootable entry (boot
 // indicator 0x88 at a 32-byte-aligned slot: the initial/default entry or a section).
 bool bootCatalogHasBootableEntry(const QByteArray& catalog) {
-    if (catalog.size() < kMinCatalogEntries * kBootCatalogEntrySize) {
+    if (catalog.size() < qsizetype{kMinCatalogEntries} * kBootCatalogEntrySize) {
         return false;
     }
     const auto* p = reinterpret_cast<const quint8*>(catalog.constData());

@@ -319,7 +319,7 @@ QString compactedMemoryText(const QString& existing) {
     // sections take 8 KiB each and Resolved History takes kTrimmedMemoryBytes, so the compacted
     // whole is bounded by 192 + 5*8 = 232 KiB plus headers, safely under the 256 KiB cap that
     // trimMemory checks the file against.
-    constexpr qint64 kPreservedSectionBytes = 8 * 1024;
+    constexpr qint64 kPreservedSectionBytes = 8LL * 1024;
     QString out = QStringLiteral("# Session Working Memory\n\n");
     for (const auto& section : memorySectionNames()) {
         out += QStringLiteral("## %1\n").arg(section);

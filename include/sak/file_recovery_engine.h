@@ -63,7 +63,7 @@ struct FileRecoveryScanResult {
 };
 
 /// How a scan ended, for whoever has to tell a person about it.
-enum class FileRecoveryScanOutcome {
+enum class FileRecoveryScanOutcome : std::uint8_t {
     CouldNotRead,   ///< Nothing could be read: the source would not open, or gave no bytes.
     Stopped,        ///< Canceled before anything was found.
     NothingFound,   ///< All of it was read, and no file signature was in it.

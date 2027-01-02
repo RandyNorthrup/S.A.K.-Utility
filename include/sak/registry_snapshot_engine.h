@@ -107,7 +107,7 @@ private:
     static constexpr int kDefaultMaxDepth = 3;
 
     /// @brief Monitored registry paths for snapshots
-    static const QStringList kMonitoredPaths;
+    [[nodiscard]] static const QStringList& monitoredPaths();
 };
 
 // -- Compile-Time Invariants -------------------------------------------------

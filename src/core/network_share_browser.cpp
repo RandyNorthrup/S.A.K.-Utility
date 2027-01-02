@@ -313,12 +313,12 @@ QVector<NetworkShareInfo> NetworkShareBrowser::enumerateShares(const QString& ho
 }
 
 void NetworkShareBrowser::appendSharesFromBuffer(const void* share_info_buffer,
-                                                 unsigned long entriesRead,
+                                                 DWORD entries_read,
                                                  const QString& display_host,
                                                  bool test_access,
                                                  QVector<NetworkShareInfo>& shares) {
     const auto* entries = static_cast<const SHARE_INFO_1*>(share_info_buffer);
-    for (DWORD i = 0; i < entriesRead; ++i) {
+    for (DWORD i = 0; i < entries_read; ++i) {
         if (m_cancelled.load()) {
             break;
         }

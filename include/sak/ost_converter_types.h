@@ -30,7 +30,7 @@ inline constexpr int kDefaultOstConversionThreads = 2;
 // ============================================================================
 
 /// @brief How far a conversion looks for deleted mail
-enum class RecoveryMode {
+enum class RecoveryMode : std::uint8_t {
     Normal,        ///< Only what recover_deleted_items asks for
     DeepRecovery,  ///< Also scan all NBT nodes for orphaned messages; implies recover_deleted_items
 };
@@ -47,7 +47,7 @@ struct OstConversionJob {
     bool is_ost = false;
 
     /// @brief Conversion state
-    enum class Status {
+    enum class Status : std::uint8_t {
         Queued,
         Parsing,
         Converting,

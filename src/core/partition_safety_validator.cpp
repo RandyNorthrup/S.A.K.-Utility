@@ -62,12 +62,12 @@ namespace {
 constexpr uint64_t kAllocationUnitDefaultBytes = 0;
 constexpr uint64_t kAllocationUnit512Bytes = 512;
 constexpr uint64_t kAllocationUnit1KbBytes = 1024;
-constexpr uint64_t kAllocationUnit2KbBytes = 2 * 1024;
-constexpr uint64_t kAllocationUnit4KbBytes = 4 * 1024;
-constexpr uint64_t kAllocationUnit8KbBytes = 8 * 1024;
-constexpr uint64_t kAllocationUnit16KbBytes = 16 * 1024;
-constexpr uint64_t kAllocationUnit32KbBytes = 32 * 1024;
-constexpr uint64_t kAllocationUnit64KbBytes = 64 * 1024;
+constexpr uint64_t kAllocationUnit2KbBytes = 2ULL * 1024;
+constexpr uint64_t kAllocationUnit4KbBytes = 4ULL * 1024;
+constexpr uint64_t kAllocationUnit8KbBytes = 8ULL * 1024;
+constexpr uint64_t kAllocationUnit16KbBytes = 16ULL * 1024;
+constexpr uint64_t kAllocationUnit32KbBytes = 32ULL * 1024;
+constexpr uint64_t kAllocationUnit64KbBytes = 64ULL * 1024;
 constexpr uint64_t kAllocateFreeSpaceMinimumRemainderBytes = 64ULL * 1024ULL * 1024ULL;
 // Windows aligns the first partition at 1 MiB, which covers the protective MBR, the GPT
 // header and the GPT entry array; the same span at the tail of the disk holds the backup GPT.

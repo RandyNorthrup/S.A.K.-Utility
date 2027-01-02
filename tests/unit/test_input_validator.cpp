@@ -30,6 +30,7 @@ private Q_SLOTS:
     void validatePath_traversalSequences();
     void validatePath_suspiciousPatterns();
     void validatePath_nameOutsideTheCodePage();
+    void validatePath_halfASurrogatePairIsJudgedNotThrown();
     void validatePath_maxPathLength();
     void pathPrefixes_decomposesEveryAncestor();
     void emptyInput_handledGracefully();
@@ -159,6 +160,21 @@ void InputValidatorTests::validatePath_traversalSequences() {
 void InputValidatorTests::validatePath_suspiciousPatterns() {
     QVERIFY(sak::input_validator::containsSuspiciousPatterns(
         std::filesystem::path("\\\\server\\share")));
+}
+
+// Half a surrogate pair is a name NTFS allows. Judging it is the validator's job; throwing is not.
+void InputValidatorTests::validatePath_halfASurrogatePairIsJudgedNotThrown() {
+    const std::wstring odd_name = L"odd" + std::wstring(1, static_cast<wchar_t>(0xD800)) + L".iso";
+    const auto accepted = sak::input_validator::validatePath(m_basePath / odd_name);
+    QVERIFY2(accepted.is_valid, accepted.error_message.c_str());
+
+    sak::path_validation_config confined;
+    confined.base_directory = m_basePath / "test_subdir";
+    const auto outside = sak::input_validator::validatePath(m_basePath / odd_name, confined);
+    QVERIFY(!outside.is_valid);
+    QCOMPARE(outside.error, sak::error_code::path_traversal_attempt);
+    QVERIFY(!sak::input_validator::containsTraversalSequences(odd_name));
+    QVERIFY(!sak::input_validator::containsSuspiciousPatterns(odd_name));
 }
 
 void InputValidatorTests::validatePath_maxPathLength() {

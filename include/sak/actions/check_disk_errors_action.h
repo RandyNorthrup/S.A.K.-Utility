@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <cstdint>
 #include <functional>
 
 class CheckDiskErrorsActionTests;
@@ -98,7 +99,7 @@ public:
     [[nodiscard]] static QString cancelledMessage(const QString& scan_left_to_windows);
 
     /// @brief What Repair-Volume -Scan's own result means for this check.
-    enum class ScanVerdict {
+    enum class ScanVerdict : std::uint8_t {
         NoErrors,      ///< The volume is clean.
         FixedOnline,   ///< Errors were found and the file system fixed them without going offline.
         NeedsRepair,   ///< Errors remain and need a repair this check does not run.

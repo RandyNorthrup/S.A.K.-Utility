@@ -48,9 +48,10 @@ void appendEscapedControl(std::string& out, unsigned char byte) {
     static constexpr char kHexDigits[] = "0123456789abcdef";
     constexpr unsigned kNibbleBits = 4;
     constexpr unsigned kNibbleMask = 0x0FU;
+    const unsigned code = byte;
     out += "\\x";
-    out.push_back(kHexDigits[(byte >> kNibbleBits) & kNibbleMask]);
-    out.push_back(kHexDigits[byte & kNibbleMask]);
+    out.push_back(kHexDigits[(code >> kNibbleBits) & kNibbleMask]);
+    out.push_back(kHexDigits[code & kNibbleMask]);
 }
 
 // Return a copy of text with CR/LF and every other C0/DEL control character
@@ -229,12 +230,12 @@ void logger::writeEntryToConsole(std::string_view log_entry, log_level level) no
     }
 }
 
-std::string logger::getTimestamp() noexcept {
+std::string logger::getTimestamp() {
     try {
         auto now = std::chrono::system_clock::now();
         return std::format("{:%Y-%m-%d %H:%M:%S}", now);
     } catch (...) {
-        // Intentional: final safety net in noexcept function
+        // The entry matters more than its time: it is written without one.
         (void)std::fprintf(stderr, "SAK Logger: getTimestamp failed\n");
         return "TIMESTAMP_ERROR";
     }

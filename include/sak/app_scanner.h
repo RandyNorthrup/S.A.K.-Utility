@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <expected>
 #include <vector>
 
@@ -36,7 +37,7 @@ public:
         QString choco_package;        // Matched Chocolatey package name
         bool choco_available{false};  // Is available in Chocolatey?
 
-        enum class Confidence {
+        enum class Confidence : std::uint8_t {
             High,
             Medium,
             Low,
@@ -45,7 +46,7 @@ public:
         };
         Confidence match_confidence{Confidence::Unknown};
 
-        enum class Source {
+        enum class Source : std::uint8_t {
             Registry,
             AppX,
             Chocolatey,
@@ -161,13 +162,13 @@ private:
      * trailing NUL, so a value that fills the buffer with no terminator cannot
      * cause an out-of-bounds read. Exposed for headless unit testing.
      * @param data Wide-char buffer as written by RegQueryValueExW
-     * @param byteLength Byte count RegQueryValueExW returned
+     * @param byte_length Byte count RegQueryValueExW returned
      * @param capacityChars Buffer capacity in wchar_t units
      * @return Decoded string, length-bounded and NUL-trimmed
      */
     // NOLINTBEGIN(google-runtime-int) ; RegQueryValueExW's DWORD; no windows.h here
     static QString registryStringFromBuffer(const wchar_t* data,
-                                            unsigned long byteLength,
+                                            unsigned long byte_length,
                                             int capacity_chars);
     // NOLINTEND(google-runtime-int)
 

@@ -13,73 +13,83 @@ namespace sak::ai {
 
 namespace {
 
-// At namespace scope, not inside the function. A raw-string regex in a function body defeats
-// lizard's C++ tokenizer: it stops seeing where that function ends and measures its length and
-// complexity against everything that follows, failing the gate for a file that is fine.
-const QRegularExpression kReadCommandRegex(
-    QStringLiteral(R"((?:^|[\s{}()])(?:get-content|gc|cat|type)(?=$|\s))"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kQuotedTextRegex(
-    QStringLiteral(R"regex('(?:''|[^'])*(?:'|$)|"(?:`.|""|[^"])*(?:"|$))regex"));
-const QRegularExpression kQuotedCallReadRegex(
-    QStringLiteral(R"(^\s*&\s*(['"])(?:get-content|gc|cat|type)\1(?=$|\s))"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kInterpolatedReadRegex(
-    QStringLiteral(
-        R"regex("(?:(?:`.)|[^"`])*(?<!`)\$\([^)]*\b(?:get-content|gc|cat|type)\b[^)]*\)(?:(?:`.)|[^"`])*")regex"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kBinaryExtensionRegex(
-    QStringLiteral(
-        R"(\.(?:exe|dll|bin|db|db3|sqlite|sdb|zip|7z|msi|cab|sys|png|jpe?g|gif|webp|pdf)(?:['"`\s;)]|$))"),
-    QRegularExpression::CaseInsensitiveOption);
-// The HKLM/HKCU hive root or its SOFTWARE key, as a recursion target. Every spelling PowerShell
-// accepts for those is covered: the drive form with or without its backslash (`HKLM:\`, `HKLM:`,
-// `HKLM:Software`), the provider form long or short (`Registry::HKEY_LOCAL_MACHINE`,
-// `Registry::HKLM\Software`), and a trailing `\` or `\*` wildcard. Only `HKLM:\Software` and the
-// long provider form used to match, so `HKLM:\Software\*`, a bare hive root and the short
-// provider form recursed the whole hive unchecked. A runaway-output guardrail, not a boundary.
-const QRegularExpression kRegistryRootRegex(
-    QStringLiteral(R"((?:(?:hklm|hkcu):\\?|registry::(?:hkey_(?:local_machine|)"
-                   R"(current_user)|hklm|hkcu)\\?)(?:software)?(?:\\?\*|\\)?(?:['"`\s,;)]|$))"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kActiveRecurseRegex(QStringLiteral("(?:^|\\s)-rec(?:u(?:r(?:s(?:e)?)?)?)?"
-                                                            "(?:\\s*:\\s*\\$true)?(?:$|[\\s,)])"),
-                                             QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kPidAssignmentRegex(
-    QStringLiteral(R"((^|[;\s])(?:\[[^\]]+\])?\$pid\s*=|\[ref\]\s*\$pid\b)"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kBypassSwitchRegex(
-    QStringLiteral(R"((?:^|[\s;|&'"`(])[-/]{1,2}(?:ignore-?checksums?)"
-                   R"(|allow-?empty-?checksums?|skip-?checksums?)"
-                   R"(|download-?checksums?(?:-?x64)?|checksums?(?:64)?)"
-                   R"(|checksum-?type)\b)"),
-    QRegularExpression::CaseInsensitiveOption);
-// TEMP and TMP: both name the temp folder and Chocolatey's cache lives under either, so knowing
-// only `temp` let `& "$env:TMP\chocolatey\pkg\1.0\setup.exe"` run a cached installer unasked.
-const QRegularExpression kChocolateyTempEnvironmentRegex(
-    QStringLiteral(R"((?:\$env:te?mp|\$\{env:te?mp\}|%te?mp%)[\\/]chocolatey[\\/])"),
-    QRegularExpression::CaseInsensitiveOption);
-// `choco feature disable --name=checksumFiles` turns checksum verification off for EVERY later
-// install -- a bypass as complete as --ignore-checksums, and one that outlives the command. The
-// switch rule needs a '-' or '/' directly before "checksum", which the feature NAME never has.
-// Order-independent, since an option may precede the subcommand. Re-ENABLING the feature is
-// allowed; enabling allowEmptyChecksums is caught by the substring list below.
-const QRegularExpression kChecksumFeatureDisableRegex(
-    QStringLiteral(R"(\bfeature\b(?=.*\bdisable\b)(?=.*\bchecksumfiles\b))"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kChocolateyInstallCacheRegex(
-    QStringLiteral(R"((?:\$env:chocolateyinstall|\$\{env:chocolateyinstall\}|)"
-                   R"(%chocolateyinstall%)[\\/](?:lib-bad|cache|temp)[\\/])"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kChocolateyTempPathRegex(
-    QStringLiteral(R"([\\/](?:data[\\/])?temp[\\/]chocolatey[\\/])"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kChocolateyRootCacheRegex(
-    QStringLiteral(R"([\\/]chocolatey[\\/](?:lib-bad|cache|temp)[\\/])"),
-    QRegularExpression::CaseInsensitiveOption);
-const QRegularExpression kInstallerExtensionRegex(
-    QStringLiteral(R"(\.(?:exe|msi|msix|msixbundle|appx)(?:['"`\s;)]|$))"),
-    QRegularExpression::CaseInsensitiveOption);
+/// The guard's patterns, compiled together the first time a command is judged.
+///
+/// Every literal double quote is spelled \x22, the same character to the regex engine. A quote
+/// inside a raw string makes lizard's C++ tokenizer lose its place, after which it measures none of
+/// the functions that follow: the complexity gate then passes code it never saw.
+struct GuardPatterns {
+    QRegularExpression read_command{QStringLiteral(
+                                        R"((?:^|[\s{}()])(?:get-content|gc|cat|type)(?=$|\s))"),
+                                    QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression quoted_text{
+        QStringLiteral(R"regex('(?:''|[^'])*(?:'|$)|\x22(?:`.|\x22\x22|[^\x22])*(?:\x22|$))regex")};
+    QRegularExpression quoted_call_read{
+        QStringLiteral(R"(^\s*&\s*(['\x22])(?:get-content|gc|cat|type)\1(?=$|\s))"),
+        QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression interpolated_read{
+        QStringLiteral(
+            R"regex(\x22(?:(?:`.)|[^\x22`])*(?<!`)\$\([^)]*\b(?:get-content|gc|cat|type)\b[^)]*\)(?:(?:`.)|[^\x22`])*\x22)regex"),
+        QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression binary_extension{
+        QStringLiteral(
+            R"(\.(?:exe|dll|bin|db|db3|sqlite|sdb|zip|7z|msi|cab|sys|png|jpe?g|gif|webp|pdf)(?:['\x22`\s;)]|$))"),
+        QRegularExpression::CaseInsensitiveOption};
+    // The HKLM/HKCU hive root or its SOFTWARE key, as a recursion target. Every spelling PowerShell
+    // accepts for those is covered: the drive form with or without its backslash (`HKLM:\`,
+    // `HKLM:`, `HKLM:Software`), the provider form long or short (`Registry::HKEY_LOCAL_MACHINE`,
+    // `Registry::HKLM\Software`), and a trailing `\` or `\*` wildcard. Only `HKLM:\Software` and
+    // the long provider form used to match, so `HKLM:\Software\*`, a bare hive root and the short
+    // provider form recursed the whole hive unchecked. A runaway-output guardrail, not a boundary.
+    QRegularExpression registry_root{
+        QStringLiteral(
+            R"((?:(?:hklm|hkcu):\\?|registry::(?:hkey_(?:local_machine|)"
+            R"(current_user)|hklm|hkcu)\\?)(?:software)?(?:\\?\*|\\)?(?:['\x22`\s,;)]|$))"),
+        QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression active_recurse{QStringLiteral("(?:^|\\s)-rec(?:u(?:r(?:s(?:e)?)?)?)?"
+                                                     "(?:\\s*:\\s*\\$true)?(?:$|[\\s,)])"),
+                                      QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression pid_assignment{QStringLiteral(
+                                          R"((^|[;\s])(?:\[[^\]]+\])?\$pid\s*=|\[ref\]\s*\$pid\b)"),
+                                      QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression bypass_switch{QStringLiteral(
+                                         R"((?:^|[\s;|&'\x22`(])[-/]{1,2}(?:ignore-?checksums?)"
+                                         R"(|allow-?empty-?checksums?|skip-?checksums?)"
+                                         R"(|download-?checksums?(?:-?x64)?|checksums?(?:64)?)"
+                                         R"(|checksum-?type)\b)"),
+                                     QRegularExpression::CaseInsensitiveOption};
+    // TEMP and TMP: both name the temp folder and Chocolatey's cache lives under either, so knowing
+    // only `temp` let `& "$env:TMP\chocolatey\pkg\1.0\setup.exe"` run a cached installer unasked.
+    QRegularExpression chocolatey_temp_environment{
+        QStringLiteral(R"((?:\$env:te?mp|\$\{env:te?mp\}|%te?mp%)[\\/]chocolatey[\\/])"),
+        QRegularExpression::CaseInsensitiveOption};
+    // `choco feature disable --name=checksumFiles` turns checksum verification off for EVERY later
+    // install -- a bypass as complete as --ignore-checksums, and one that outlives the command. The
+    // switch rule needs a '-' or '/' directly before "checksum", which the feature NAME never has.
+    // Order-independent, since an option may precede the subcommand. Re-ENABLING the feature is
+    // allowed; enabling allowEmptyChecksums is caught by the substring list below.
+    QRegularExpression checksum_feature_disable{
+        QStringLiteral(R"(\bfeature\b(?=.*\bdisable\b)(?=.*\bchecksumfiles\b))"),
+        QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression chocolatey_install_cache{
+        QStringLiteral(R"((?:\$env:chocolateyinstall|\$\{env:chocolateyinstall\}|)"
+                       R"(%chocolateyinstall%)[\\/](?:lib-bad|cache|temp)[\\/])"),
+        QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression chocolatey_temp_path{QStringLiteral(
+                                                R"([\\/](?:data[\\/])?temp[\\/]chocolatey[\\/])"),
+                                            QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression chocolatey_root_cache{
+        QStringLiteral(R"([\\/]chocolatey[\\/](?:lib-bad|cache|temp)[\\/])"),
+        QRegularExpression::CaseInsensitiveOption};
+    QRegularExpression installer_extension{
+        QStringLiteral(R"(\.(?:exe|msi|msix|msixbundle|appx)(?:['\x22`\s;)]|$))"),
+        QRegularExpression::CaseInsensitiveOption};
+};
+
+const GuardPatterns& patterns() {
+    static const GuardPatterns kPatterns;
+    return kPatterns;
+}
 
 bool isClauseSeparator(QChar ch) {
     return ch == QLatin1Char(';') || ch == QLatin1Char('|') || ch == QLatin1Char('&') ||
@@ -183,24 +193,24 @@ QStringList commandSecurityClauses(const AiCommandRequest& request) {
 bool commandContainsBinaryContentRead(const QStringList& clauses) {
     return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
         QString command_syntax = clause;
-        command_syntax.replace(kQuotedTextRegex, QStringLiteral(" "));
-        const bool reads_content = kReadCommandRegex.match(command_syntax).hasMatch() ||
-                                   kQuotedCallReadRegex.match(clause).hasMatch() ||
-                                   kInterpolatedReadRegex.match(clause).hasMatch();
-        return reads_content && kBinaryExtensionRegex.match(clause).hasMatch();
+        command_syntax.replace(patterns().quoted_text, QStringLiteral(" "));
+        const bool reads_content = patterns().read_command.match(command_syntax).hasMatch() ||
+                                   patterns().quoted_call_read.match(clause).hasMatch() ||
+                                   patterns().interpolated_read.match(clause).hasMatch();
+        return reads_content && patterns().binary_extension.match(clause).hasMatch();
     });
 }
 
 bool commandContainsBroadRegistryRecursion(const QStringList& clauses) {
     return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
-        return kRegistryRootRegex.match(clause).hasMatch() &&
-               kActiveRecurseRegex.match(clause).hasMatch();
+        return patterns().registry_root.match(clause).hasMatch() &&
+               patterns().active_recurse.match(clause).hasMatch();
     });
 }
 
 bool commandContainsPowerShellPidMutation(const QStringList& clauses) {
     return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
-        return kPidAssignmentRegex.match(clause).hasMatch();
+        return patterns().pid_assignment.match(clause).hasMatch();
     });
 }
 
@@ -219,8 +229,8 @@ bool commandContainsChecksumBypass(const QStringList& clauses) {
     // A switch prefix is required (- / -- / /), so ordinary prose that merely contains the word
     // "checksum" in a preview or a comment does not trip the guard.
     return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
-        return kBypassSwitchRegex.match(clause).hasMatch() ||
-               kChecksumFeatureDisableRegex.match(clause).hasMatch() ||
+        return patterns().bypass_switch.match(clause).hasMatch() ||
+               patterns().checksum_feature_disable.match(clause).hasMatch() ||
                clause.contains(QStringLiteral("chocolateyignorechecksums")) ||
                clause.contains(QStringLiteral("chocolateyallowemptychecksums")) ||
                clause.contains(QStringLiteral("ignorechecksum")) ||
@@ -230,10 +240,10 @@ bool commandContainsChecksumBypass(const QStringList& clauses) {
 }
 
 bool clauseContainsChocolateyCachePath(const QString& clause) {
-    return kChocolateyTempEnvironmentRegex.match(clause).hasMatch() ||
-           kChocolateyInstallCacheRegex.match(clause).hasMatch() ||
-           kChocolateyTempPathRegex.match(clause).hasMatch() ||
-           kChocolateyRootCacheRegex.match(clause).hasMatch();
+    return patterns().chocolatey_temp_environment.match(clause).hasMatch() ||
+           patterns().chocolatey_install_cache.match(clause).hasMatch() ||
+           patterns().chocolatey_temp_path.match(clause).hasMatch() ||
+           patterns().chocolatey_root_cache.match(clause).hasMatch();
 }
 
 bool commandContainsCachedPackageInstallerRun(const QStringList& clauses) {
@@ -243,7 +253,7 @@ bool commandContainsCachedPackageInstallerRun(const QStringList& clauses) {
     // environment-variable path all launch it without matching any of those verbs.
     return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
         return clauseContainsChocolateyCachePath(clause) &&
-               kInstallerExtensionRegex.match(clause).hasMatch();
+               patterns().installer_extension.match(clause).hasMatch();
     });
 }
 

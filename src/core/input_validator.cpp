@@ -471,7 +471,7 @@ bool hasDotDotSegment(const std::string& s) noexcept {
 
 }  // namespace
 
-bool input_validator::containsTraversalSequences(const std::filesystem::path& path) noexcept {
+bool input_validator::containsTraversalSequences(const std::filesystem::path& path) {
     // An empty path contains no traversal sequence; do not assert non-empty
     // (debug-only crash on a legitimate empty query).
     const auto path_str = pathAsUtf8(path);
@@ -573,7 +573,7 @@ bool hasTrailingDotOrSpace(const std::string& path_str) noexcept {
 
 }  // namespace
 
-bool input_validator::containsSuspiciousPatterns(const std::filesystem::path& path) noexcept {
+bool input_validator::containsSuspiciousPatterns(const std::filesystem::path& path) {
     // An empty path has no suspicious pattern; do not assert non-empty (debug-only
     // crash on a legitimate empty query).
     const auto path_str = pathAsUtf8(path);
@@ -772,7 +772,7 @@ validation_result input_validator::validate_thread_count(std::size_t requested_t
         return failure(error_code::validation_failed, "Requested thread count must be positive");
     }
 
-    const auto hardware_threads = std::thread::hardware_concurrency();
+    const std::size_t hardware_threads = std::thread::hardware_concurrency();
 
     if (hardware_threads == 0) {
         // Cannot determine, allow up to reasonable limit
@@ -802,7 +802,7 @@ validation_result input_validator::validate_thread_count(std::size_t requested_t
 // ============================================
 
 validation_result input_validator::success() noexcept {
-    return validation_result{.is_valid = true, .error = error_code::success, .error_message = ""};
+    return validation_result{.is_valid = true, .error = error_code::success, .error_message = {}};
 }
 
 validation_result input_validator::failure(error_code err, std::string_view message) {

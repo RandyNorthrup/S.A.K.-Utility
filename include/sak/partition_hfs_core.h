@@ -620,7 +620,7 @@ QByteArray hfsForkDataRecordBytes(const HfsForkData& fork) {
     const QByteArray logicalSize = be64Bytes(fork.logical_size);
     bytes.replace(kHfsForkLogicalSizeOffset, logicalSize.size(), logicalSize);
     writeBe32(&bytes, kHfsForkTotalBlocksOffset, fork.total_blocks);
-    const int count = std::min<int>(fork.extents.size(), kHfsExtentCount);
+    const int count = static_cast<int>(std::min<qsizetype>(fork.extents.size(), kHfsExtentCount));
     for (int index = 0; index < count; ++index) {
         const qsizetype offset = kHfsForkExtentsOffset + (index * kHfsExtentBytes);
         writeBe32(&bytes, offset + kHfsExtentStartBlockOffset, fork.extents.at(index).start_block);
@@ -681,7 +681,8 @@ void hfsStampHardLinkInodeFields(QByteArray* payload, uint32_t first_link_id, ui
     const uint16_t flags = be16(*payload, kHfsCatalogRecordFlagsOffset);
     writeBe16(payload,
               kHfsCatalogRecordFlagsOffset,
-              flags | kHfsCatalogThreadExistsMask | kHfsCatalogHasLinkChainMask);
+              static_cast<uint16_t>(static_cast<uint32_t>(flags) | kHfsCatalogThreadExistsMask |
+                                    kHfsCatalogHasLinkChainMask));
     writeBe32(payload, kHfsCatalogFirstLinkIdOffset, first_link_id);
     writeBe32(payload, kHfsCatalogBsdSpecialOffset, link_count);
 }
@@ -710,7 +711,7 @@ QByteArray hfsCatalogHardLinkAliasRecord(uint32_t alias_id,
     record[kHfsCatalogBsdOwnerFlagsOffset] = static_cast<char>(kHfsHardLinkAliasOwnerFlags);
     writeBe16(&record,
               kHfsCatalogBsdFileModeOffset,
-              static_cast<uint16_t>(inodeFileMode & ~kHfsFileModeWriteBits));
+              static_cast<uint16_t>(inodeFileMode & ~uint32_t{kHfsFileModeWriteBits}));
     writeBe32(&record, kHfsCatalogBsdSpecialOffset, inode_id);
     writeBe32(&record, kHfsCatalogFileTypeOffset, kHfsHardLinkFileType);
     writeBe32(&record, kHfsCatalogFileCreatorOffset, kHfsHardLinkFileCreator);
@@ -807,7 +808,7 @@ constexpr uint32_t kHfsDecmpfsTrailerMagic3 = 0x0A;
 constexpr uint64_t kHfsDecmpfsTrailerMagic4 = 0xFF'FF'01'00ULL;
 constexpr uint32_t kHfsDecmpfsMaxChunkCount = 0x10000;
 constexpr uint8_t kHfsDecmpfsRawChunkMarker = 0xFF;
-constexpr uint64_t kHfsDecmpfsMaxSupportedBytes = (1ULL << 31) - 1;
+constexpr uint64_t kHfsDecmpfsMaxSupportedBytes = (1ULL << 31U) - 1;
 constexpr int kHfsRootLeafSplitMinimumRecords = 2;
 constexpr int kHfsRootLeafSplitHalves = 2;
 constexpr int kHfsSplitLeftNodeSlot = 0;
@@ -825,7 +826,7 @@ constexpr uint16_t kHfsMaxMutationTreeDepth = 8;
 // the whole index is rebuilt per mutation, so the pool can need ~index-node-count
 // free nodes, but never more than a few times kHfsMaxMutationLeaves. Past this the
 // mutation fails closed rather than grow the catalog file unboundedly.
-constexpr uint32_t kHfsMaxNodePoolGrowthTarget = 1U << 19;
+constexpr uint32_t kHfsMaxNodePoolGrowthTarget = 1U << 19U;
 constexpr uint16_t kHfsCatalogHasAttributesMask = 0x0004;
 constexpr uint64_t kHfsMinimumVolumeBytesForAlternateHeader = kHfsVolumeHeaderOffset * 2;
 const char* const kHfsDecmpfsAttributeName = "com.apple.decmpfs";
@@ -1305,7 +1306,7 @@ std::optional<QByteArray> decodeDecmpfsResourceFork(const QByteArray& fork,
 int compareCatalogNames(QString left, QString right, uint8_t keyCompareType) {
     if (keyCompareType == kHfsBinaryCompare) {
         // Case-sensitive HFSX volumes: raw code-unit comparison, no folding.
-        const int common = std::min(left.size(), right.size());
+        const int common = static_cast<int>(std::min(left.size(), right.size()));
         for (int index = 0; index < common; ++index) {
             const ushort left_char = left.at(index).unicode();
             const ushort right_char = right.at(index).unicode();

@@ -280,7 +280,7 @@ void ScreenshotSettingsAction::execute() {
     // be listed, the page is tried like any other.
     const bool no_wifi_adapter = wifiAdapterPresent() == std::optional<bool>(false);
     CaptureResult capture;
-    int processed = 0;
+    qsizetype processed = 0;
 
     for (const SettingsPage& page : settings_pages) {
         if (isCancelled()) {

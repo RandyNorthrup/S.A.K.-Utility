@@ -42,6 +42,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <exception>
 #include <expected>
 #include <filesystem>
 #include <functional>
@@ -1143,7 +1145,7 @@ void sendTaskDispatchResult(sak::ElevatedPipeServer& server,
     }
 }
 
-enum class ActiveTaskOutcome {
+enum class ActiveTaskOutcome : std::uint8_t {
     Completed,
     ShutdownRequested,
     ClientLost,
@@ -1393,9 +1395,7 @@ std::optional<HelperArgs> requiredHelperArgs(int argc, char* argv[]) {
     return parsed_args;
 }
 
-}  // namespace
-
-int main(int argc, char* argv[]) {
+int runElevatedHelper(int argc, char** argv) {
     if (!hardenHelperProcessStart()) {
         return kHelperStartupFailureExitCode;
     }
@@ -1453,4 +1453,20 @@ int main(int argc, char* argv[]) {
     logger.flush();
 
     return exit_code;
+}
+
+}  // namespace
+
+// An exception that left main() would end the helper without removing its temporary folder and
+// without a line in the log.
+int main(int argc, char* argv[]) {
+    try {
+        return runElevatedHelper(argc, argv);
+    } catch (const std::exception& e) {
+        sak::logError("ElevatedHelper: ended by an error: {}", e.what());
+    } catch (...) {
+        sak::logError("ElevatedHelper: ended by an unknown error");
+    }
+    sak::logger::instance().flush();
+    return kHelperStartupFailureExitCode;
 }

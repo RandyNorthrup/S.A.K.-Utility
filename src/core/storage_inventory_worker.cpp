@@ -58,11 +58,11 @@ constexpr int kHelperScanTimeoutSeconds = kInventoryScanCeilingMs / kMsPerSecond
 constexpr int kHelperScanOutputBytes = 8 * 1024 * 1024;
 // A line the script never ends cannot grow without bound.
 constexpr qsizetype kMaxPendingProgressChars = 4096;
-const QString kScanProgressPrefix = QStringLiteral("SAK-SCAN-PROGRESS ");
+constexpr QLatin1StringView kScanProgressPrefix{"SAK-SCAN-PROGRESS "};
 // The groups of "disk N of M" in a progress line.
 constexpr int kDiskGroup = 1;
 constexpr int kDisksGroup = 2;
-const QString kHelperStderrPrefix = QStringLiteral("STDERR|");
+constexpr QLatin1StringView kHelperStderrPrefix{"STDERR|"};
 
 // "waiting: physical disks, 12 s" is still the step "physical disks".
 QString stepOfProgressLine(const QString& text) {
@@ -683,28 +683,28 @@ bool windowsCannotProbe(const PartitionVolumeInfo& volume) {
 /// has no readable file system, so fsutil cannot answer, and that says nothing about whether this
 /// scan can be trusted. Saying it did would stop every Apply on the PC, including the one that
 /// unlocks it. The same for a volume Windows cannot probe at all (windowsCannotProbe).
-bool dirtyBitUnknownMatters(const PartitionInfoEx& partition) {
-    if (!partition.volume || !partition.volume->hasDriveLetter() ||
-        partition.volume->dirty_bit_known || partition.volume->administrator_state_pending) {
+bool dirtyBitUnknownMatters(const PartitionVolumeInfo& volume) {
+    if (!volume.hasDriveLetter() || volume.dirty_bit_known || volume.administrator_state_pending) {
         return false;
     }
-    return !windowsCannotProbe(*partition.volume) &&
-           !(partition.volume->bitlocker_state_known && partition.volume->bitlocker_locked);
+    return !windowsCannotProbe(volume) &&
+           !(volume.bitlocker_state_known && volume.bitlocker_locked);
 }
 
 void appendVolumeProbeWarnings(PartitionInventory* inventory) {
     for (const auto& disk : inventory->disks) {
         for (const auto& partition : disk.partitions) {
-            if (!dirtyBitUnknownMatters(partition)) {
+            if (!partition.volume.has_value() || !dirtyBitUnknownMatters(*partition.volume)) {
                 continue;
             }
-            const QString reason = partition.volume->dirty_bit_error.trimmed().isEmpty()
+            const PartitionVolumeInfo& volume = *partition.volume;
+            const QString reason = volume.dirty_bit_error.trimmed().isEmpty()
                                        ? QStringLiteral("no error text reported")
-                                       : partition.volume->dirty_bit_error.trimmed();
+                                       : volume.dirty_bit_error.trimmed();
             inventory->warnings.append(
                 QStringLiteral("Dirty-bit query failed for volume %1: %2; its file-system "
                                "dirty state is unknown")
-                    .arg(partition.volume->drive_letter, reason));
+                    .arg(volume.drive_letter, reason));
         }
     }
 }

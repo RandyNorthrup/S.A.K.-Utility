@@ -57,7 +57,7 @@ constexpr uint8_t kNvmeWearWarningPercent = 80;
 constexpr uint8_t kNvmeWearCriticalPercent = 95;
 
 constexpr int kSmartctlTimeoutMs = 30'000;  // 30 seconds per drive
-constexpr int kSmartctlFatalExitMask = 0x07;
+constexpr unsigned int kSmartctlFatalExitMask = 0x07;
 constexpr uint8_t kSataAttrReallocatedSectorCount = 5;
 constexpr uint8_t kSataAttrCurrentPendingSector = 197;
 constexpr uint8_t kSataAttrUdmaCrcErrorCount = 199;
@@ -119,7 +119,7 @@ void SmartDiskAnalyzer::analyzeAll() {
             break;
         }
 
-        const int percent = static_cast<int>((i * kPercentMax) / drives.size());
+        const int percent = static_cast<int>((qsizetype{i} * kPercentMax) / drives.size());
         Q_EMIT analysisProgress(percent,
                                 QString("Analyzing drive %1 (%2 of %3)...")
                                     .arg(drives[i])
@@ -348,7 +348,7 @@ QByteArray SmartDiskAnalyzer::runSmartctl(uint32_t disk_number) {
     //   Bit 7: Self-test log has errors
     // Bits 3-7 are informational; only bits 0-2 are true failures
     const int exit_code = result.exit_code;
-    if ((exit_code & kSmartctlFatalExitMask) != 0) {
+    if ((static_cast<unsigned int>(exit_code) & kSmartctlFatalExitMask) != 0) {
         const QString stderr_text = result.std_err;
         logError("smartctl failed for drive {} (exit {}): {}",
                  disk_number,

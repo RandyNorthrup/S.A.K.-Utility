@@ -26,6 +26,8 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <expected>
 #include <limits>
 #include <memory>
@@ -117,7 +119,7 @@ constexpr qsizetype kMaxAccumulatedOutputChars = static_cast<qsizetype>(128) * 1
 
 // Win32 splits file index, file size and FILETIME into a high and a low 32-bit half; this is
 // the shift that recombines them.
-constexpr int kFileIndexHighShift = 32;
+constexpr unsigned int kFileIndexHighShift = 32;
 
 struct ProcessRunRequest {
     QString program;
@@ -184,7 +186,7 @@ DescendantWait descendantWaitFor(const ProcessRunOptions& options, const CancelC
     return {};
 }
 
-enum class DescendantOutcome {
+enum class DescendantOutcome : std::uint8_t {
     Finished,
     Stopped,
     Cancelled
@@ -214,7 +216,7 @@ std::expected<bool, QString> waitForEmptyJob(const WindowsProcessJob& job,
         if (remaining <= 0) {
             return false;
         }
-        QThread::msleep(static_cast<unsigned long>(std::min(remaining, kProcessJobPollMs)));
+        QThread::sleep(std::chrono::milliseconds(std::min(remaining, kProcessJobPollMs)));
     }
 }
 
@@ -885,11 +887,11 @@ ExecutableIdentity executableIdentity(const QString& absolute_path) {
     identity.volume_serial = info.dwVolumeSerialNumber;
     identity.file_index = (static_cast<quint64>(info.nFileIndexHigh) << kFileIndexHighShift) |
                           static_cast<quint64>(info.nFileIndexLow);
-    identity.size_bytes = (static_cast<qint64>(info.nFileSizeHigh) << kFileIndexHighShift) |
-                          static_cast<qint64>(info.nFileSizeLow);
-    identity.last_write_ms = (static_cast<qint64>(info.ftLastWriteTime.dwHighDateTime)
-                              << kFileIndexHighShift) |
-                             static_cast<qint64>(info.ftLastWriteTime.dwLowDateTime);
+    identity.size_bytes = static_cast<qint64>(
+        (static_cast<quint64>(info.nFileSizeHigh) << kFileIndexHighShift) | info.nFileSizeLow);
+    identity.last_write_ms = static_cast<qint64>(
+        (static_cast<quint64>(info.ftLastWriteTime.dwHighDateTime) << kFileIndexHighShift) |
+        info.ftLastWriteTime.dwLowDateTime);
     identity.valid = true;
     return identity;
 }

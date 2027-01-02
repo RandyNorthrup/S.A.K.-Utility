@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 namespace sak {
@@ -417,7 +418,7 @@ void ThermalMonitor::onPollComplete() {
 namespace {
 // The reasons a sensor gives no reading, least telling first. When several lines speak of one
 // sensor (several disks), the most telling one is shown.
-enum class MissingReading {
+enum class MissingReading : std::uint8_t {
     NotReported,
     NoAnswer,
     QueryFailed,
@@ -528,11 +529,10 @@ QVector<ThermalReading> ThermalMonitor::parseThermalOutput(const QString& output
 void ThermalMonitor::processReadings(const QVector<ThermalReading>& readings) {
     for (const auto& reading : readings) {
         const double temp = reading.temperature_celsius;
-        if (reading.component == "CPU Package" && temp >= kCpuWarningThreshold) {
-            Q_EMIT temperatureWarning(reading.component, temp);
-        } else if (reading.component == "GPU" && temp >= kGpuWarningThreshold) {
-            Q_EMIT temperatureWarning(reading.component, temp);
-        } else if (reading.component.startsWith("Disk") && temp >= kDiskWarningThreshold) {
+        const bool cpu_hot = reading.component == "CPU Package" && temp >= kCpuWarningThreshold;
+        const bool gpu_hot = reading.component == "GPU" && temp >= kGpuWarningThreshold;
+        const bool disk_hot = reading.component.startsWith("Disk") && temp >= kDiskWarningThreshold;
+        if (cpu_hot || gpu_hot || disk_hot) {
             Q_EMIT temperatureWarning(reading.component, temp);
         }
     }

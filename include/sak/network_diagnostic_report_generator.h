@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QString>
 
+#include <cstdint>
 #include <type_traits>
 
 class QJsonObject;
@@ -27,7 +28,7 @@ class NetworkDiagnosticReportGenerator : public QObject {
 
 public:
     /// @brief Report sections that can be included
-    enum class Section {
+    enum class Section : std::uint8_t {
         AdapterConfig,
         PingResults,
         TracerouteResults,

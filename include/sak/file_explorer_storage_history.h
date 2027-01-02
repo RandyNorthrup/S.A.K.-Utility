@@ -10,12 +10,14 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
+
 namespace sak {
 
 // The Files FileOperationType values that have inverses (StorageHistory
 // Operations.Undo): create, rename, copy, and move. Extract and permanent
 // delete record no inverse in Files and are not journaled here either.
-enum class FileExplorerHistoryOperation {
+enum class FileExplorerHistoryOperation : std::uint8_t {
     CreateNew = 0,
     Rename,
     Copy,

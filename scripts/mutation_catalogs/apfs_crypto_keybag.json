@@ -7,8 +7,8 @@
     {
       "id": "xts-tweak-mul-shift-doubled",
       "file": "src/core/apfs_crypto.cpp",
-      "find": "out[i] = static_cast<char>(((b << 1) | carry) & 0xFF);",
-      "replace": "out[i] = static_cast<char>(((b << 2) | carry) & 0xFF);",
+      "find": "byte = static_cast<char>(((b << 1U) | carry) & 0xFFU);",
+      "replace": "byte = static_cast<char>(((b << 2U) | carry) & 0xFFU);",
       "expect": "killed",
       "why": "gf128MulAlpha is XTS multiply-by-alpha (GF(2^128) left-shift-by-1); shifting by 2 yields the wrong per-block tweak for block 1 onward. apfsCrypto_matchesPublishedVectors (verifyApfsCryptoXtsVectors) pins IEEE-1619 Vector 1: QCOMPARE(vec1.toHex(), \"917cf6...922e\") -- the second 16-byte block (which uses the multiplied tweak) no longer matches."
     },
@@ -71,8 +71,8 @@
     {
       "id": "xts-gf128-reduction-poly-wrong",
       "file": "src/core/apfs_crypto.cpp",
-      "find": "out[0] = static_cast<char>(static_cast<unsigned char>(out[0]) ^ 0x87);",
-      "replace": "out[0] = static_cast<char>(static_cast<unsigned char>(out[0]) ^ 0x86);",
+      "find": "out.front() = static_cast<char>(static_cast<uint8_t>(out.front()) ^ 0x87U);",
+      "replace": "out.front() = static_cast<char>(static_cast<uint8_t>(out.front()) ^ 0x86U);",
       "expect": "killed",
       "why": "0x87 is the IEEE Std 1619-2007 GF(2^128) reduction polynomial, XORed into the next XTS tweak only when an alpha-multiply carries out of byte 15. apfsCrypto_xtsGf128ReductionConstantIsExercised drives xtsEncrypt over a 512-byte data unit (32 blocks / 31 alpha-multiplies) whose tweak sequence carries, then QCOMPAREs the ciphertext against an INDEPENDENT reference computed from the FIPS-197-pinned aesEcbEncryptBlock primitive and the literal correct constant 0x87 (the reference is validated against published IEEE-1619 Vector 1). The test asserts a carry is actually consumed (usedReduction) and that ref(0x87) != ref(0x86), so the 0x86 mutant diverges at the first carrying block and the exact-bytes QCOMPARE(cipher, ref87) turns red. Not a symmetric round trip -- the expected bytes come from a reference built with the correct constant, independent of the source's gf128MulAlpha reduction."
     }

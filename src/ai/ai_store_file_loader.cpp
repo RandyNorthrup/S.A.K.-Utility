@@ -778,7 +778,7 @@ StoreChildFileLoadResult loadNamedChildFile(const ChildFileLoadContext& context,
     }
     const QString display_child =
         QDir::cleanPath(QDir(context.root_directory).filePath(child_name));
-    const int prior_error_count = context.errors == nullptr ? 0 : context.errors->size();
+    const qsizetype prior_error_count = context.errors == nullptr ? 0 : context.errors->size();
     StoreChildFileLoadResult loaded = StoreChildFileLoadResult::Refused;
     {
         // This one file only (nothing when no lock is given): released before the next child.

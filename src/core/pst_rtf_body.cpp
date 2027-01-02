@@ -37,12 +37,12 @@ constexpr std::string_view kPrebuiltDictionary =
     "\\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0"
     "\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx";
 constexpr int kDictionaryBytes = 4096;
-constexpr int kDictionaryMask = kDictionaryBytes - 1;
-constexpr int kControlBits = 8;
-constexpr int kReferenceOffsetShift = 4;
-constexpr int kReferenceLengthMask = 0x0F;
-constexpr int kReferenceMinLength = 2;
-constexpr int kByteBits = 8;
+constexpr uint32_t kDictionaryMask = kDictionaryBytes - 1;
+constexpr uint32_t kControlBits = 8;
+constexpr uint32_t kReferenceOffsetShift = 4;
+constexpr uint32_t kReferenceLengthMask = 0x0F;
+constexpr uint32_t kReferenceMinLength = 2;
+constexpr uint32_t kByteBits = 8;
 constexpr uint32_t kByteMask = 0xFFU;
 constexpr int kReferenceBytes = 2;
 
@@ -51,8 +51,8 @@ uint32_t rtfCrc(const QByteArray& data, int offset) {
         std::array<uint32_t, 256> table{};
         for (uint32_t i = 0; i < table.size(); ++i) {
             uint32_t c = i;
-            for (int bit = 0; bit < kByteBits; ++bit) {
-                c = (c & 1U) != 0 ? (0xED'B8'83'20U ^ (c >> 1)) : (c >> 1);
+            for (uint32_t bit = 0; bit < kByteBits; ++bit) {
+                c = (c & 1U) != 0 ? (0xED'B8'83'20U ^ (c >> 1U)) : (c >> 1U);
             }
             table[i] = c;
         }
@@ -69,12 +69,12 @@ uint32_t rtfCrc(const QByteArray& data, int offset) {
 bool inflateStream(const QByteArray& input, uint32_t raw_size, QByteArray& out) {
     std::array<char, kDictionaryBytes> dictionary{};
     std::copy(kPrebuiltDictionary.begin(), kPrebuiltDictionary.end(), dictionary.begin());
-    int write_pos = static_cast<int>(kPrebuiltDictionary.size());
+    auto write_pos = static_cast<uint32_t>(kPrebuiltDictionary.size());
 
     qsizetype pos = kHeaderBytes;
     while (pos < input.size()) {
         const auto control = static_cast<uint8_t>(input.at(pos++));
-        for (int bit = 0; bit < kControlBits; ++bit) {
+        for (uint32_t bit = 0; bit < kControlBits; ++bit) {
             if ((control & (1U << bit)) == 0) {
                 if (pos >= input.size()) {
                     return false;
@@ -88,15 +88,15 @@ bool inflateStream(const QByteArray& input, uint32_t raw_size, QByteArray& out) 
             if (pos + kReferenceBytes > input.size()) {
                 return false;
             }
-            const auto reference = qFromBigEndian<uint16_t>(input.constData() + pos);
+            const uint32_t reference = qFromBigEndian<uint16_t>(input.constData() + pos);
             pos += kReferenceBytes;
-            const int read_start = reference >> kReferenceOffsetShift;
-            const int length = (reference & kReferenceLengthMask) + kReferenceMinLength;
+            const uint32_t read_start = reference >> kReferenceOffsetShift;
+            const uint32_t length = (reference & kReferenceLengthMask) + kReferenceMinLength;
             // A reference to the write position ends the stream.
             if (read_start == write_pos) {
                 return out.size() == static_cast<qsizetype>(raw_size);
             }
-            for (int i = 0; i < length; ++i) {
+            for (uint32_t i = 0; i < length; ++i) {
                 const char value =
                     dictionary[static_cast<size_t>((read_start + i) & kDictionaryMask)];
                 dictionary[static_cast<size_t>(write_pos)] = value;

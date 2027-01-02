@@ -11,6 +11,7 @@
 #include <QString>
 
 #include <atomic>
+#include <cstdint>
 #include <optional>
 
 #include <windows.h>
@@ -20,7 +21,7 @@ namespace sak {
 /**
  * @brief Validation modes for verification
  */
-enum class ValidationMode {
+enum class ValidationMode : std::uint8_t {
     Full,    ///< Read and verify every byte (most reliable)
     Sample,  ///< Verify random samples (faster, less thorough)
     Skip,    ///< No verification (fastest)

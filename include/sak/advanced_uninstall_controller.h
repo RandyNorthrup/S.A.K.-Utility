@@ -16,6 +16,7 @@
 #include <QThread>
 #include <QVector>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <type_traits>
@@ -43,7 +44,7 @@ class AdvancedUninstallController : public QObject {
 
 public:
     /// @brief Controller state machine states
-    enum class State {
+    enum class State : std::uint8_t {
         Idle,
         Enumerating,
         Uninstalling,

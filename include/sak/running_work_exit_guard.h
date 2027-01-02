@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QTimer>
 
+#include <cstdint>
 #include <functional>
 
 class QMessageBox;
@@ -36,7 +37,7 @@ class RunningWorkExitGuard final : public QObject {
 
 public:
     /// What the caller wants to do once nothing is running.
-    enum class Intent {
+    enum class Intent : std::uint8_t {
         Exit,             ///< Close the application.
         RestartElevated,  ///< Relaunch as administrator, then close this instance.
     };

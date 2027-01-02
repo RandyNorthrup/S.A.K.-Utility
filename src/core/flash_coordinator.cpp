@@ -22,9 +22,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <limits>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -69,7 +72,7 @@ constexpr double kMillisecondsPerSecond = 1000.0;
 // Tri-state result of the OS-disk identity probe. Undetermined MUST be treated
 // as unsafe by callers (fail closed) -- a fallback to "not system" would let a
 // raw write proceed when protection could not be established.
-enum class OsDiskCheck {
+enum class OsDiskCheck : std::uint8_t {
     NotSystem,
     IsSystem,
     Undetermined
@@ -124,7 +127,7 @@ bool hasZipContainerMagic(const QString& imagePath) {
     }
     char magic[kZipSignatureLength] = {};
     const qint64 read = file.read(magic, static_cast<qint64>(sizeof(magic)));
-    return read == static_cast<qint64>(sizeof(magic)) && magic[0] == 'P' && magic[1] == 'K' &&
+    return std::cmp_equal(read, sizeof(magic)) && magic[0] == 'P' && magic[1] == 'K' &&
            magic[kZipSignatureThirdByteIndex] == '\x03' &&
            magic[kZipSignatureFourthByteIndex] == '\x04';
 }
@@ -217,7 +220,7 @@ OsDiskCheck physicalDriveOsDiskCheck(int driveNumber) {
         return OsDiskCheck::Undetermined;
     }
     for (DWORD i = 0; i < extents->NumberOfDiskExtents && i < kMaxExtents; ++i) {
-        if (static_cast<int>(extents->Extents[i].DiskNumber) == driveNumber) {
+        if (std::cmp_equal(extents->Extents[i].DiskNumber, driveNumber)) {
             return OsDiskCheck::IsSystem;
         }
     }
@@ -1338,7 +1341,7 @@ QStringList FlashCoordinator::reonlineDrives(const QStringList& drivePaths) {
             [&unmounter](int number) {
                 return unmounter.allowAutoMount(number) ? QString() : unmounter.lastError();
             },
-            [](int ms) { QThread::msleep(static_cast<unsigned long>(ms)); });
+            [](int ms) { QThread::sleep(std::chrono::milliseconds(ms)); });
         if (!error.isEmpty()) {
             sak::logError(QString("Failed to bring drive %1 back online: %2")
                               .arg(devicePath, error)

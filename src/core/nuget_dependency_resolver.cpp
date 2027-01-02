@@ -97,7 +97,7 @@ constexpr char kUnitSep = '\x1f';
 /// Provenance version placeholder for a root's OWN pin constraint. A root is never
 /// reselected, so its self-constraint contribution is permanent; the placeholder
 /// cannot collide with a real (numeric) feed version.
-const QString kRootContributorVersion = QStringLiteral("(root)");
+constexpr QLatin1StringView kRootContributorVersion{"(root)"};
 
 /// @brief Composite key for a declared constraint: lowercased id + range.
 QString constraintKey(const QString& id, const QString& range) {

@@ -10,6 +10,8 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
+
 class QTextStream;
 class BackupBitlockerKeysActionTests;  // unit-test friend (global namespace)
 
@@ -196,7 +198,7 @@ private:
 
     /// @brief Outcome of the recovery-key gate that decides whether a backup has
     /// anything worth persisting.
-    enum class KeyGate {
+    enum class KeyGate : std::uint8_t {
         Ok,                   ///< At least one recovery password was captured.
         NoProtectors,         ///< No key protectors could be read (needs admin).
         NoRecoveryPasswords,  ///< Protectors exist but none is a recovery password.

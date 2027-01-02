@@ -38,19 +38,19 @@ using hash_progress_callback = std::move_only_function<void(std::size_t, std::si
 class file_hasher {
 public:
     /// @brief Default chunk size for reading (1MB)
-    static constexpr std::size_t DEFAULT_CHUNK_SIZE = 1024 * 1024;
+    static constexpr std::size_t kDefaultChunkSize = 1024ULL * 1024ULL;
 
     /// @brief Upper bound for the read chunk. A larger request is clamped down so the value
     /// passed to QFile::read cannot narrow when converted to qint64 and cannot drive an
     /// outsized per-read allocation.
-    static constexpr std::size_t MAX_CHUNK_SIZE = 256u * 1024u * 1024u;
+    static constexpr std::size_t kMaxChunkSize = 256ULL * 1024ULL * 1024ULL;
 
     /// @brief Constructor
     /// @param algorithm Hash algorithm to use (defaults to the collision-resistant SHA-256;
     ///        md5 is corruption-detection only and must be requested explicitly)
     /// @param chunk_size Size of chunks to read
     explicit file_hasher(hash_algorithm algorithm = hash_algorithm::sha256,
-                         std::size_t chunk_size = DEFAULT_CHUNK_SIZE) noexcept;
+                         std::size_t chunk_size = kDefaultChunkSize) noexcept;
 
     /// @brief Calculate hash of a file
     /// @param file_path Path to file

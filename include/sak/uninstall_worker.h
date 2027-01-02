@@ -17,6 +17,7 @@
 #include <QVector>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <type_traits>
 
@@ -34,7 +35,7 @@ class UninstallWorker : public WorkerBase {
 
 public:
     /// @brief Uninstall mode
-    enum class Mode {
+    enum class Mode : std::uint8_t {
         Standard,         ///< Run native uninstaller + leftover scan
         ForcedUninstall,  ///< Skip native uninstaller; scan and REPORT leftovers only (no removal)
         UwpRemove,        ///< Remove UWP package via PowerShell

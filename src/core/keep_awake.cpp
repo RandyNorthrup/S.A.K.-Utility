@@ -46,13 +46,13 @@ bool ensurePowerRequest() {
 // Install every request type newly present in @p new_flags but not @p old_flags. Fail closed
 // on the first PowerSetRequest failure; releasePowerRequest clears whatever was set, so a
 // partial application never leaks a stuck request.
-bool addPowerRequestTypes(int old_flags, int new_flags) {
-    const int added = new_flags & ~old_flags;
-    if ((added & static_cast<int>(KeepAwake::PowerRequest::System)) != 0 &&
+bool addPowerRequestTypes(unsigned old_flags, unsigned new_flags) {
+    const unsigned added = new_flags & ~old_flags;
+    if ((added & static_cast<unsigned>(KeepAwake::PowerRequest::System)) != 0 &&
         PowerSetRequest(s_power_request, PowerRequestSystemRequired) == 0) {
         return false;
     }
-    if ((added & static_cast<int>(KeepAwake::PowerRequest::Display)) != 0 &&
+    if ((added & static_cast<unsigned>(KeepAwake::PowerRequest::Display)) != 0 &&
         PowerSetRequest(s_power_request, PowerRequestDisplayRequired) == 0) {
         return false;
     }
@@ -61,14 +61,14 @@ bool addPowerRequestTypes(int old_flags, int new_flags) {
 
 // Clear the installed request types and destroy the process power request. Requests are
 // cleared explicitly before the handle is closed (MSDN: release every request first).
-void releasePowerRequest(int flags) {
+void releasePowerRequest(unsigned flags) {
     if (s_power_request == nullptr) {
         return;
     }
-    if ((flags & static_cast<int>(KeepAwake::PowerRequest::System)) != 0) {
+    if ((flags & static_cast<unsigned>(KeepAwake::PowerRequest::System)) != 0) {
         PowerClearRequest(s_power_request, PowerRequestSystemRequired);
     }
-    if ((flags & static_cast<int>(KeepAwake::PowerRequest::Display)) != 0) {
+    if ((flags & static_cast<unsigned>(KeepAwake::PowerRequest::Display)) != 0) {
         PowerClearRequest(s_power_request, PowerRequestDisplayRequired);
     }
     CloseHandle(s_power_request);
@@ -76,12 +76,12 @@ void releasePowerRequest(int flags) {
 }
 }  // namespace
 
-unsigned KeepAwake::executionStateForFlags(int power_flags) noexcept {
+unsigned KeepAwake::executionStateForFlags(unsigned power_flags) noexcept {
     EXECUTION_STATE flags = ES_CONTINUOUS;
-    if ((power_flags & static_cast<int>(PowerRequest::System)) != 0) {
+    if ((power_flags & static_cast<unsigned>(PowerRequest::System)) != 0) {
         flags |= ES_SYSTEM_REQUIRED;
     }
-    if ((power_flags & static_cast<int>(PowerRequest::Display)) != 0) {
+    if ((power_flags & static_cast<unsigned>(PowerRequest::Display)) != 0) {
         flags |= ES_DISPLAY_REQUIRED;
     }
     return static_cast<unsigned>(flags);
@@ -100,7 +100,7 @@ auto KeepAwake::start(PowerRequest request, const char* reason)
         return std::unexpected(sak::error_code::platform_not_supported);
     }
 
-    const int new_flags = s_active_flags | static_cast<int>(request);
+    const unsigned new_flags = s_active_flags | static_cast<unsigned>(request);
     if (!addPowerRequestTypes(s_active_flags, new_flags)) {
         DWORD const error = GetLastError();
         sak::logError("Failed to set power request: error {}", error);

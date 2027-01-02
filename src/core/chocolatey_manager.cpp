@@ -342,8 +342,8 @@ bool ChocolateyManager::validateExtraArgs(const QStringList& extra_args) {
 }
 
 int ChocolateyManager::computeTimeoutMs(int timeout_seconds, int default_seconds) {
-    const long long seconds = timeout_seconds > 0 ? timeout_seconds : default_seconds;
-    const long long ms = seconds * static_cast<long long>(kMillisecondsPerSecond);
+    const qint64 seconds = timeout_seconds > 0 ? timeout_seconds : default_seconds;
+    const qint64 ms = seconds * kMillisecondsPerSecond;
     if (ms < 0) {
         return 0;
     }

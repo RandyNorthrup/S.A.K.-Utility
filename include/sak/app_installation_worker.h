@@ -14,6 +14,7 @@
 #include <QWaitCondition>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 // Include full definitions needed for shared_ptr usage
@@ -27,7 +28,7 @@ namespace sak {
 /**
  * @brief Status of a migration job
  */
-enum class MigrationStatus {
+enum class MigrationStatus : std::uint8_t {
     Pending,     ///< Not yet started
     Queued,      ///< In queue waiting for worker thread
     Installing,  ///< Currently installing
@@ -234,7 +235,7 @@ private Q_SLOTS:
     void onInstallRetrying(const QString& packageId, int attempt);
 
 private:
-    enum class QueueAction {
+    enum class QueueAction : std::uint8_t {
         Proceed,
         Wait,
         Finish

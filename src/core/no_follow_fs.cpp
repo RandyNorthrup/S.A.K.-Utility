@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -39,9 +40,9 @@ constexpr int kMaxTreeDepth = 256;             // deeper than any real folder; r
 constexpr qsizetype kDriveRootLength = 3;      // "C:\"
 constexpr qsizetype kDriveSeparatorIndex = 2;  // where the separator sits in "C:\"
 
-const QString kExtendedPrefix = QStringLiteral("\\\\?\\");
-const QString kExtendedUncPrefix = QStringLiteral("\\\\?\\UNC\\");
-const QString kUncPrefix = QStringLiteral("\\\\");
+constexpr QLatin1StringView kExtendedPrefix{R"(\\?\)"};
+constexpr QLatin1StringView kExtendedUncPrefix{R"(\\?\UNC\)"};
+constexpr QLatin1StringView kUncPrefix{"\\\\"};
 
 constexpr DWORD kDirectoryAccess = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES |
                                    READ_CONTROL | SYNCHRONIZE;
@@ -290,7 +291,7 @@ bool removeLeafEntry(const QString& path, DWORD attributes) {
         return RemoveDirectoryW(wide.c_str()) != 0;  // an empty folder or a directory link
     }
     if ((attributes & FILE_ATTRIBUTE_READONLY) != 0) {
-        (void)SetFileAttributesW(wide.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY);
+        (void)SetFileAttributesW(wide.c_str(), attributes & ~DWORD{FILE_ATTRIBUTE_READONLY});
     }
     return DeleteFileW(wide.c_str()) != 0;  // never follows a file symbolic link
 }
@@ -552,7 +553,7 @@ EntryKind entryKind(const QString& path) {
                                                                  : EntryKind::File;
 }
 
-std::optional<std::pair<unsigned long, unsigned long>> attributesFromAnswers(
+std::optional<std::pair<std::uint32_t, std::uint32_t>> attributesFromAnswers(
     const AttributeAnswers& answers) {
     if (answers.tag_attributes) {
         return std::pair{*answers.tag_attributes, answers.reparse_tag};
@@ -561,7 +562,7 @@ std::optional<std::pair<unsigned long, unsigned long>> attributesFromAnswers(
         (*answers.basic_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
         return std::nullopt;
     }
-    return std::pair{*answers.basic_attributes, 0UL};
+    return std::pair{*answers.basic_attributes, std::uint32_t{0}};
 }
 
 std::expected<EntryKind, QString> entryKindOfHandle(void* handle) {

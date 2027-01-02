@@ -27,6 +27,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <utility>
 
 #include <lzfse.h>
 
@@ -47,8 +48,7 @@ namespace {
     }
     if (static_cast<uint8_t>(chunk.at(0)) == kApfsDecmpfsLzvnRawMarker) {
         const QByteArray raw = chunk.mid(1);
-        return static_cast<uint64_t>(raw.size()) == expected ? std::optional<QByteArray>(raw)
-                                                             : std::nullopt;
+        return std::cmp_equal(raw.size(), expected) ? std::optional<QByteArray>(raw) : std::nullopt;
     }
     QByteArray out(static_cast<qsizetype>(expected), '\0');
     const size_t decoded = sakLzvnDecode(reinterpret_cast<uint8_t*>(out.data()),
@@ -77,8 +77,7 @@ namespace {
         return decoded == expected ? std::optional<QByteArray>(out) : std::nullopt;
     }
     const QByteArray raw = chunk.mid(1);
-    return static_cast<uint64_t>(raw.size()) == expected ? std::optional<QByteArray>(raw)
-                                                         : std::nullopt;
+    return std::cmp_equal(raw.size(), expected) ? std::optional<QByteArray>(raw) : std::nullopt;
 }
 
 constexpr qsizetype kApfsObjectOidOffset = 0x08;
@@ -140,7 +139,7 @@ constexpr uint64_t kApfsSupportedVolumeIncompat = kApfsVolumeIncompatCaseInsensi
                                                   kApfsVolumeIncompatIncompleteRestore;
 constexpr uint64_t kApfsObjIdMask = 0x0F'FF'FF'FF'FF'FF'FF'FFULL;
 constexpr uint64_t kApfsObjTypeMask = 0xF0'00'00'00'00'00'00'00ULL;
-constexpr int kApfsObjTypeShift = 60;
+constexpr unsigned int kApfsObjTypeShift = 60;
 constexpr uint8_t kApfsRecordInode = 3;
 constexpr uint8_t kApfsRecordXattr = 4;
 constexpr uint8_t kApfsRecordCryptoState = 7;  // APFS_TYPE_CRYPTO_STATE
@@ -509,7 +508,7 @@ struct FsTreeScanState {
                                            QStringList* blockers) {
     if (!payload.isEmpty() && static_cast<uint8_t>(payload.at(0)) == kApfsDecmpfsLzvnRawMarker) {
         *out = payload.mid(1);
-        if (static_cast<uint64_t>(out->size()) != uncompressedSize) {
+        if (std::cmp_not_equal(out->size(), uncompressedSize)) {
             blockers->append(QStringLiteral("APFS inline LZVN raw payload size mismatch"));
             return false;
         }
@@ -1558,8 +1557,8 @@ private:
                 return usableObjectMapValue(bestObjectMapLeafValue(node, entries, oid, xid));
             }
 
-            const auto childAddress = objectMapChildAddress(node, entries, oid, xid);
-            if (!readBlock(*childAddress, &node, result)) {
+            const uint64_t child_address = objectMapChildAddress(node, entries, oid, xid);
+            if (!readBlock(child_address, &node, result)) {
                 return std::nullopt;
             }
         }
@@ -1613,12 +1612,13 @@ private:
         return value;
     }
 
-    [[nodiscard]] static std::optional<uint64_t> objectMapChildAddress(
-        const QByteArray& node,
-        const QVector<BtreeEntryView>& entries,
-        uint64_t oid,
-        uint64_t xid) {
-        std::optional<uint64_t> childAddress;
+    // The child that covers (oid, xid): the last entry at or below it, or the first entry when
+    // every one is above it. The caller has refused a node with no entries.
+    [[nodiscard]] static uint64_t objectMapChildAddress(const QByteArray& node,
+                                                        const QVector<BtreeEntryView>& entries,
+                                                        uint64_t oid,
+                                                        uint64_t xid) {
+        uint64_t child_address = le64(node, entries.first().value_offset);
         for (const auto& entry : entries) {
             if (!isObjectMapChildEntry(entry)) {
                 continue;
@@ -1626,13 +1626,10 @@ private:
             const uint64_t keyOid = le64(node, entry.key_offset);
             const uint64_t keyXid = le64(node, entry.key_offset + kApfsOmapKeyXidOffset);
             if (std::make_pair(keyOid, keyXid) <= std::make_pair(oid, xid)) {
-                childAddress = le64(node, entry.value_offset);
+                child_address = le64(node, entry.value_offset);
             }
         }
-        if (!childAddress.has_value() && !entries.isEmpty()) {
-            childAddress = le64(node, entries.first().value_offset);
-        }
-        return childAddress;
+        return child_address;
     }
 
     [[nodiscard]] static bool isObjectMapChildEntry(const BtreeEntryView& entry) {
@@ -1981,7 +1978,7 @@ private:
         }
         const uint16_t count = le16(node, blobOffset);
         const uint16_t usedBytes = le16(node, blobOffset + kApfsXfieldUsedBytesOffset);
-        if (count > kApfsMaxXfieldCount || usedBytes > entry.value_length) {
+        if (count > kApfsMaxXfieldCount || std::cmp_greater(usedBytes, entry.value_length)) {
             return 0;
         }
         // The xfield value region begins immediately after the TOC (Apple's

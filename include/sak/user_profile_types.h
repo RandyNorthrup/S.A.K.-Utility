@@ -11,6 +11,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include <cstdint>
+
 namespace sak {
 
 inline constexpr qint64 kDefaultMaxSingleFileSizeBytes = 2 * sak::kBytesPerGB;
@@ -19,7 +21,7 @@ inline constexpr qint64 kDefaultMaxFolderSizeBytes = 50 * sak::kBytesPerGB;
 /**
  * @brief Types of folders that can be backed up from user profiles
  */
-enum class FolderType {
+enum class FolderType : std::uint8_t {
     Documents,
     Desktop,
     Pictures,
@@ -45,7 +47,7 @@ enum class FolderType {
 // preserve anything and does not is worse than no control. Manifests written with it
 // still load: permissionModeFromString maps the legacy "Hybrid" string to StripAll,
 // which is what those backups actually got.
-enum class PermissionMode {
+enum class PermissionMode : std::uint8_t {
     StripAll,             // Remove all ACLs, inherit from parent (SAFEST)
     PreserveOriginal,     // Keep source ACLs (requires admin, risky)
     AssignToDestination,  // Replace owner SID with dest user
@@ -54,7 +56,7 @@ enum class PermissionMode {
 /**
  * @brief User mapping modes for restore
  */
-enum class MergeMode {
+enum class MergeMode : std::uint8_t {
     ReplaceDestination,    // Files the backup also has are overwritten; other files stay
     MergeIntoDestination,  // Files the backup also has follow the conflict rule
     CreateNewUser,         // A new folder under Users; no Windows account is created
@@ -63,7 +65,7 @@ enum class MergeMode {
 /**
  * @brief Conflict resolution strategies when merging
  */
-enum class ConflictResolution {
+enum class ConflictResolution : std::uint8_t {
     SkipDuplicate,     // Don't copy if file exists
     RenameWithSuffix,  // Add _username suffix
     KeepNewer,         // Compare timestamps

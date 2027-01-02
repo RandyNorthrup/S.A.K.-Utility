@@ -23,8 +23,8 @@
     {
       "id": "inline-zlib-stored-branch-inverted",
       "file": "include/sak/apfs_compression.h",
-      "find": "if ((static_cast<uint8_t>(payload.at(0)) & 0x0F) == 0x0F) {",
-      "replace": "if ((static_cast<uint8_t>(payload.at(0)) & 0x0F) != 0x0F) {",
+      "find": "if ((static_cast<uint8_t>(payload.at(0)) & 0x0FU) == 0x0FU) {",
+      "replace": "if ((static_cast<uint8_t>(payload.at(0)) & 0x0FU) != 0x0FU) {",
       "expect": "killed",
       "why": "the inline-vs-stored branch: a zlib stream begins 0x78 (0x78 & 0x0F == 0x08) and must take the qUncompress path, not the stored path. Inverting the test misroutes the zlib payload into the stored branch, whose length check fails -> nullopt. The reader decodes inline zlib via apfsDecodeInlineDecmpfs -> apfsDecodeInlineZlibPayload; apfsWriter_createOrReplaceWriteHonorsCompression writes a highly-compressible 20000-byte inline-zlib file and asserts QVERIFY2(readBack.ok) and QCOMPARE(readBack.data, first)"
     },
@@ -63,8 +63,8 @@
     {
       "id": "lzbitmap-literal-copy-bit-shifted",
       "file": "include/sak/apfs_lzbitmap_codec.h",
-      "find": "if (bm.bitmap & (1 << i)) {",
-      "replace": "if (bm.bitmap & (1 << (i + 1))) {",
+      "find": "if ((bm.bitmap & (1U << i)) != 0) {",
+      "replace": "if ((bm.bitmap & (1U << (i + 1))) != 0) {",
       "expect": "killed",
       "why": "the per-group 8-bit bitmap selects, for byte i, a fresh literal (bit set) or a back-reference copy (bit clear); testing bit i+1 instead of i flips the literal-vs-copy decision for every output byte and mis-decodes. apfsLzbitmapDecodesAppleReferenceStream asserts QCOMPARE(*decoded, payload)"
     },

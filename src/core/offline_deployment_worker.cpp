@@ -2102,8 +2102,8 @@ DeploymentManifest OfflineDeploymentWorker::readManifest(const QString& path) co
     // (the install side otherwise had no size cap, unlike the build side).
     if (file.size() > offline::kMaxManifestBytes) {
         sak::logError("[OfflineDeploymentWorker] Manifest too large: {} bytes (cap {})",
-                      static_cast<long long>(file.size()),
-                      static_cast<long long>(offline::kMaxManifestBytes));
+                      file.size(),
+                      offline::kMaxManifestBytes);
         return manifest;
     }
 
@@ -2145,8 +2145,8 @@ DeploymentManifest OfflineDeploymentWorker::readManifest(const QString& path) co
     // (an empty manifest -> installFromBundle reports "empty or unreadable").
     if (packages_arr.size() > offline::kMaxPackagesPerBuild) {
         sak::logError("[OfflineDeploymentWorker] Manifest lists {} packages; exceeds cap {}",
-                      static_cast<long long>(packages_arr.size()),
-                      static_cast<long long>(offline::kMaxPackagesPerBuild));
+                      packages_arr.size(),
+                      offline::kMaxPackagesPerBuild);
         return DeploymentManifest{};
     }
     for (const auto& val : packages_arr) {

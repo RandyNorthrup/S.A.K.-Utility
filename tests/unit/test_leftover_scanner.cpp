@@ -2049,13 +2049,13 @@ void LeftoverScannerTests::scan_installLocationUnpinnable_yieldsNoCandidate() {
 }
 
 void LeftoverScannerTests::isSharedContainerPath_isDriveAgnostic() {
-    // kProtectedPaths hard-codes C:, but this leaf check is the DRIVE-AGNOSTIC guard that keeps a
-    // shared OS/vendor container Risky on ANY drive -- the safety property the leftover cleaner
-    // relies on for a machine whose system drive is not C:.
-    // All ELEVEN leaf names, not three: deleting "syswow64" (or "windows", "winsxs", "common
-    // files", "microsoft", "microsoft shared", "windowsapps", "program files") from the set left
-    // every assertion here green while turning that shared OS/vendor container from Risky into
-    // an auto-selected recursive-delete target. The bare "windows" leaf had no assertion at all.
+    // protectedPathsOnDriveC() hard-codes C:, but this leaf check is the DRIVE-AGNOSTIC guard that
+    // keeps a shared OS/vendor container Risky on ANY drive -- the safety property the leftover
+    // cleaner relies on for a machine whose system drive is not C:. All ELEVEN leaf names, not
+    // three: deleting "syswow64" (or "windows", "winsxs", "common files", "microsoft", "microsoft
+    // shared", "windowsapps", "program files") from the set left every assertion here green while
+    // turning that shared OS/vendor container from Risky into an auto-selected recursive-delete
+    // target. The bare "windows" leaf had no assertion at all.
     const QStringList kSharedLeaves = {QStringLiteral("Windows"),
                                        QStringLiteral("System32"),
                                        QStringLiteral("SysWOW64"),

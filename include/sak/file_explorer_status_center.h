@@ -14,12 +14,13 @@
 #include <QString>
 #include <QStringList>
 
+#include <cstdint>
 #include <functional>
 
 namespace sak {
 
 /// Files ReturnResult (Data/Enums/ReturnResult.cs).
-enum class FileExplorerReturnResult {
+enum class FileExplorerReturnResult : std::uint8_t {
     InProgress,
     Success,
     Failed,
@@ -33,7 +34,7 @@ enum class FileExplorerReturnResult {
 
 /// Files FileOperationType (Data/Enums/FileOperationType.cs), the subset that
 /// posts status-center cards in this explorer.
-enum class FileExplorerOperationType {
+enum class FileExplorerOperationType : std::uint8_t {
     Copy,
     Move,
     Extract,
@@ -44,7 +45,7 @@ enum class FileExplorerOperationType {
 };
 
 /// Files StatusCenterItemKind (Data/Enums/StatusCenterItemKind.cs).
-enum class FileExplorerStatusItemKind {
+enum class FileExplorerStatusItemKind : std::uint8_t {
     InProgress,
     Successful,
     Error,
@@ -53,7 +54,7 @@ enum class FileExplorerStatusItemKind {
 
 /// Files StatusCenterItemIconKind (Data/Enums/StatusCenterItemIconKind.cs),
 /// dropped to the operations this explorer surfaces.
-enum class FileExplorerStatusIconKind {
+enum class FileExplorerStatusIconKind : std::uint8_t {
     Copy,
     Move,
     Delete,

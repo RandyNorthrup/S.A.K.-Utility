@@ -43,6 +43,22 @@
       "replace": ".explicitIpFqEntries = {}},",
       "expect": "killed",
       "why": "The foreign finalize must publish the rebuilt IP free queue: the old live CIB/bitmap enter it and the newly consumed pair leave it. Dropping explicitIpFqEntries silently retains the source queue. apfsWriter_foreignMultiChunkCowInsertRoundTrips asserts the output queue contains both old live blocks and excludes both new live blocks, so this mutant fails."
+    },
+    {
+      "id": "chunk-bitmap-clear-does-nothing",
+      "file": "src/core/partition_apfs_writer.cpp",
+      "find": "& ~(1U << (bit % 8)));",
+      "replace": "& 0xFFU);",
+      "expect": "killed",
+      "why": "clearBitmapBit frees a block in its chunk's bitmap. Left set, the chunk's free count still rises, so the volume reads and lists as before while the space never comes back and a file system check reports the difference. apfsWriter_deletedSpilledFileFreesSpilledChunks counts the bits of chunks 0 to 2 after the delete and compares them with the stored free counts."
+    },
+    {
+      "id": "dirent-type-shift-off-by-one",
+      "file": "src/core/partition_apfs_writer.cpp",
+      "find": "& kApfsModeTypeMask) >> kApfsModeToDirentShift);",
+      "replace": "& kApfsModeTypeMask) >> (kApfsModeToDirentShift + 1));",
+      "expect": "killed",
+      "why": "A directory entry stores its own type (DT_LNK is 10). The reader falls back to the inode's mode, so a listing does not show a wrong one. apfsWriter_fileWriteAndInsertRefuseWhatTheyCannotCarry reads the stored record of a new symlink and requires 10; the mutant stores 5."
     }
   ]
 }

@@ -263,6 +263,11 @@ bool isDaylightInstant(const PstTimeZone& zone, const QDateTime& utc) {
     return daylight;
 }
 
+/// The mask bit of a weekday, Sunday first.
+constexpr uint32_t weekdayBit(int weekday) {
+    return 1U << static_cast<uint32_t>(weekday);
+}
+
 QString weekdayToken(int bit) {
     static const std::array<const char*, kDaysPerWeek> kTokens = {
         "SU",
@@ -292,7 +297,7 @@ QString weekdayName(int bit) {
 QStringList weekdayTokens(uint32_t mask) {
     QStringList tokens;
     for (int bit = 0; bit < kDaysPerWeek; ++bit) {
-        if ((mask & (1U << bit)) != 0) {
+        if ((mask & weekdayBit(bit)) != 0) {
             tokens.append(weekdayToken(bit));
         }
     }
@@ -322,7 +327,7 @@ QString weekdayWords(uint32_t mask) {
     }
     QStringList names;
     for (int bit = 0; bit < kDaysPerWeek; ++bit) {
-        if ((mask & (1U << bit)) != 0) {
+        if ((mask & weekdayBit(bit)) != 0) {
             names.append(weekdayName(bit));
         }
     }
@@ -588,7 +593,7 @@ RuleWords weeklyRule(const PatternFields& fields, const QDate& start) {
     if (fields.period == 0 || fields.day_or_mask == 0 || fields.first_day_of_week >= kDaysPerWeek) {
         return {.rule = {}, .words = {}, .problem = QStringLiteral("its weekly pattern is empty")};
     }
-    if ((fields.day_or_mask & (1U << (start.dayOfWeek() % kDaysPerWeek))) == 0) {
+    if ((fields.day_or_mask & weekdayBit(start.dayOfWeek() % kDaysPerWeek)) == 0) {
         return {
             .rule = {},
             .words = {},
@@ -645,7 +650,7 @@ QDate nthDayOfMonth(const QDate& date, uint32_t mask, uint32_t nth) {
     QVector<QDate> matching;
     for (QDate day(date.year(), date.month(), 1); day.isValid() && day.month() == date.month();
          day = day.addDays(1)) {
-        if ((mask & (1U << (day.dayOfWeek() % kDaysPerWeek))) != 0) {
+        if ((mask & weekdayBit(day.dayOfWeek() % kDaysPerWeek)) != 0) {
             matching.append(day);
         }
     }

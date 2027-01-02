@@ -8,9 +8,11 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <cstdint>
+
 namespace sak::ai {
 
-enum class AiRunStatus {
+enum class AiRunStatus : std::uint8_t {
     Idle,
     Planning,
     Running,

@@ -13,6 +13,7 @@
 #include <QStringList>
 #include <QTimer>
 
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -109,7 +110,7 @@ struct AiCommandResult {
 /// Which ExecutionBroker entry point a request is bound for. The pre-launch rules are NOT
 /// uniform across the three -- only the PowerShell entry point can elevate -- so a shared
 /// check has to be told which one it is deciding for.
-enum class AiCommandTarget {
+enum class AiCommandTarget : std::uint8_t {
     PowerShell,
     Cmd,
     Process,

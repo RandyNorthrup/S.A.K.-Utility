@@ -29,7 +29,7 @@ using sak::error_code;
 namespace {
 
 constexpr qint64 kFromLineProbeBytes = 1024;
-constexpr qsizetype kIndexLineBufferBytes = 64 * 1024;
+constexpr qsizetype kIndexLineBufferBytes = 64LL * 1024;
 constexpr int kIndexProgressStepPercent = 5;
 constexpr int kCrLfHeaderBoundaryBytes = 4;
 constexpr int kLfHeaderBoundaryBytes = 2;

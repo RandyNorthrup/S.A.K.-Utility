@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QUrl>
 
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -71,7 +72,7 @@ using ProcessStartedCallback = std::function<void(qint64 process_id)>;
 
 /// What a run does with processes the program leaves behind in its kill-on-close Job when it
 /// exits. Either way nothing outlives the run: the Job is always emptied before it closes.
-enum class ChildProcessPolicy {
+enum class ChildProcessPolicy : std::uint8_t {
     /// About 1 s for the family to finish, then it is stopped and the run fails. Right for tools
     /// whose children are an implementation detail.
     KillOnRootExit,

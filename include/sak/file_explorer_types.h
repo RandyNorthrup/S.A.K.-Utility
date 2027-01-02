@@ -19,7 +19,7 @@
 
 namespace sak {
 
-enum class FileExplorerViewMode {
+enum class FileExplorerViewMode : std::uint8_t {
     Details,
     List,
     Grid,
@@ -28,7 +28,7 @@ enum class FileExplorerViewMode {
     Adaptive,
 };
 
-enum class FileExplorerPaneSplit {
+enum class FileExplorerPaneSplit : std::uint8_t {
     None,
     Vertical,
     Horizontal,
@@ -123,7 +123,7 @@ struct FileExplorerLayoutSizes {
 // Files "Sort folders first / files first / together" placement
 // (SortFoldersFirstAction / SortFilesFirstAction /
 // SortFilesAndFoldersTogetherAction over SortDirectoriesAlongsideFiles).
-enum class FileExplorerFolderSortPlacement {
+enum class FileExplorerFolderSortPlacement : std::uint8_t {
     FoldersFirst,
     FilesFirst,
     Together,

@@ -8,8 +8,10 @@
 
 #include <QCryptographicHash>
 #include <QMessageAuthenticationCode>
+#include <QtEndian>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 #include <windows.h>
@@ -128,9 +130,7 @@ QByteArray aesEcbBlock(const QByteArray& key, const QByteArray& block16, bool en
 /// @brief 16-byte little-endian serialization of an XTS data-unit number.
 QByteArray le128(uint64_t value) {
     QByteArray out(16, 0);
-    for (int i = 0; i < 8; ++i) {
-        out[i] = static_cast<char>((value >> (8 * i)) & 0xFF);
-    }
+    qToLittleEndian<quint64>(value, out.data());
     return out;
 }
 
@@ -138,15 +138,24 @@ QByteArray le128(uint64_t value) {
 /// advances the XTS tweak from one 16-byte block to the next (IEEE Std 1619).
 QByteArray gf128MulAlpha(const QByteArray& t) {
     QByteArray out = t;
-    unsigned char carry = 0;
-    for (int i = 0; i < 16; ++i) {
-        const auto b = static_cast<unsigned char>(out[i]);
-        out[i] = static_cast<char>(((b << 1) | carry) & 0xFF);
-        carry = (b >> 7) & 1;
+    uint32_t carry = 0;
+    for (char& byte : out) {
+        const uint32_t b = static_cast<uint8_t>(byte);
+        byte = static_cast<char>(((b << 1U) | carry) & 0xFFU);
+        carry = b >> 7U;
     }
     if (carry != 0) {
-        out[0] = static_cast<char>(static_cast<unsigned char>(out[0]) ^ 0x87);
+        out.front() = static_cast<char>(static_cast<uint8_t>(out.front()) ^ 0x87U);
     }
+    return out;
+}
+
+/// @brief XOR of two byte strings of the same length.
+QByteArray xorBytes(const QByteArray& left, const QByteArray& right) {
+    QByteArray out(left.size(), 0);
+    std::ranges::transform(left, right, out.begin(), [](const char a, const char b) {
+        return static_cast<char>(static_cast<uint8_t>(a) ^ static_cast<uint8_t>(b));
+    });
     return out;
 }
 
@@ -160,25 +169,17 @@ QByteArray xtsTransformUnit(const QByteArray& key1,
     if (tj.size() != 16) {
         return {};
     }
-    const int blocks = static_cast<int>(unitData.size() / 16);
-    QByteArray masked(unitData.size(), 0);
+    const qsizetype blocks = unitData.size() / 16;
     QByteArray tweakStream(unitData.size(), 0);
-    for (int j = 0; j < blocks; ++j) {
+    for (qsizetype j = 0; j < blocks; ++j) {
         std::memcpy(tweakStream.data() + (j * 16), tj.constData(), 16);
-        for (int k = 0; k < 16; ++k) {
-            masked[(j * 16) + k] = static_cast<char>(unitData[(j * 16) + k] ^ tj[k]);
-        }
         tj = gf128MulAlpha(tj);
     }
-    const QByteArray transformed = aesEcbTransform(key1, masked, encrypt);
+    const QByteArray transformed = aesEcbTransform(key1, xorBytes(unitData, tweakStream), encrypt);
     if (transformed.size() != unitData.size()) {
         return {};
     }
-    QByteArray out(unitData.size(), 0);
-    for (int i = 0; i < out.size(); ++i) {
-        out[i] = static_cast<char>(transformed[i] ^ tweakStream[i]);
-    }
-    return out;
+    return xorBytes(transformed, tweakStream);
 }
 
 /// @brief AES-XTS-128 transform of @p data as consecutive @p unitBytes data units,
@@ -211,8 +212,8 @@ QByteArray xtsTransform(const QByteArray& xts_key,
 
 /// @brief XOR a big-endian 64-bit counter @p t into the 8-byte block @p a.
 void xorCounter(unsigned char* a, uint64_t t) {
-    for (int i = 0; i < 8; ++i) {
-        a[7 - i] ^= static_cast<unsigned char>((t >> (8 * i)) & 0xFF);
+    for (uint32_t i = 0; i < 8; ++i) {
+        a[7 - i] ^= static_cast<unsigned char>((t >> (8 * i)) & 0xFFU);
     }
 }
 
@@ -287,8 +288,9 @@ QByteArray aesKeyWrap(const QByteArray& kek, const QByteArray& plaintext_key) {
     QByteArray buf(16, 0);
     for (int j = 0; j < 6; ++j) {
         for (int i = 1; i <= n; ++i) {
+            const qsizetype r_offset = qsizetype{i - 1} * 8;
             std::memcpy(buf.data(), a.constData(), 8);
-            std::memcpy(buf.data() + 8, r.constData() + ((i - 1) * 8), 8);
+            std::memcpy(buf.data() + 8, r.constData() + r_offset, 8);
             const QByteArray b = aesEcbBlock(kek, buf, true);
             if (b.size() != 16) {
                 return {};
@@ -296,7 +298,7 @@ QByteArray aesKeyWrap(const QByteArray& kek, const QByteArray& plaintext_key) {
             std::memcpy(a.data(), b.constData(), 8);
             xorCounter(reinterpret_cast<unsigned char*>(a.data()),
                        (static_cast<uint64_t>(n) * j) + i);
-            std::memcpy(r.data() + ((i - 1) * 8), b.constData() + 8, 8);
+            std::memcpy(r.data() + r_offset, b.constData() + 8, 8);
         }
     }
     QByteArray out;
@@ -315,16 +317,17 @@ std::optional<QByteArray> aesKeyUnwrap(const QByteArray& kek, const QByteArray& 
     QByteArray buf(16, 0);
     for (int j = 5; j >= 0; --j) {
         for (int i = n; i >= 1; --i) {
+            const qsizetype r_offset = qsizetype{i - 1} * 8;
             std::memcpy(buf.data(), a.constData(), 8);
             xorCounter(reinterpret_cast<unsigned char*>(buf.data()),
                        (static_cast<uint64_t>(n) * j) + i);
-            std::memcpy(buf.data() + 8, r.constData() + ((i - 1) * 8), 8);
+            std::memcpy(buf.data() + 8, r.constData() + r_offset, 8);
             const QByteArray b = aesEcbBlock(kek, buf, false);
             if (b.size() != 16) {
                 return std::nullopt;
             }
             std::memcpy(a.data(), b.constData(), 8);
-            std::memcpy(r.data() + ((i - 1) * 8), b.constData() + 8, 8);
+            std::memcpy(r.data() + r_offset, b.constData() + 8, 8);
         }
     }
     const bool integrity_ok = std::ranges::all_of(a, [](const char byte) {

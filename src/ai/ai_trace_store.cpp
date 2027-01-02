@@ -19,6 +19,7 @@
 #include <QUuid>
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -273,7 +274,7 @@ QVector<Event> loadJsonlError(QString* error_message, const QString& message) {
     return {};
 }
 
-enum class JsonlOpenResult {
+enum class JsonlOpenResult : std::uint8_t {
     Missing,
     Ready,
     Failed

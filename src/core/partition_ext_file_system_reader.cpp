@@ -21,6 +21,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace sak {
 
@@ -109,7 +110,7 @@ constexpr int kDirEntryTypeRegular = 1;
 constexpr int kDirEntryTypeDirectory = 2;
 constexpr int kDirEntryTypeSymlink = 7;
 constexpr int kHexBase = 16;
-constexpr int kBitsPerUint32 = 32;
+constexpr unsigned int kBitsPerUint32 = 32;
 constexpr uint32_t kMaxExtLogBlockSizeShift = 31;
 constexpr int kExtentHeaderBytes = 12;
 constexpr int kExtentRecordBytes = 12;
@@ -822,7 +823,7 @@ private:
         }
 
         std::optional<QByteArray> bytes;
-        if (inode.size_bytes <= static_cast<uint64_t>(inode.blocks.size()) &&
+        if (std::cmp_less_equal(inode.size_bytes, inode.blocks.size()) &&
             inode.allocated_512_byte_blocks == 0) {
             bytes = inode.blocks.left(static_cast<qsizetype>(inode.size_bytes));
         } else {
@@ -885,8 +886,9 @@ private:
         const ExtInode& inode,
         const std::optional<QVector<ExtentRecord>>& extents,
         uint64_t logical) {
-        const auto block = inode.extentMapped() ? physicalBlockFromExtents(*extents, logical)
-                                                : physicalBlockFromLegacyMap(inode, logical);
+        // The caller has read the extent map of an inode that has one, and of no other.
+        const auto block = extents.has_value() ? physicalBlockFromExtents(*extents, logical)
+                                               : physicalBlockFromLegacyMap(inode, logical);
         if (!block.has_value()) {
             return std::nullopt;
         }
@@ -942,7 +944,7 @@ private:
         if (block_number == 0) {
             return kZeroPhysicalBlock;
         }
-        if (index >= static_cast<uint64_t>(m_superblock.block_size / kUint32Size)) {
+        if (std::cmp_greater_equal(index, m_superblock.block_size / kUint32Size)) {
             m_blockers.append(QStringLiteral("Ext indirect block index is out of range"));
             return std::nullopt;
         }
@@ -988,7 +990,7 @@ private:
             return false;
         }
         if (maxEntries == 0 || entries > maxEntries ||
-            !hasBytes(node, kExtentHeaderBytes, entries * kExtentRecordBytes)) {
+            !hasBytes(node, kExtentHeaderBytes, qsizetype{entries} * kExtentRecordBytes)) {
             m_blockers.append(QStringLiteral("Ext extent entry count exceeds node capacity"));
             return false;
         }

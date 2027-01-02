@@ -366,7 +366,7 @@ QString InstallScriptParser::resolveVariables(const QString& value, const QStrin
         // chocolateyInstall.ps1. Replacing just the matched span removes that multiplication and
         // also fixes replace-all corrupting a reference that is a prefix of a longer name (e.g. $b
         // inside $bc). An empty return makes the downstream url/checksum gate refuse.
-        constexpr qsizetype kMaxResolvedLength = 8 * 1024;
+        constexpr qsizetype kMaxResolvedLength = 8LL * 1024;
         if (resolved.size() - match.capturedLength() + assigned_value->size() >
             kMaxResolvedLength) {
             return {};

@@ -120,30 +120,30 @@ constexpr int kUiScrollBarRadius = kUiScrollBarThickness / 2;
 /// A header row's outer ends round to the view's inner corner: the 10 px frame less its 1 px border
 /// and 4 px padding is 5; 6 is the nearest radius token and leaves no corner of the band showing.
 constexpr int kUiHeaderEndRadius = kCssRadiusMediumPx;
-inline const QString kIconSelectorChevronDown =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-down.svg");
-inline const QString kIconSelectorChevronDownDark =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-down-dark.svg");
-inline const QString kIconSelectorChevronUp =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-up.svg");
-inline const QString kIconSelectorChevronUpDark =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-up-dark.svg");
-inline const QString kIconSelectorChevronUpOnTone =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-up-on-tone.svg");
-inline const QString kIconSelectorChevronDownOnTone =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-down-on-tone.svg");
-inline const QString kIconSelectorChevronLeft =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-left.svg");
-inline const QString kIconSelectorChevronLeftDark =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-left-dark.svg");
-inline const QString kIconSelectorChevronRight =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-right.svg");
-inline const QString kIconSelectorChevronRightDark =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-right-dark.svg");
-inline const QString kIconSelectorChevronLeftOnTone =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-left-on-tone.svg");
-inline const QString kIconSelectorChevronRightOnTone =
-    QStringLiteral(":/icons/icons/icons8-selector-chevron-right-on-tone.svg");
+inline constexpr QLatin1StringView kIconSelectorChevronDown{
+    ":/icons/icons/icons8-selector-chevron-down.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronDownDark{
+    ":/icons/icons/icons8-selector-chevron-down-dark.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronUp{
+    ":/icons/icons/icons8-selector-chevron-up.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronUpDark{
+    ":/icons/icons/icons8-selector-chevron-up-dark.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronUpOnTone{
+    ":/icons/icons/icons8-selector-chevron-up-on-tone.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronDownOnTone{
+    ":/icons/icons/icons8-selector-chevron-down-on-tone.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronLeft{
+    ":/icons/icons/icons8-selector-chevron-left.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronLeftDark{
+    ":/icons/icons/icons8-selector-chevron-left-dark.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronRight{
+    ":/icons/icons/icons8-selector-chevron-right.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronRightDark{
+    ":/icons/icons/icons8-selector-chevron-right-dark.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronLeftOnTone{
+    ":/icons/icons/icons8-selector-chevron-left-on-tone.svg"};
+inline constexpr QLatin1StringView kIconSelectorChevronRightOnTone{
+    ":/icons/icons/icons8-selector-chevron-right-on-tone.svg"};
 /// A tree's branch chevrons: one solid 2-unit stroke in the selector set's color, drawn for a
 /// 12 px box (S.A.K.'s own drawings, resources/icons/branch-chevron-*.svg). The set's outlined
 /// chevrons, scaled to 12 px, antialiased into a faint gray ghost (4.17:1 in light at 1x).
@@ -152,23 +152,22 @@ constexpr auto kIconBranchChevronRight = ":/icons/icons/branch-chevron-right.svg
 constexpr auto kIconBranchChevronRightDark = ":/icons/icons/branch-chevron-right-dark.svg";
 constexpr auto kIconBranchChevronDown = ":/icons/icons/branch-chevron-down.svg";
 constexpr auto kIconBranchChevronDownDark = ":/icons/icons/branch-chevron-down-dark.svg";
-inline const QString kIconSelectorCheck = QStringLiteral(":/icons/icons/icons8-selector-check.svg");
+inline constexpr QLatin1StringView kIconSelectorCheck{":/icons/icons/icons8-selector-check.svg"};
 /// The white tick and dash on a checked or partly checked box. A style sheet cannot load a data:
 /// URL, so the inline SVG that was there drew a filled square with no tick.
-inline const QString kIconCheckBoxTickOnTone =
-    QStringLiteral(":/icons/icons/checkbox-tick-on-tone.svg");
-inline const QString kIconCheckBoxDashOnTone =
-    QStringLiteral(":/icons/icons/checkbox-dash-on-tone.svg");
-inline const QString kIconPasswordEyeOpen = QStringLiteral(":/icons/icons/eye_open.svg");
-inline const QString kIconPasswordEyeClosed = QStringLiteral(":/icons/icons/eye_closed.svg");
-inline const QString kIconPasswordEyeOpenOnTone =
-    QStringLiteral(":/icons/icons/eye_open_on_tone.svg");
-inline const QString kIconPasswordEyeClosedOnTone =
-    QStringLiteral(":/icons/icons/eye_closed_on_tone.svg");
+inline constexpr QLatin1StringView kIconCheckBoxTickOnTone{
+    ":/icons/icons/checkbox-tick-on-tone.svg"};
+inline constexpr QLatin1StringView kIconCheckBoxDashOnTone{
+    ":/icons/icons/checkbox-dash-on-tone.svg"};
+inline constexpr QLatin1StringView kIconPasswordEyeOpen{":/icons/icons/eye_open.svg"};
+inline constexpr QLatin1StringView kIconPasswordEyeClosed{":/icons/icons/eye_closed.svg"};
+inline constexpr QLatin1StringView kIconPasswordEyeOpenOnTone{":/icons/icons/eye_open_on_tone.svg"};
+inline constexpr QLatin1StringView kIconPasswordEyeClosedOnTone{
+    ":/icons/icons/eye_closed_on_tone.svg"};
 // File Explorer icon resource templates (%1 = icon key). The registry in
 // file_explorer_icon_registry.cpp resolves every explorer icon through these.
-inline const QString kIconExplorerFilesTemplate = QStringLiteral(":/icons/icons/files/%1.svg");
-inline const QString kIconExplorerFluentTemplate = QStringLiteral(":/icons/icons/fluent/%1.svg");
+inline constexpr QLatin1StringView kIconExplorerFilesTemplate{":/icons/icons/files/%1.svg"};
+inline constexpr QLatin1StringView kIconExplorerFluentTemplate{":/icons/icons/fluent/%1.svg"};
 
 inline bool usingDarkUiTheme() {
     return qApp && qApp->property("sakThemeMode").toString() == QStringLiteral("dark");
@@ -1605,8 +1604,8 @@ inline const QString kDiscordCompactButtonStyle =
 
 /// Theme label text helpers.
 inline const QString kMutedLabelStyle = QStringLiteral("color: %1;").arg(cssColor(kColorTextMuted));
-inline const QString kTransparentWidgetStyle =
-    QStringLiteral("border: none; background: transparent;");
+inline constexpr QLatin1StringView kTransparentWidgetStyle{
+    "border: none; background: transparent;"};
 
 inline QString textColorStyle(const char* color) {
     return QStringLiteral("color: %1;").arg(cssColor(color));

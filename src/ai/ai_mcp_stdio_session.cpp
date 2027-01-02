@@ -22,6 +22,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -39,8 +40,8 @@ constexpr int kMinimumRequestTimeoutMs = sak::kMillisecondsPerSecond;
 constexpr int kMcpStdioErrorPreviewChars = 2000;
 // Abort a response read once this many bytes buffer without a newline, so a server
 // streaming a newline-free byte stream cannot grow the QProcess buffer until OOM.
-constexpr qint64 kMaxStdioReadBufferBytes = 8 * 1024 * 1024;  // 8 MiB
-constexpr qsizetype kMaxStderrTailBytes = 64 * 1024;          // 64 KiB
+constexpr qint64 kMaxStdioReadBufferBytes = 8LL * 1024 * 1024;  // 8 MiB
+constexpr qsizetype kMaxStderrTailBytes = 64LL * 1024;          // 64 KiB
 constexpr int kMaxToolsListPages = 128;
 constexpr qsizetype kMaxDiscoveredTools = 4096;
 constexpr int kProcessCleanupTimeoutMs = 5000;
@@ -596,7 +597,7 @@ private:
             if (remaining <= 0) {
                 return std::unexpected(QStringLiteral("MCP descendants exceeded cleanup deadline"));
             }
-            QThread::msleep(static_cast<unsigned long>(qMin(kProcessCleanupPollMs, remaining)));
+            QThread::sleep(std::chrono::milliseconds(qMin(kProcessCleanupPollMs, remaining)));
         }
     }
 

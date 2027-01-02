@@ -16,7 +16,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <string>
 #include <system_error>
+#include <vector>
 
 class PathUtilsTests : public QObject {
     Q_OBJECT
@@ -25,8 +27,13 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
 
+    // pathAsUtf8
+    void pathAsUtf8_matchesTheStandardConversion();
+    void pathAsUtf8_halfASurrogatePairIsTextNotAnException();
+
     // isSafePath
     void isSafePath_validSubpath();
+    void isSafePath_halfASurrogatePairStaysInsideItsBase();
     void isSafePath_exactBase();
     void isSafePath_traversalDotDot();
     void isSafePath_embeddedTraversal();
@@ -94,8 +101,62 @@ void PathUtilsTests::initTestCase() {
 void PathUtilsTests::cleanupTestCase() {}
 
 // ============================================================================
+// pathAsUtf8 Tests
+// ============================================================================
+
+// Every length UTF-8 has, at both ends of its range. u8string() is the reference: for well-formed
+// text the two must agree byte for byte.
+void PathUtilsTests::pathAsUtf8_matchesTheStandardConversion() {
+    const std::vector<std::wstring> names{L"",
+                                          L"plain.txt",
+                                          L"\x7F\x80",
+                                          L"\u00E9t\u00E9.txt",
+                                          L"\u07FF\u0800",
+                                          L"\u65E5\u672C\u8A9E.doc",
+                                          L"\uD7FF\uE000\uFFFF",
+                                          L"\U00010000\U0001F600\U0010FFFF",
+                                          L"C:\\dir/mixed\\\U0001F4C1\\x"};
+    for (const std::wstring& name : names) {
+        const std::filesystem::path path(name);
+        const std::u8string expected = path.u8string();
+        QCOMPARE(sak::pathAsUtf8(path), std::string(expected.begin(), expected.end()));
+    }
+}
+
+// NTFS stores names as 16-bit units and does not check that surrogates come in pairs, so such a
+// name is a real file. u8string() throws on it.
+void PathUtilsTests::pathAsUtf8_halfASurrogatePairIsTextNotAnException() {
+    const std::wstring high(1, static_cast<wchar_t>(0xD800));
+    const std::wstring other_high(1, static_cast<wchar_t>(0xD801));
+    const std::wstring low(1, static_cast<wchar_t>(0xDC00));
+
+    QCOMPARE(sak::pathAsUtf8(L"a" + high + L".txt"), std::string("a\xED\xA0\x80.txt"));
+    QCOMPARE(sak::pathAsUtf8(L"a" + low + L".txt"), std::string("a\xED\xB0\x80.txt"));
+    QCOMPARE(sak::pathAsUtf8(L"a" + high), std::string("a\xED\xA0\x80"));
+    // Two highs then a low: the first stands alone, the second pairs.
+    QCOMPARE(sak::pathAsUtf8(high + high + low), std::string("\xED\xA0\x80\xF0\x90\x80\x80"));
+    QCOMPARE(sak::pathAsUtf8(low + high), std::string("\xED\xB0\x80\xED\xA0\x80"));
+    // Names that differ only there stay different text.
+    QVERIFY(sak::pathAsUtf8(L"a" + high) != sak::pathAsUtf8(L"a" + other_high));
+}
+
+// ============================================================================
 // isSafePath Tests
 // ============================================================================
+
+void PathUtilsTests::isSafePath_halfASurrogatePairStaysInsideItsBase() {
+    const std::wstring high(1, static_cast<wchar_t>(0xD800));
+    const auto inside = sak::path_utils::isSafePath(m_basePath / (L"odd" + high) / "f.txt",
+                                                    m_basePath / (L"odd" + high));
+    QVERIFY(inside.has_value());
+    QVERIFY(inside.value());
+
+    const std::wstring other_high(1, static_cast<wchar_t>(0xD801));
+    const auto outside = sak::path_utils::isSafePath(m_basePath / (L"odd" + other_high) / "f.txt",
+                                                     m_basePath / (L"odd" + high));
+    QVERIFY(outside.has_value());
+    QVERIFY(!outside.value());
+}
 
 void PathUtilsTests::isSafePath_validSubpath() {
     auto subPath = m_basePath / "subdir" / "file2.log";

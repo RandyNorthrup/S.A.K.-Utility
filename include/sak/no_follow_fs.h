@@ -139,11 +139,11 @@ enum class EntryKind : uint8_t {
 /// FileBasicInfo's @p basic_attributes are the attributes and the tag is 0, since those file
 /// systems hold no reparse point. A reparse attribute with no tag to read refuses (std::nullopt).
 struct AttributeAnswers {
-    std::optional<unsigned long> tag_attributes;
-    unsigned long reparse_tag{0};
-    std::optional<unsigned long> basic_attributes;
+    std::optional<std::uint32_t> tag_attributes;
+    std::uint32_t reparse_tag{0};
+    std::optional<std::uint32_t> basic_attributes;
 };
-[[nodiscard]] std::optional<std::pair<unsigned long, unsigned long>> attributesFromAnswers(
+[[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> attributesFromAnswers(
     const AttributeAnswers& answers);
 
 /// True when the open @p handle's owner is Administrators or SYSTEM and its DACL is protected and

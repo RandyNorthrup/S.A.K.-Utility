@@ -335,7 +335,7 @@ void AdvancedUninstallControllerTests::defaultScanLevel_rejectsInvalid() {
     ctrl.setDefaultScanLevel(static_cast<ScanLevel>(99));
     QCOMPARE(ctrl.defaultScanLevel(), ScanLevel::Moderate);
 
-    ctrl.setDefaultScanLevel(static_cast<ScanLevel>(-1));
+    ctrl.setDefaultScanLevel(static_cast<ScanLevel>(255));
     QCOMPARE(ctrl.defaultScanLevel(), ScanLevel::Moderate);
 }
 
@@ -804,7 +804,7 @@ void AdvancedUninstallControllerTests::operationScanLevels_rejectInvalid() {
     ProgramInfo prog;
     prog.displayName = QStringLiteral("Invalid Scan App");
 
-    ctrl.uninstallProgram(prog, static_cast<ScanLevel>(-1), false, false);
+    ctrl.uninstallProgram(prog, static_cast<ScanLevel>(255), false, false);
     ctrl.forceUninstall(prog, static_cast<ScanLevel>(99), false);
 
     QCOMPARE(ctrl.currentState(), AdvancedUninstallController::State::Idle);

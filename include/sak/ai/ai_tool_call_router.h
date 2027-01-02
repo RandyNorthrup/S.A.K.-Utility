@@ -8,9 +8,11 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <cstdint>
+
 namespace sak::ai {
 
-enum class AiToolCallKind {
+enum class AiToolCallKind : std::uint8_t {
     Unknown,
     Shell,
     Process,

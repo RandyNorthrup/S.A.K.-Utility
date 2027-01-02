@@ -47,7 +47,7 @@ inline constexpr int kPartitionCenterTableStretch = 3;
 // Manager format/mutation gate and the File Management write-capability gate
 // derive from this one value so they cannot drift apart.
 // 24 TiB == 24 * 1024^4 == (24ULL << 40).
-inline constexpr uint64_t kMaximumApfsGeneratedContainerBytes = 24ULL << 40;
+inline constexpr uint64_t kMaximumApfsGeneratedContainerBytes = 24ULL << 40U;
 
 // Minimum S.A.K.-generated APFS container size. Single source for the UI size
 // guard, the File Management write gate, and the script-builder format guard.
@@ -62,7 +62,7 @@ inline constexpr uint64_t kMaximumNonNativeFileWriteBytes = 64ULL * 1024ULL * 10
     return QStringLiteral("64 MiB through 24 TiB");
 }
 
-enum class PartitionOperationType {
+enum class PartitionOperationType : std::uint8_t {
     Create,
     Delete,
     Format,
@@ -143,21 +143,21 @@ enum class PartitionOperationType {
     SanitizeDisk,
 };
 
-enum class OperationRisk {
+enum class OperationRisk : std::uint8_t {
     ReadOnly,
     Low,
     Destructive,
     SystemCritical,
 };
 
-enum class PartitionTargetKind {
+enum class PartitionTargetKind : std::uint8_t {
     Disk,
     Partition,
     Volume,
     Unallocated,
 };
 
-enum class PartitionManagerState {
+enum class PartitionManagerState : std::uint8_t {
     Idle,
     RefreshingInventory,
     Ready,

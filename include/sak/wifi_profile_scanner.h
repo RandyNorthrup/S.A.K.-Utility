@@ -11,6 +11,7 @@
 #include <QString>
 #include <QVector>
 
+#include <cstdint>
 #include <functional>
 
 namespace sak {
@@ -50,7 +51,7 @@ using WifiScanLogger = std::function<void(const QString&)>;
 [[nodiscard]] QString wifiPlaintextKeyFromProfileXml(const QString& xml);
 
 /// @brief Whether a scan should ask Windows to decrypt each profile's pre-shared key.
-enum class WifiKeyMaterial {
+enum class WifiKeyMaterial : std::uint8_t {
     /// WlanGetProfile runs with no flags: the key stays DPAPI-protected and no plaintext PSK is
     /// ever materialized in this process. Correct for backup (the protected XML re-imports fine)
     /// and for the headless list op (which surfaces name + security type only).

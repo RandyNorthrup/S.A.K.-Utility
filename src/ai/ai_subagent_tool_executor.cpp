@@ -17,8 +17,8 @@ namespace {
 // A tool call's arguments are model output (untrusted). Cap the JSON before parsing so a
 // hostile oversize blob cannot drive an unbounded JSON-DOM allocation; real tool arguments
 // are a handful of small fields.
-constexpr qsizetype kMaxToolArgumentsChars = 1 << 20;
-constexpr qsizetype kMaxToolArgumentsBytes = 1 << 20;  // 1 MiB encoded JSON
+constexpr qsizetype kMaxToolArgumentsChars = 1024LL * 1024;
+constexpr qsizetype kMaxToolArgumentsBytes = 1024LL * 1024;  // 1 MiB encoded JSON
 
 QString normalizedToolName(const QString& name) {
     return name.trimmed().toLower();

@@ -1,0 +1,43 @@
+{
+ "tests": [
+  "test_partition_manager_core"
+ ],
+ "drills": [
+  {
+   "id": "bitmap-clear-does-nothing",
+   "tests": [
+    "test_partition_manager_core"
+   ],
+   "expect": {
+    "test_partition_manager_core": [
+     "apfsWriter_deletedSpilledFileFreesSpilledChunks"
+    ]
+   },
+   "edits": [
+    [
+     "src/core/partition_apfs_writer.cpp",
+     "& ~(1U << (bit % 8)));",
+     "& 0xFFU);"
+    ]
+   ]
+  },
+  {
+   "id": "dirent-type-shift",
+   "tests": [
+    "test_partition_manager_core"
+   ],
+   "expect": {
+    "test_partition_manager_core": [
+     "apfsWriter_fileWriteAndInsertRefuseWhatTheyCannotCarry"
+    ]
+   },
+   "edits": [
+    [
+     "src/core/partition_apfs_writer.cpp",
+     "& kApfsModeTypeMask) >> kApfsModeToDirentShift);",
+     "& kApfsModeTypeMask) >> (kApfsModeToDirentShift + 1));"
+    ]
+   ]
+  }
+ ]
+}

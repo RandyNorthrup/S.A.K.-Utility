@@ -13,6 +13,7 @@
 #include <QObject>
 
 #include <atomic>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <mutex>
@@ -178,7 +179,7 @@ Q_SIGNALS:
     void inventoryError(const QString& message);
 
 private:
-    enum class ReadLevel {
+    enum class ReadLevel : std::uint8_t {
         Everything,
         WhatAStandardUserCanRead,
     };
@@ -186,7 +187,7 @@ private:
                                                                ReadLevel level,
                                                                bool allow_elevation,
                                                                const CancelCheck& should_cancel);
-    enum class VolumeStateWarnings {
+    enum class VolumeStateWarnings : std::uint8_t {
         Now,
         Later,
     };

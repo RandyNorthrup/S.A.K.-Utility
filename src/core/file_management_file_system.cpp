@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -48,7 +49,7 @@ constexpr int kDriveRootPrefixLength = 3;
 // Management write gate cannot drift from the rest of the codebase.
 constexpr uint64_t kFileManagementMaxWriteBytes = kMaximumNonNativeFileWriteBytes;
 constexpr uint64_t kMinimumGeneratedApfsBytes = kMinimumApfsGeneratedContainerBytes;
-constexpr int kCopyWindowBytes = 1 << 20;  // 1 MiB per-file copy window
+constexpr int kCopyWindowBytes = 1024 * 1024;  // 1 MiB per-file copy window
 // ASCII code-point boundaries shared by the filename-safety and preview heuristics.
 constexpr int kAsciiTab = 0x09;             // horizontal tab
 constexpr int kAsciiCarriageReturn = 0x0D;  // carriage return
@@ -421,7 +422,7 @@ void keepBoundedEntry(std::vector<QFileInfo>& kept,
                       int cap,
                       LocalEntryComparator less,
                       int& dropped) {
-    if (cap <= 0 || static_cast<int>(kept.size()) < cap) {
+    if (cap <= 0 || std::cmp_less(kept.size(), cap)) {
         kept.push_back(std::move(info));
         if (cap > 0) {
             std::ranges::push_heap(kept, less);
@@ -598,9 +599,10 @@ FileManagementReadResult readLocalFile(const QString& path, uint64_t maxBytes) {
 
     QByteArray data;
     if (maxBytes > 0) {
-        if (static_cast<uint64_t>(file.size()) > maxBytes) {
+        const qint64 file_size = file.size();
+        if (file_size < 0 || std::cmp_greater(file_size, maxBytes)) {
             result.blockers.append(
-                QStringLiteral("File exceeds read limit: %1 bytes").arg(file.size()));
+                QStringLiteral("File exceeds read limit: %1 bytes").arg(file_size));
             return result;
         }
         // Read one past the cap so a file that grew between size() and read
@@ -612,7 +614,7 @@ FileManagementReadResult readLocalFile(const QString& path, uint64_t maxBytes) {
         const uint64_t probe = readCapProbe(maxBytes);
         const auto qint64Max = static_cast<uint64_t>(std::numeric_limits<qint64>::max());
         data = probe > qint64Max ? file.readAll() : file.read(static_cast<qint64>(probe));
-        if (static_cast<uint64_t>(data.size()) > maxBytes) {
+        if (std::cmp_greater(data.size(), maxBytes)) {
             result.blockers.append(
                 QStringLiteral("File exceeds read limit: %1 bytes").arg(maxBytes));
             return result;
@@ -1299,7 +1301,7 @@ FileManagementHashResult FileManagementFileSystemBridge::hashFile(
     }
     QByteArray data = read.data;
     result.capped = readWasCapped(read.truncated, static_cast<uint64_t>(data.size()), max_bytes);
-    if (max_bytes != 0 && static_cast<uint64_t>(data.size()) > max_bytes) {
+    if (max_bytes != 0 && std::cmp_greater(data.size(), max_bytes)) {
         data.truncate(static_cast<qsizetype>(max_bytes));
     }
     QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -1324,7 +1326,7 @@ bool streamLocalSourceOut(const QString& local,
         result.blockers.append(QStringLiteral("Could not open source %1.").arg(local));
         return false;
     }
-    constexpr qint64 kWindowBytes = 1 << 20;
+    constexpr qint64 kWindowBytes = 1024LL * 1024;
     while (!src.atEnd()) {
         if (observer.isCancelled()) {
             result.blockers.append(kFileManagementTransferCancelledBlocker);
@@ -1367,7 +1369,7 @@ bool writeRawSourceOut(const FileManagementReadResult& read,
     // the move path deletes the source on the strength of it.
     result.capped = FileManagementFileSystemBridge::readWasCapped(
         read.truncated, static_cast<uint64_t>(data.size()), max_bytes);
-    if (max_bytes != 0 && static_cast<uint64_t>(data.size()) > max_bytes) {
+    if (max_bytes != 0 && std::cmp_greater(data.size(), max_bytes)) {
         data.truncate(static_cast<qsizetype>(max_bytes));
     }
     if (dest.write(data) != data.size()) {
@@ -1916,7 +1918,7 @@ constexpr int kHexOffsetFieldWidth = 8;  // row offset prints as eight hex digit
 // Heuristic: a NUL byte, or more than 5% C0 control bytes (excluding tab/newline/return),
 // marks the bytes as binary and routes them to the hex dump instead of a text decode.
 bool looksBinary(const QByteArray& data) {
-    int controls = 0;
+    qsizetype controls = 0;
     for (const char ch : data) {
         const auto u = static_cast<unsigned char>(ch);
         if (u == 0) {

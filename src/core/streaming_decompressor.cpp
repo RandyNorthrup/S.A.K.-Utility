@@ -20,9 +20,9 @@ constexpr qint64 kMaxSingleReadBytes = 0xFF'FF'FF'FFLL;
 
 StreamingDecompressor::StreamingDecompressor(QObject* parent) : QObject(parent) {}
 
-StreamingDecompressor::~StreamingDecompressor() {
-    close();
-}
+// Each decoder closes its own stream in its own destructor. By the time this one runs the decoder
+// is gone, and a call to its cleanupStream() from here would end the process.
+StreamingDecompressor::~StreamingDecompressor() = default;
 
 bool StreamingDecompressor::open(const QString& filePath) {
     // An empty path makes QFile::open() below fail, which is the rejection.

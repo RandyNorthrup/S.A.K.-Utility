@@ -1228,12 +1228,12 @@ PartitionFileSystemToolRunResult PartitionManagerController::runReadOnlyCheckThr
     result.tool_id = command.tool_id;
     result.arguments = command.arguments;
     result.blockers = command.ok() ? request.helper_blockers : command.blockers;
-    if (result.blockers.isEmpty() && !request.helper_operation) {
-        result.blockers.append(
-            QStringLiteral("The partition to check is not in the current scan. "
-                           "Scan Disks again, then check it."));
-    }
-    if (!result.blockers.isEmpty()) {
+    if (!result.blockers.isEmpty() || !request.helper_operation) {
+        if (result.blockers.isEmpty()) {
+            result.blockers.append(
+                QStringLiteral("The partition to check is not in the current scan. "
+                               "Scan Disks again, then check it."));
+        }
         result.blocked = true;
         return result;
     }

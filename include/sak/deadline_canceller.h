@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <stop_token>
@@ -35,7 +36,7 @@ class DeadlineCanceller {
 public:
     /// Outcome of invoking the cancellation callback after the deadline wins. Kept separate from
     /// fired(): the deadline still elapsed even when the callback itself failed.
-    enum class CallbackFailure {
+    enum class CallbackFailure : std::uint8_t {
         None,
         MissingCallback,
         StandardException,
@@ -97,7 +98,7 @@ public:
 
 private:
     static constexpr int kPollMs = 50;
-    enum class State {
+    enum class State : std::uint8_t {
         Running,
         Fired,
         Done

@@ -426,6 +426,7 @@ private Q_SLOTS:
         // switch case and must be refused, never silently mapped to a handler.
         QVERIFY(!sak::parsePayload(static_cast<T>(0x99), R"({"task":"x","payload":{}})").valid);
         QVERIFY(!sak::parsePayload(static_cast<T>(0x00), R"({"any":"body"})").valid);
+        QVERIFY(!sak::parsePayload(T::Invalid, QByteArray()).valid);
         // Shutdown/Ready carry no payload at all; an accompanying JSON body is malformed
         // (only the empty-payload form, tested above, is valid for these).
         QVERIFY(!sak::parsePayload(T::Shutdown, R"({"x":1})").valid);
