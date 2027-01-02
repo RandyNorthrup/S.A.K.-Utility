@@ -172,8 +172,11 @@ StagedScriptCredentials::StagedScriptCredentials(const PartitionScript& script)
         const QString staged_path = QDir::toNativeSeparators(staged->second)
                                         .replace(QLatin1Char('\''), QStringLiteral("''"));
         m_script.replace(credential.placeholder, staged_path);
-        m_files.push_back(
-            StagedFile{std::move(staged->first), staged->second, static_cast<int>(secret.size())});
+        m_files.push_back(StagedFile{
+            .hold = std::move(staged->first),
+            .path = staged->second,
+            .size = static_cast<int>(secret.size()),
+        });
     }
 }
 
@@ -433,9 +436,11 @@ void PartitionExecutor::relayOutputLine(StepOutputState* state, const QString& l
     }
     if (marker->begin) {
         state->open_phase = *marker;
-        const WindowsContinuedPhase phase{.step_summary = state->step_summary,
-                                          .marker = *marker,
-                                          .started_at = QDateTime::currentDateTime()};
+        const WindowsContinuedPhase phase{
+            .step_summary = state->step_summary,
+            .marker = *marker,
+            .started_at = QDateTime::currentDateTime(),
+        };
         state->phase = phase;
         Q_EMIT logMessage(windowsContinuedPhaseNotice(phase));
         Q_EMIT windowsPhaseStarted(phase);
@@ -559,7 +564,7 @@ PartitionExecutionStep PartitionExecutor::executeElevatedScript(const PartitionO
     auto output = std::make_shared<StepOutputState>();
     output->step_summary = operation.summary;
     const QMetaObject::Connection progress = relayHelperProgress(broker.get(), output);
-    const auto clear_broker = qScopeGuard([this, broker, progress, output]() {
+    const auto clear_broker = qScopeGuard([this, broker, progress, output] {
         QObject::disconnect(progress);
         flushHelperOutput(output.get());
         // The step is over whatever happened to it; the phase it left open is in its result.
@@ -620,12 +625,11 @@ PartitionExecutionStep PartitionExecutor::executeLocalScript(const PartitionOper
         step.error_message = credentials.error();
         return step;
     }
-    const auto proc =
-        runPowerShell(credentials.script(),
-                      script.timeout_seconds * kMillisecondsPerSecond,
-                      true,
-                      true,
-                      [this]() { return m_cancelled.load(std::memory_order_relaxed); });
+    const auto proc = runPowerShell(credentials.script(),
+                                    script.timeout_seconds * kMillisecondsPerSecond,
+                                    true,
+                                    true,
+                                    [this] { return m_cancelled.load(std::memory_order_relaxed); });
     step.success = proc.succeeded();
     step.stdout_text = proc.std_out;
     step.stderr_text = proc.std_err;

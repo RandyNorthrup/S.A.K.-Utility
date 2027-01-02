@@ -258,8 +258,8 @@ auto path_utils::isSafePath(const std::filesystem::path& path,
             return std::unexpected(error_code::invalid_path);
         }
 
-        auto norm_path = *norm_path_result;
-        auto norm_base = *norm_base_result;
+        const auto& norm_path = *norm_path_result;
+        const auto& norm_base = *norm_base_result;
 
         // Check if normalized path starts with base directory
         auto path_str = pathAsUtf8(norm_path);
@@ -377,7 +377,8 @@ bool path_utils::wildcardMatch(std::string_view str, std::string_view pattern) n
     // Empty inputs need no precondition: the loops below already answer them (an
     // empty pattern matches only an empty string). The caller's pattern list and
     // the filename it derives are both outside this function's control.
-    std::size_t s = 0, p = 0;
+    std::size_t s = 0;
+    std::size_t p = 0;
     std::size_t star_idx = std::string_view::npos;
     std::size_t match_idx = 0;
 

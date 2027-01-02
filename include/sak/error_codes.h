@@ -11,6 +11,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <string_view>
 #include <system_error>
 
@@ -150,7 +151,7 @@ struct ErrorCodeMessage {
     std::string_view text;
 };
 
-inline constexpr ErrorCodeMessage kErrorCodeMessages[] = {
+inline constexpr auto kErrorCodeMessages = std::to_array<ErrorCodeMessage>({
     {.code = error_code::success, .text = "Success"},
     {.code = error_code::file_not_found, .text = "File not found"},
     {.code = error_code::permission_denied, .text = "Permission denied"},
@@ -265,15 +266,14 @@ inline constexpr ErrorCodeMessage kErrorCodeMessages[] = {
     {.code = error_code::email_profile_discovery_failed, .text = "Email profile discovery failed"},
     {.code = error_code::email_backup_failed, .text = "Email backup failed"},
     {.code = error_code::email_restore_failed, .text = "Email restore failed"},
-};
+});
 
 /// @brief Convert error code to human-readable message
 /// @param ec Error code to convert
 /// @return String view describing the error
 [[nodiscard]] constexpr std::string_view to_string(error_code ec) noexcept {
-    const auto it = std::find_if(std::begin(kErrorCodeMessages),
-                                 std::end(kErrorCodeMessages),
-                                 [ec](const auto& entry) { return entry.code == ec; });
+    const auto it = std::ranges::find_if(kErrorCodeMessages,
+                                         [ec](const auto& entry) { return entry.code == ec; });
     if (it != std::end(kErrorCodeMessages)) {
         return it->text;
     }

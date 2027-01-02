@@ -63,8 +63,8 @@
     {
       "id": "index-allows-first-separator-to-move",
       "file": "src/core/mbox_parser.cpp",
-      "find": "    if (offsets.isEmpty() || offsets.first() != 0) {",
-      "replace": "    if (offsets.isEmpty()) {",
+      "find": "    return !offsets.isEmpty() && offsets.first() == 0;",
+      "replace": "    return !offsets.isEmpty();",
       "expect": "killed",
       "why": "open() validates a separator at byte zero. If that separator changes before indexing, accepting a later separator silently turns message two into message one. indexRejectsBackingFileChange mutates byte zero before the first read and requires read_error."
     },

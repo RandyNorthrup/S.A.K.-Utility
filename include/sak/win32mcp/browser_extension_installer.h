@@ -25,7 +25,7 @@ inline constexpr const char* kChromeWebStoreUpdateUrl =
 // S.A.K.'s own extension, force-installed by 0.9.3 and older (retired): its policy entries are
 // removed on install and uninstall, so nothing of it is left on the PC.
 inline constexpr const char* kRetiredBrowserExtensionId = "ofodhfbipljnhenjjjpbdaglkjdphoec";
-inline constexpr char kNativeHostName[] = "com.sak.browsercontrol";
+inline constexpr const char* kNativeHostName = "com.sak.browsercontrol";
 // The extension's own policy (chrome.storage.managed, its managed_schema.json) that lets it reach
 // S.A.K.'s native host at all: without it the extension never opens a port to
 // com.sak.browsercontrol, whoever registered that name. Chrome reads it from Software\Policies,
@@ -129,10 +129,11 @@ public:
     //   S.A.K.'s policy installed. Foreign entries stay.
     ExtensionInstallResult install();
     ExtensionInstallResult registerHostOnly();
-    ExtensionInstallResult uninstall() const;
+    [[nodiscard]] ExtensionInstallResult uninstall() const;
 
-    ExtensionInstallState state() const;
-    QString stateString() const;  // "installed" | "not_installed" | "partial" | "error"
+    [[nodiscard]] ExtensionInstallState state() const;
+    [[nodiscard]] QString stateString()
+        const;  // "installed" | "not_installed" | "partial" | "error"
     /// The copies of the extension in this account's Chrome profiles.
     [[nodiscard]] ExtensionCopies installedCopies() const;
     /// True when the machine's Chrome policy sets its own extension force-install list or blocks
@@ -149,7 +150,7 @@ public:
     /// The executable this process is running from.
     [[nodiscard]] static QString runningHostExecutable();
 
-    const ExtensionInstallConfig& config() const { return config_; }
+    [[nodiscard]] const ExtensionInstallConfig& config() const { return config_; }
 
 private:
     // What install() and registerHostOnly() share; an empty summary means it all went.

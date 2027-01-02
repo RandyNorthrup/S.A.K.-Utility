@@ -244,7 +244,7 @@ QString ConversionReportGenerator::generateCsvManifest(
 QString ConversionReportGenerator::buildSummaryStatsHtml(const OstConversionBatchResult& batch,
                                                          qint64 duration_ms) {
     QString html;
-    auto add_stat = [&](const QString& value, const QString& label) {
+    const auto add_stat = [&](const QString& value, const QString& label) {
         html += QStringLiteral(
                     "<div class='stat'><div class='stat-value'>%1</div>"
                     "<div class='stat-label'>%2</div></div>")
@@ -279,7 +279,7 @@ QString sha256PreviewHtml(const QString& sha256) {
         return (u >= u'0' && u <= u'9') || (u >= u'a' && u <= u'f') || (u >= u'A' && u <= u'F');
     };
     if (sha256.isEmpty() || !std::ranges::all_of(sha256, is_hex)) {
-        return QString(QChar(kEmDashCodePoint));
+        return {QChar(kEmDashCodePoint)};
     }
     return sha256.left(kSha256PreviewChars) + QString(QChar(kEllipsisCodePoint));
 }

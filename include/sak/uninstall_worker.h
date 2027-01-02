@@ -38,13 +38,13 @@ public:
         Standard,         ///< Run native uninstaller + leftover scan
         ForcedUninstall,  ///< Skip native uninstaller; scan and REPORT leftovers only (no removal)
         UwpRemove,        ///< Remove UWP package via PowerShell
-        RegistryOnly      ///< Only remove the registry uninstall entry (orphaned)
+        RegistryOnly,     ///< Only remove the registry uninstall entry (orphaned)
     };
 
-    explicit UninstallWorker(const ProgramInfo& program,
+    explicit UninstallWorker(ProgramInfo program,
                              Mode mode,
-                             ScanLevel scanLevel,
-                             bool createRestorePoint = true,
+                             ScanLevel scan_level,
+                             bool create_restore_point = true,
                              QObject* parent = nullptr);
     // Join the worker thread while this class's members are still alive (the base
     // ~WorkerBase runs after they are destroyed). See WorkerBase::stopAndJoin.
@@ -133,7 +133,7 @@ private:
 
     // Pipeline stages
     /// Created, a reused restore point from the last 24 h, or why neither is available.
-    [[nodiscard]] RestorePointManager::Outcome createRestorePoint();
+    [[nodiscard]] RestorePointManager::Outcome createRestorePoint() const;
     [[nodiscard]] bool captureRegistrySnapshot();
     /// Start of every run: sweep leftover leases, refuse Standard mode for another account's
     /// program, and lease its hive when Windows has not loaded it.
@@ -149,7 +149,7 @@ private:
     ///        phase actually completed, so a FAILED enumeration is not misread as "none found".
     [[nodiscard]] QVector<LeftoverItem> scanLeftovers(LeftoverScanReliability& reliabilityOut);
     [[nodiscard]] bool removeUwpPackage();
-    [[nodiscard]] bool removeRegistryEntry();
+    [[nodiscard]] bool removeRegistryEntry() const;
 
     /// @brief Create the requested restore point. FAIL CLOSED: returns an error (aborting the
     /// uninstall) if the user asked for a restore point and it could not be created.

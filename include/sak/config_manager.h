@@ -131,7 +131,7 @@ public:
     static constexpr int kNoSchemaVersion = 0;
 
     /// Key under which the persisted schema version lives.
-    static constexpr char kSchemaVersionKey[] = "meta/schema_version";
+    static constexpr const char* kSchemaVersionKey = "meta/schema_version";
 
     /// Outcome of reconciling a persisted schema version against this build.
     enum class SchemaVersionState {

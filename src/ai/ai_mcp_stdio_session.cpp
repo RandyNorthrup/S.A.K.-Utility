@@ -81,7 +81,7 @@ protected:
         }
         return read;
     }
-    qint64 writeData(const char*, qint64) override { return -1; }
+    qint64 writeData(const char* /*data*/, qint64 /*len*/) override { return -1; }
 
 private:
     QPointer<QWindowsPipeReader> m_reader;
@@ -108,9 +108,11 @@ std::expected<AiMcpToolDescriptor, QString> parseToolDescriptor(const QJsonValue
     if (!input_schema.isUndefined() && !input_schema.isObject()) {
         return std::unexpected(QStringLiteral("MCP tools/list contains a non-object inputSchema"));
     }
-    return AiMcpToolDescriptor{.name = name,
-                               .description = description.toString(),
-                               .input_schema = input_schema.toObject()};
+    return AiMcpToolDescriptor{
+        .name = name,
+        .description = description.toString(),
+        .input_schema = input_schema.toObject(),
+    };
 }
 
 std::expected<std::optional<QJsonObject>, QString> parseMatchingLine(const QByteArray& line,
@@ -345,10 +347,11 @@ public:
                          [this](int, QProcess::ExitStatus) {
                              m_open_state->store(false, std::memory_order_release);
                          });
-        const auto prepared =
-            m_job->installOn(*m_process,
-                             sak::WindowsJobPipeLimits{.stdout_bytes = kMaxStdioReadBufferBytes,
-                                                       .stderr_bytes = kMaxStderrTailBytes});
+        const auto prepared = m_job->installOn(*m_process,
+                                               sak::WindowsJobPipeLimits{
+                                                   .stdout_bytes = kMaxStdioReadBufferBytes,
+                                                   .stderr_bytes = kMaxStderrTailBytes,
+                                               });
         if (!prepared) {
             return std::unexpected(prepared.error());
         }
@@ -436,7 +439,7 @@ public:
         if (!message) {
             return std::unexpected(message.error());
         }
-        const QJsonObject result = message->value(QStringLiteral("result")).toObject();
+        QJsonObject result = message->value(QStringLiteral("result")).toObject();
         // Fail closed on a malformed tools/call result: MCP requires a content array (an error
         // result still carries content plus isError:true). Without this, a result missing content
         // would be handed back to the caller as a successful call.
@@ -516,7 +519,7 @@ private:
     std::expected<QJsonObject, QString> awaitResponse(int id, const QDeadlineTimer& deadline) {
         for (;;) {
             const auto matched = AiMcpStdioSession::drainMatchingLines(
-                *m_stdout_device, id, deadline, [this]() { return timeoutMessage(); });
+                *m_stdout_device, id, deadline, [this] { return timeoutMessage(); });
             if (!matched) {
                 return std::unexpected(matched.error());
             }
@@ -746,7 +749,7 @@ std::expected<void, QString> AiMcpStdioSession::open(const AiMcpSessionConfig& c
     std::expected<void, QString> result;
     const bool invoked = QMetaObject::invokeMethod(
         m_worker,
-        [this, &config, &result]() { result = m_worker->doOpen(config); },
+        [this, &config, &result] { result = m_worker->doOpen(config); },
         Qt::BlockingQueuedConnection);
     if (!invoked) {
         // The blocking call could not be delivered to the worker's event loop; fail closed
@@ -785,7 +788,7 @@ std::expected<QVector<AiMcpToolDescriptor>, QString> AiMcpStdioSession::listTool
     std::expected<QVector<AiMcpToolDescriptor>, QString> result;
     const bool invoked = QMetaObject::invokeMethod(
         m_worker,
-        [this, &result]() { result = m_worker->doListTools(); },
+        [this, &result] { result = m_worker->doListTools(); },
         Qt::BlockingQueuedConnection);
     if (!invoked) {
         return std::unexpected(
@@ -803,7 +806,7 @@ std::expected<QJsonObject, QString> AiMcpStdioSession::callTool(
         return std::unexpected(stoppedForLimitOr(QStringLiteral("MCP session is not open")));
     }
     // Shared, not on this stack: an Abandoned call returns while the worker still runs it.
-    auto result = std::make_shared<std::expected<QJsonObject, QString>>(
+    const auto result = std::make_shared<std::expected<QJsonObject, QString>>(
         std::unexpected(QStringLiteral("MCP tools/call did not complete")));
     const auto dispatched = dispatchCancellable(
         [result, tool_name, arguments](Worker& worker) {
@@ -832,13 +835,13 @@ AiMcpStdioSession::CancellableDispatch AiMcpStdioSession::dispatchCancellable(
     if (!should_cancel) {
         // No cancellation requested: the original blocking call, unchanged.
         const bool invoked = QMetaObject::invokeMethod(
-            worker, [worker, &work]() { work(*worker); }, Qt::BlockingQueuedConnection);
+            worker, [worker, &work] { work(*worker); }, Qt::BlockingQueuedConnection);
         return invoked ? CancellableDispatch::Completed : CancellableDispatch::NotDispatched;
     }
-    auto done = std::make_shared<QSemaphore>();
+    const auto done = std::make_shared<QSemaphore>();
     const bool invoked = QMetaObject::invokeMethod(
         worker,
-        [worker, work, done]() {
+        [worker, work, done] {
             work(*worker);
             done->release();
         },
@@ -908,7 +911,7 @@ std::expected<void, QString> AiMcpStdioSession::cleanupWorkerBeforeJoin(
         const auto request = m_pending_cleanup;
         const bool invoked = QMetaObject::invokeMethod(
             worker,
-            [worker, request, deadline]() {
+            [worker, request, deadline] {
                 request->result = deadline.hasExpired()
                                       ? std::unexpected(QStringLiteral(
                                             "MCP worker cleanup dispatch exceeded deadline"))
@@ -977,7 +980,7 @@ std::expected<AiMcpToolsListPage, QString> AiMcpStdioSession::parseToolsListPage
     AiMcpToolsListPage page;
     const QJsonArray entries = tools_value.toArray();
     page.tools.reserve(entries.size());
-    for (const QJsonValue& entry : entries) {
+    for (const QJsonValue entry : entries) {
         const auto descriptor = parseToolDescriptor(entry);
         if (!descriptor.has_value()) {
             return std::unexpected(descriptor.error());

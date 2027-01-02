@@ -35,26 +35,34 @@ PartitionPathVolumeIdentity resolvePartitionPathVolumeIdentity(const QString& pa
     while (!QFileInfo::exists(native_path)) {
         const QString parent = QFileInfo(native_path).dir().absolutePath();
         if (parent == native_path || parent.isEmpty()) {
-            return {.volume_guid = {},
-                    .error = QStringLiteral("No existing backup-path ancestor was found")};
+            return {
+                .volume_guid = {},
+                .error = QStringLiteral("No existing backup-path ancestor was found"),
+            };
         }
         native_path = QDir::toNativeSeparators(parent);
     }
     std::wstring volume_root(kPathBufferChars, L'\0');
     if (!GetVolumePathNameW(
             reinterpret_cast<LPCWSTR>(native_path.utf16()), volume_root.data(), kPathBufferChars)) {
-        return {.volume_guid = {},
-                .error = QStringLiteral("GetVolumePathNameW failed (%1)").arg(GetLastError())};
+        return {
+            .volume_guid = {},
+            .error = QStringLiteral("GetVolumePathNameW failed (%1)").arg(GetLastError()),
+        };
     }
     std::wstring volume_name(kPathBufferChars, L'\0');
     if (!GetVolumeNameForVolumeMountPointW(
             volume_root.c_str(), volume_name.data(), kPathBufferChars)) {
-        return {.volume_guid = {},
-                .error = QStringLiteral("GetVolumeNameForVolumeMountPointW failed (%1)")
-                             .arg(GetLastError())};
+        return {
+            .volume_guid = {},
+            .error =
+                QStringLiteral("GetVolumeNameForVolumeMountPointW failed (%1)").arg(GetLastError()),
+        };
     }
-    return {.volume_guid = QString::fromWCharArray(volume_name.c_str()).trimmed().toUpper(),
-            .error = {}};
+    return {
+        .volume_guid = QString::fromWCharArray(volume_name.c_str()).trimmed().toUpper(),
+        .error = {},
+    };
 }
 
 namespace {
@@ -769,10 +777,13 @@ bool changeClusterMissingConfirmation(const PartitionOperation& operation) {
 }
 
 bool isSupportedGptCreateType(const QString& value) {
-    return value.isEmpty() || QStringList{QStringLiteral("{EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}"),
-                                          QStringLiteral("{DE94BBA4-06D1-4D40-A16A-BFD50179D6AC}"),
-                                          QStringLiteral("{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}")}
-                                  .contains(value.toUpper());
+    return value.isEmpty() ||
+           QStringList{
+               QStringLiteral("{EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}"),
+               QStringLiteral("{DE94BBA4-06D1-4D40-A16A-BFD50179D6AC}"),
+               QStringLiteral("{C12A7328-F81F-11D2-BA4B-00A0C93EC93B}"),
+           }
+               .contains(value.toUpper());
 }
 
 bool isSupportedMbrCreateType(const QString& value) {
@@ -912,13 +923,14 @@ void validateWindowsFormatChoice(const PartitionInventory& inventory,
     if (partition_bytes == 0) {
         return;  // the operation's own checks say what is missing
     }
-    const QString blocker = PartitionFileSystemRegistry::windowsFormatBlocker(
-        {.file_system = operation.payload.value(QStringLiteral("file_system"))
-                            .toString(QStringLiteral("NTFS")),
-         .partition_bytes = partition_bytes,
-         .allocation_unit_bytes = payloadUInt64(operation, QStringLiteral("allocation_unit_bytes")),
-         .label = operation.payload.value(QStringLiteral("label")).toString(QStringLiteral("Data")),
-         .refs_available = inventory.refs_format_available});
+    const QString blocker = PartitionFileSystemRegistry::windowsFormatBlocker({
+        .file_system =
+            operation.payload.value(QStringLiteral("file_system")).toString(QStringLiteral("NTFS")),
+        .partition_bytes = partition_bytes,
+        .allocation_unit_bytes = payloadUInt64(operation, QStringLiteral("allocation_unit_bytes")),
+        .label = operation.payload.value(QStringLiteral("label")).toString(QStringLiteral("Data")),
+        .refs_available = inventory.refs_format_available,
+    });
     addBlockerIf(result, !blocker.isEmpty(), blocker);
 }
 
@@ -2330,9 +2342,11 @@ bool PartitionSafetyValidator::isSystemProtectedPartition(const PartitionInfoEx&
            partition.is_recovery;
 }
 
-static void validateImageCaptureSourceState(const PartitionDiskInfo& disk,
-                                            const PartitionOperation& operation,
-                                            PartitionValidationResult* result) {
+namespace {
+
+void validateImageCaptureSourceState(const PartitionDiskInfo& disk,
+                                     const PartitionOperation& operation,
+                                     PartitionValidationResult* result) {
     const QString source = operation.payload.value(QStringLiteral("source_path")).toString();
     if (operation.type != PartitionOperationType::CreateImage || !isWindowsRawDevicePath(source)) {
         return;
@@ -2361,6 +2375,8 @@ static void validateImageCaptureSourceState(const PartitionDiskInfo& disk,
                  disk.is_system || disk.is_boot,
                  QStringLiteral("Offline capture cannot target the current OS disk"));
 }
+
+}  // namespace
 
 PartitionValidationResult PartitionSafetyValidator::validate(const PartitionInventory& inventory,
                                                              const PartitionOperation& operation) {
@@ -2422,9 +2438,11 @@ PartitionValidationResult PartitionSafetyValidator::validate(const PartitionInve
     return result;
 }
 
-static void validateDiskStateBlockers(const PartitionDiskInfo& disk,
-                                      const PartitionOperation& operation,
-                                      PartitionValidationResult* result) {
+namespace {
+
+void validateDiskStateBlockers(const PartitionDiskInfo& disk,
+                               const PartitionOperation& operation,
+                               PartitionValidationResult* result) {
     addBlockerIf(result,
                  disk.is_read_only && operation.type != PartitionOperationType::CreateImage,
                  QStringLiteral("Target disk is read-only"));
@@ -2441,9 +2459,9 @@ static void validateDiskStateBlockers(const PartitionDiskInfo& disk,
                  QStringLiteral("Current OS disk wipe is blocked"));
 }
 
-static void validateDynamicToBasicBlockers(const PartitionDiskInfo& disk,
-                                           const PartitionOperation& operation,
-                                           PartitionValidationResult* result) {
+void validateDynamicToBasicBlockers(const PartitionDiskInfo& disk,
+                                    const PartitionOperation& operation,
+                                    PartitionValidationResult* result) {
     addBlockerIf(result,
                  dynamicToBasicUnsupportedDisk(disk, operation),
                  QStringLiteral(
@@ -2471,9 +2489,9 @@ static void validateDynamicToBasicBlockers(const PartitionDiskInfo& disk,
             "Dynamic-to-basic conversion requires destructive backup/restore confirmation"));
 }
 
-static void validateDiskStyleBlockers(const PartitionDiskInfo& disk,
-                                      const PartitionOperation& operation,
-                                      PartitionValidationResult* result) {
+void validateDiskStyleBlockers(const PartitionDiskInfo& disk,
+                               const PartitionOperation& operation,
+                               PartitionValidationResult* result) {
     addBlockerIf(result,
                  blocksDataDiskStyleConversion(disk, operation.type),
                  QStringLiteral(
@@ -2493,9 +2511,9 @@ static void validateDiskStyleBlockers(const PartitionDiskInfo& disk,
 
 // The plan is worked out again from the live disk: this is what stops a target too small for the
 // data, and BitLocker on the source, before anything is written. The script checks both once more.
-static void validateOsMigrationPlan(const PartitionDiskInfo& disk,
-                                    const PartitionOperation& operation,
-                                    PartitionValidationResult* result) {
+void validateOsMigrationPlan(const PartitionDiskInfo& disk,
+                             const PartitionOperation& operation,
+                             PartitionValidationResult* result) {
     if (operation.type != PartitionOperationType::MigrateOs) {
         return;
     }
@@ -2520,9 +2538,9 @@ static void validateOsMigrationPlan(const PartitionDiskInfo& disk,
 }
 
 // One repairs the Windows that is running, and the other a Windows on a disk that is not running.
-static void validateBootRepairScope(const PartitionDiskInfo& disk,
-                                    const PartitionOperation& operation,
-                                    PartitionValidationResult* result) {
+void validateBootRepairScope(const PartitionDiskInfo& disk,
+                             const PartitionOperation& operation,
+                             PartitionValidationResult* result) {
     if (operation.type != PartitionOperationType::RepairBoot) {
         return;
     }
@@ -2539,9 +2557,9 @@ static void validateBootRepairScope(const PartitionDiskInfo& disk,
                                 "not running from"));
 }
 
-static void validateDiskCloneImageBlockers(const PartitionDiskInfo& disk,
-                                           const PartitionOperation& operation,
-                                           PartitionValidationResult* result) {
+void validateDiskCloneImageBlockers(const PartitionDiskInfo& disk,
+                                    const PartitionOperation& operation,
+                                    PartitionValidationResult* result) {
     addBlockerIf(result,
                  operation.type == PartitionOperationType::MigrateOs &&
                      !(disk.is_system || disk.is_boot),
@@ -2569,8 +2587,6 @@ static void validateDiskCloneImageBlockers(const PartitionDiskInfo& disk,
                  createImageTargetsSourceDisk(disk, operation),
                  QStringLiteral("Create Image destination cannot be on the source disk"));
 }
-
-namespace {
 
 // The volumes on @p disk the scan found mounted at a drive letter (Apply's script also reads the
 // folder paths Windows mounts them at).
@@ -2650,9 +2666,11 @@ QStringList PartitionSafetyValidator::sanitizeRefusals(const PartitionDiskInfo& 
     return refusals;
 }
 
-static void validateDiskRecoveryBlockers(const PartitionDiskInfo& disk,
-                                         const PartitionOperation& operation,
-                                         PartitionValidationResult* result) {
+namespace {
+
+void validateDiskRecoveryBlockers(const PartitionDiskInfo& disk,
+                                  const PartitionOperation& operation,
+                                  PartitionValidationResult* result) {
     addBlockerIf(result,
                  requiresRecoveryRestoreAcknowledgement(operation),
                  QStringLiteral("Recovered partition restore acknowledgment is required"));
@@ -2680,6 +2698,8 @@ static void validateDiskRecoveryBlockers(const PartitionDiskInfo& disk,
                  recoveryCandidateExceedsDisk(disk, operation),
                  QStringLiteral("Recovered partition candidate exceeds disk bounds"));
 }
+
+}  // namespace
 
 void PartitionSafetyValidator::validateDiskOperation(const PartitionInventory& inventory,
                                                      const PartitionDiskInfo& disk,

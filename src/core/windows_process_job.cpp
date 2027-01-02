@@ -177,7 +177,7 @@ std::expected<std::unique_ptr<WindowsProcessJob>, QString> WindowsProcessJob::cr
         return owner;
     }
 
-    const QString preparation_error = prepared.error();
+    const QString& preparation_error = prepared.error();
     owner->destroyLaunchAttributes();
     if (owner->m_job != nullptr) {
         // No process was ever launched into this Job, so a refused close leaves only a handle
@@ -515,7 +515,7 @@ void WindowsProcessJob::applyPipeLimits() {
     if (m_installed_process->processChannelMode() != QProcess::SeparateChannels) {
         failFast(QStringLiteral("QProcess pipe channels changed after Job preparation"));
     }
-    auto* const process_private =
+    const auto* const process_private =
         static_cast<QProcessPrivate*>(QObjectPrivate::get(m_installed_process.data()));
     if (!hasExpectedPipeChannels(*process_private)) {
         failFast(QStringLiteral("QProcess pipe readers are unavailable before child launch"));
@@ -613,8 +613,10 @@ std::expected<WindowsJobAccounting, QString> WindowsProcessJob::accounting() con
         return std::unexpected(
             nativeFailure(QStringLiteral("Query Windows process Job accounting"), error));
     }
-    return WindowsJobAccounting{.total_processes = accounting.TotalProcesses,
-                                .active_processes = accounting.ActiveProcesses};
+    return WindowsJobAccounting{
+        .total_processes = accounting.TotalProcesses,
+        .active_processes = accounting.ActiveProcesses,
+    };
 }
 
 std::expected<QStringList, QString> WindowsProcessJob::memberImagePaths() const {
@@ -640,7 +642,7 @@ std::expected<QStringList, QString> WindowsProcessJob::memberImagePaths() const 
     QStringList paths;
     for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i) {
         const auto pid = static_cast<DWORD>(list->ProcessIdList[i]);
-        const HANDLE process =
+        auto* const process =
             ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
         if (process == nullptr) {
             if (::GetLastError() == ERROR_INVALID_PARAMETER) {

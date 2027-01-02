@@ -117,22 +117,22 @@ void sendHttpBannerProbe(const TcpProbeContextPtr& probe) {
 }
 
 void connectTcpProbeTimers(const TcpProbeContextPtr& probe) {
-    QObject::connect(probe->connect_timer, &QTimer::timeout, probe->owner, [probe]() {
+    QObject::connect(probe->connect_timer, &QTimer::timeout, probe->owner, [probe] {
         probe->result.timed_out = true;
         probe->result.error_message = QStringLiteral("Connection timed out");
         probe->socket->abort();
         finishTcpProbe(probe);
     });
-    QObject::connect(probe->banner_timer, &QTimer::timeout, probe->owner, [probe]() {
+    QObject::connect(probe->banner_timer, &QTimer::timeout, probe->owner, [probe] {
         finishTcpProbe(probe);
     });
-    QObject::connect(probe->probe_timer, &QTimer::timeout, probe->owner, [probe]() {
+    QObject::connect(probe->probe_timer, &QTimer::timeout, probe->owner, [probe] {
         sendHttpBannerProbe(probe);
     });
 }
 
 void connectTcpProbeSocket(const TcpProbeContextPtr& probe) {
-    QObject::connect(probe->socket, &QTcpSocket::connected, probe->owner, [probe]() {
+    QObject::connect(probe->socket, &QTcpSocket::connected, probe->owner, [probe] {
         probe->connect_timer->stop();
         probe->result.connected = true;
         probe->result.response_time_ms = static_cast<int>(probe->elapsed.elapsed());
@@ -142,11 +142,11 @@ void connectTcpProbeSocket(const TcpProbeContextPtr& probe) {
         }
         probe->probe_timer->start(probe->banner_timeout_ms);
     });
-    QObject::connect(probe->socket, &QTcpSocket::readyRead, probe->owner, [probe]() {
+    QObject::connect(probe->socket, &QTcpSocket::readyRead, probe->owner, [probe] {
         probe->result.banner += probe->socket->read(kBannerMaxRead);
         finishTcpProbe(probe);
     });
-    QObject::connect(probe->socket, &QTcpSocket::disconnected, probe->owner, [probe]() {
+    QObject::connect(probe->socket, &QTcpSocket::disconnected, probe->owner, [probe] {
         if (probe->result.connected) {
             finishTcpProbe(probe);
         }
@@ -323,25 +323,37 @@ const QHash<uint16_t, QString> kServiceDatabase = {
 };
 
 const QVector<PortPreset> kPortPresets = {
-    {.name = QStringLiteral("Common Services"),
-     .ports = {20,  21,  22,  23,  25,  53,   80,   110,  115,  135, 139,
-               143, 443, 445, 993, 995, 1723, 3306, 3389, 5900, 8080}},
+    {
+        .name = QStringLiteral("Common Services"),
+        .ports =
+            {
+                20,  21,  22,  23,  25,  53,   80,   110,  115,  135,  139,
+                143, 443, 445, 993, 995, 1723, 3306, 3389, 5900, 8080,
+            },
+    },
     {.name = QStringLiteral("Web Servers"), .ports = {80, 443, 8080, 8443, 8000, 8888, 9000, 9090}},
     {.name = QStringLiteral("Database"), .ports = {1433, 1521, 3306, 5432, 6379, 27'017, 9200}},
-    {.name = QStringLiteral("File Sharing"),
-     .ports = {20, 21, 22, 69, 111, 137, 138, 139, 445, 873, 2049}},
+    {
+        .name = QStringLiteral("File Sharing"),
+        .ports = {20, 21, 22, 69, 111, 137, 138, 139, 445, 873, 2049},
+    },
     {.name = QStringLiteral("Email"), .ports = {25, 110, 143, 465, 587, 993, 995}},
     {.name = QStringLiteral("Remote Access"), .ports = {22, 23, 3389, 5900, 5901, 5938, 8291}},
-    {.name = QStringLiteral("Top 100"),
-     .ports = {7,    9,    13,   21,   22,   23,     25,     26,     37,     53,    79,
-               80,   81,   88,   106,  110,  111,    113,    119,    135,    139,   143,
-               144,  179,  199,  389,  427,  443,    444,    445,    465,    513,   514,
-               515,  543,  544,  548,  554,  587,    631,    646,    873,    990,   993,
-               995,  1025, 1026, 1027, 1028, 1029,   1110,   1433,   1720,   1723,  1755,
-               1900, 2000, 2001, 2049, 2121, 2717,   3000,   3128,   3306,   3389,  3986,
-               4899, 5000, 5009, 5051, 5060, 5101,   5190,   5357,   5432,   5631,  5666,
-               5800, 5900, 5901, 6000, 6001, 6646,   7070,   8000,   8008,   8009,  8080,
-               8081, 8443, 8888, 9100, 9999, 10'000, 32'768, 49'152, 49'153, 49'154}},
+    {
+        .name = QStringLiteral("Top 100"),
+        .ports =
+            {
+                7,    9,    13,   21,   22,   23,     25,     26,     37,     53,     79,
+                80,   81,   88,   106,  110,  111,    113,    119,    135,    139,    143,
+                144,  179,  199,  389,  427,  443,    444,    445,    465,    513,    514,
+                515,  543,  544,  548,  554,  587,    631,    646,    873,    990,    993,
+                995,  1025, 1026, 1027, 1028, 1029,   1110,   1433,   1720,   1723,   1755,
+                1900, 2000, 2001, 2049, 2121, 2717,   3000,   3128,   3306,   3389,   3986,
+                4899, 5000, 5009, 5051, 5060, 5101,   5190,   5357,   5432,   5631,   5666,
+                5800, 5900, 5901, 6000, 6001, 6646,   7070,   8000,   8008,   8009,   8080,
+                8081, 8443, 8888, 9100, 9999, 10'000, 32'768, 49'152, 49'153, 49'154,
+            },
+    },
 };
 }  // namespace
 
@@ -451,7 +463,7 @@ QVector<PortScanResult> PortScanner::scanPortsConcurrently(const ScanConfig& con
         for (int i = start; i < end; ++i) {
             const uint16_t port = ports[i];
             try {
-                batch.push_back(std::async(std::launch::async, [this, &config, port]() {
+                batch.push_back(std::async(std::launch::async, [this, &config, port] {
                     return scanPort(config.target, port, config.timeoutMs, config.grabBanners);
                 }));
             } catch (const std::system_error&) {
@@ -459,7 +471,7 @@ QVector<PortScanResult> PortScanner::scanPortsConcurrently(const ScanConfig& con
                 // here (scanPort itself fails closed via runTcpProbe's bounded wait), so
                 // degrade to a deferred task that runs synchronously at get() time rather
                 // than let the exception escape and terminate the scan thread.
-                batch.push_back(std::async(std::launch::deferred, [this, &config, port]() {
+                batch.push_back(std::async(std::launch::deferred, [this, &config, port] {
                     return scanPort(config.target, port, config.timeoutMs, config.grabBanners);
                 }));
             }
@@ -526,7 +538,7 @@ QVector<PortPreset> PortScanner::getPresets() {
 
 QString PortScanner::getServiceName(uint16_t port) {
     const auto& db = serviceDatabase();
-    auto it = db.find(port);
+    const auto it = db.find(port);
     if (it != db.end()) {
         return it.value();
     }

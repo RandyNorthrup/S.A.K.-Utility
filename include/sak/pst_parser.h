@@ -281,7 +281,7 @@ private:
     /// dwCRCFull for Unicode/Unicode4k). Fails closed on mismatch so a corrupt
     /// or forged header is rejected rather than mined for garbage BTree pointers.
     [[nodiscard]] std::expected<void, sak::error_code> verifyHeaderIntegrity(
-        const QByteArray& data);
+        const QByteArray& data) const;
 
     /// Verify a block's on-disk trailer (MS-PST 2.2.2.8.1 BLOCKTRAILER, or the
     /// Unicode4k block footer): declared size, dwCRC over the raw cb bytes, and
@@ -307,7 +307,7 @@ private:
     /// Verify a BTree page's PAGETRAILER (dwCRC over the page body + wSig =
     /// ComputeSig(page ib, page bid)). Fails closed on mismatch.
     [[nodiscard]] std::expected<void, sak::error_code> verifyPageTrailer(
-        const QByteArray& page_data, const PageFormatSizes& fmt, uint64_t page_offset);
+        const QByteArray& page_data, const PageFormatSizes& fmt, uint64_t page_offset) const;
 
     /// Parse the format-dependent BTree page metadata (entry count/size, level).
     void parsePageMeta(BTreePageInfo& info, int meta_offset) const;

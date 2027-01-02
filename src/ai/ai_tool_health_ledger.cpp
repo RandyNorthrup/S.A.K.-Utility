@@ -10,7 +10,6 @@
 #include <QStringList>
 
 #include <algorithm>
-#include <utility>
 
 namespace sak::ai {
 
@@ -38,7 +37,7 @@ void incrementSaturating(int* counter) {
 /// The failure class carried by the result's EXPLICIT fields, or empty when it carries no
 /// explicit denial/failure marker at all.
 QString explicitFailureClass(const QJsonObject& result) {
-    const QString declared = result.value(QStringLiteral("failure_class")).toString().trimmed();
+    QString declared = result.value(QStringLiteral("failure_class")).toString().trimmed();
     if (!declared.isEmpty()) {
         return declared;
     }
@@ -93,7 +92,7 @@ AiToolHealthLedger::AiToolHealthLedger(int suppress_after_failures,
     , m_base_backoff_ms(std::max(1, base_backoff_ms))
     , m_max_backoff_ms(std::max(m_base_backoff_ms, max_backoff_ms)) {}
 
-AiToolAvailability AiToolHealthLedger::check(const QString& key, QDateTime now_utc) const {
+AiToolAvailability AiToolHealthLedger::check(const QString& key, const QDateTime& now_utc) const {
     const QMutexLocker locker(&m_mutex);
     const QString normalized = normalizeKey(key);
     AiToolAvailability result;
@@ -113,7 +112,7 @@ AiToolAvailability AiToolHealthLedger::check(const QString& key, QDateTime now_u
         return result;
     }
 
-    const QDateTime now = normalizedNow(std::move(now_utc));
+    const QDateTime now = normalizedNow(now_utc);
     if (it->disabled_until_utc.isValid() && it->disabled_until_utc > now) {
         result.available = false;
         result.failure_class = QStringLiteral("health_backoff");
@@ -150,13 +149,15 @@ AiToolHealthRecord* AiToolHealthLedger::recordForUpdateUnlocked(const QString& n
     return &new_record;
 }
 
-void AiToolHealthLedger::recordSuccess(const QString& key, qint64 latency_ms, QDateTime now_utc) {
+void AiToolHealthLedger::recordSuccess(const QString& key,
+                                       qint64 latency_ms,
+                                       const QDateTime& now_utc) {
     const QMutexLocker locker(&m_mutex);
     AiToolHealthRecord* rec = recordForUpdateUnlocked(normalizeKey(key));
     if (rec == nullptr) {
         return;
     }
-    rec->last_success_utc = normalizedNow(std::move(now_utc));
+    rec->last_success_utc = normalizedNow(now_utc);
     rec->last_latency_ms = std::clamp<qint64>(latency_ms, 0, kAiToolHealthMaxLatencyMs);
     incrementSaturating(&rec->success_count);
     rec->consecutive_failures = 0;
@@ -167,13 +168,13 @@ void AiToolHealthLedger::recordFailure(const QString& key,
                                        const QString& failure_class,
                                        const QString& error_message,
                                        qint64 latency_ms,
-                                       QDateTime now_utc) {
+                                       const QDateTime& now_utc) {
     const QMutexLocker locker(&m_mutex);
     AiToolHealthRecord* rec = recordForUpdateUnlocked(normalizeKey(key));
     if (rec == nullptr) {
         return;
     }
-    const QDateTime now = normalizedNow(std::move(now_utc));
+    const QDateTime now = normalizedNow(now_utc);
     rec->last_failure_utc = now;
     rec->last_latency_ms = std::clamp<qint64>(latency_ms, 0, kAiToolHealthMaxLatencyMs);
     rec->last_failure_class = failure_class.trimmed().isEmpty()
@@ -217,7 +218,7 @@ int AiToolHealthLedger::size() const {
 }
 
 QString AiToolHealthLedger::classifyResult(const QJsonObject& result) {
-    const QString explicit_class = explicitFailureClass(result);
+    QString explicit_class = explicitFailureClass(result);
     if (result.value(QStringLiteral("success")).toBool(false)) {
         // A result cannot be both a success and a denial/failure. Believing the success
         // flag over the field that contradicts it would walk a malformed (or hostile
@@ -245,7 +246,7 @@ QString AiToolHealthLedger::classifyResult(const QJsonObject& result) {
     return QStringLiteral("tool_failed");
 }
 
-QDateTime AiToolHealthLedger::normalizedNow(QDateTime now_utc) {
+QDateTime AiToolHealthLedger::normalizedNow(const QDateTime& now_utc) {
     return now_utc.isValid() ? now_utc.toUTC() : QDateTime::currentDateTimeUtc();
 }
 

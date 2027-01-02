@@ -32,7 +32,7 @@ void Bzip2Decompressor::cleanupStream() {
 }
 
 void Bzip2Decompressor::setInputFromBuffer(size_t bytes) {
-    m_bzstream.next_in = reinterpret_cast<char*>(m_inputBuffer);
+    m_bzstream.next_in = reinterpret_cast<char*>(m_input_buffer.data());
     m_bzstream.avail_in = static_cast<unsigned int>(bytes);
 }
 

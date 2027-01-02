@@ -29,6 +29,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <array>
 
 #include <Windows.h>
 
@@ -307,12 +308,14 @@ void ScreenshotSettingsAction::execute() {
         generateReport(output_dir.absolutePath(), timestamp, monitor_count, capture);
     Q_EMIT executionProgress("Screenshots complete", progress::kComplete);
 
-    const CaptureContext context{.total_pages = static_cast<int>(settings_pages.size()) -
-                                                static_cast<int>(capture.absent_pages.size()),
-                                 .monitor_count = monitor_count,
-                                 .timestamp = timestamp,
-                                 .start_time = start_time,
-                                 .report_written = report_written};
+    const CaptureContext context{
+        .total_pages = static_cast<int>(settings_pages.size()) -
+                       static_cast<int>(capture.absent_pages.size()),
+        .monitor_count = monitor_count,
+        .timestamp = timestamp,
+        .start_time = start_time,
+        .report_written = report_written,
+    };
     buildExecutionResult(capture, output_dir, context);
 }
 
@@ -404,21 +407,31 @@ QList<ScreenshotSettingsAction::SettingsPage> ScreenshotSettingsAction::settings
         {.name = QStringLiteral("Sound_Settings"), .uris = {QStringLiteral("sound")}},
         {.name = QStringLiteral("Notifications"), .uris = {QStringLiteral("notifications")}},
         {.name = QStringLiteral("Personalization"), .uris = {QStringLiteral("personalization")}},
-        {.name = QStringLiteral("Privacy_General"),
-         .uris = {QStringLiteral("privacy"), QStringLiteral("privacy-general")}},
+        {
+            .name = QStringLiteral("Privacy_General"),
+            .uris = {QStringLiteral("privacy"), QStringLiteral("privacy-general")},
+        },
         {.name = QStringLiteral("Windows_Update"), .uris = {QStringLiteral("windowsupdate")}},
-        {.name = QStringLiteral("Network_Status"),
-         .uris = {QStringLiteral("network-status"), QStringLiteral("network")}},
+        {
+            .name = QStringLiteral("Network_Status"),
+            .uris = {QStringLiteral("network-status"), QStringLiteral("network")},
+        },
         {.name = QStringLiteral("Ethernet_Settings"), .uris = {QStringLiteral("network-ethernet")}},
-        {.name = QStringLiteral("Wi-Fi_Settings"),
-         .uris = {QStringLiteral("network-wifi")},
-         .needs_wifi = true},
-        {.name = QStringLiteral("Installed_Apps"),
-         .uris = {QStringLiteral("appsfeatures"), QStringLiteral("installed-apps")}},
+        {
+            .name = QStringLiteral("Wi-Fi_Settings"),
+            .uris = {QStringLiteral("network-wifi")},
+            .needs_wifi = true,
+        },
+        {
+            .name = QStringLiteral("Installed_Apps"),
+            .uris = {QStringLiteral("appsfeatures"), QStringLiteral("installed-apps")},
+        },
         // Game Mode is the gaming setting that changes how the PC runs; Game Bar is the page
         // Windows 10 opens Gaming on.
-        {.name = QStringLiteral("Gaming_Settings"),
-         .uris = {QStringLiteral("gaming-gamemode"), QStringLiteral("gaming-gamebar")}},
+        {
+            .name = QStringLiteral("Gaming_Settings"),
+            .uris = {QStringLiteral("gaming-gamemode"), QStringLiteral("gaming-gamebar")},
+        },
     };
 }
 
@@ -456,16 +469,16 @@ bool windowIsSettingsProcess(HWND hwnd) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!proc) {
+    if (proc == nullptr) {
         return false;
     }
-    wchar_t exe_path[MAX_PATH] = {};
+    std::array<wchar_t, MAX_PATH> exe_path{};
     DWORD path_size = MAX_PATH;
     bool found = false;
-    if (QueryFullProcessImageNameW(proc, 0, exe_path, &path_size)) {
+    if (QueryFullProcessImageNameW(proc, 0, exe_path.data(), &path_size) != 0) {
         // Require an EXACT executable-name match, not a substring anywhere in the path: a decoy
         // exe under a folder named SystemSettings (or SystemSettingsX.exe) is not Settings.
-        const QString exe_name = QFileInfo(QString::fromWCharArray(exe_path)).fileName();
+        const QString exe_name = QFileInfo(QString::fromWCharArray(exe_path.data())).fileName();
         found = exe_name.compare(QStringLiteral("SystemSettings.exe"), Qt::CaseInsensitive) == 0;
     }
     CloseHandle(proc);
@@ -523,7 +536,7 @@ bool ScreenshotSettingsAction::settingsWindowIsOpen() {
 WId ScreenshotSettingsAction::findRespondingSettingsWindow() {
     // Wait for state, not for a fixed time: the window exists, is visible, and its UI thread
     // answers (it has processed the navigation message that opened this page).
-    QDeadlineTimer deadline(kSettingsWindowWaitMs);
+    const QDeadlineTimer deadline(kSettingsWindowWaitMs);
     for (;;) {
         if (isCancelled()) {
             return 0;
@@ -550,16 +563,16 @@ bool ScreenshotSettingsAction::closeSettingsWindowWeOpened() {
     // The run starts only with no Settings window open, so any Settings window now is one this
     // run opened. Minimized or not, it is asked to close (WM_CLOSE), as its own close button
     // would; nothing is force-killed. Then the wait for it to go is bounded.
-    const HWND hwnd = findSettingsFrame(true);
+    auto* const hwnd = findSettingsFrame(true);
     if (hwnd == nullptr) {
         return true;
     }
     PostMessageW(hwnd, WM_CLOSE, 0, 0);
-    QDeadlineTimer deadline(kSettingsCloseWaitMs);
-    while (IsWindow(hwnd) && !deadline.hasExpired()) {
+    const QDeadlineTimer deadline(kSettingsCloseWaitMs);
+    while ((IsWindow(hwnd) != 0) && !deadline.hasExpired()) {
         QThread::msleep(kSettingsPollMs);
     }
-    if (IsWindow(hwnd)) {
+    if (IsWindow(hwnd) != 0) {
         Q_EMIT logMessage(QStringLiteral("Settings window did not close within %1 s; left open")
                               .arg(kSettingsCloseWaitMs / kMsPerSecond));
         return false;
@@ -618,7 +631,7 @@ bool ScreenshotSettingsAction::learnAboutPage() {
             continue;
         }
         if (aboutWindowsAgree(previous, about)) {
-            m_about_page = about;
+            m_about_page = std::move(about);
             return true;
         }
         previous = about;
@@ -679,7 +692,7 @@ ScreenshotSettingsAction::PageOutcome ScreenshotSettingsAction::tryPageFromAbout
     // The page is compared against what Settings showed when its link was opened: About, held
     // still and checked against the About learned at the start.
     PageWatch watch;
-    watch.opened_on = about;
+    watch.opened_on = std::move(about);
     if (!openSettingsLink(ms_uri)) {
         return PageOutcome::Failed;
     }
@@ -907,7 +920,7 @@ int ScreenshotSettingsAction::detectMonitorCount() {
     }
     int count = 0;
     const bool invoked = QMetaObject::invokeMethod(
-        app, [&count]() { count = countMonitorsOnGui(); }, Qt::BlockingQueuedConnection);
+        app, [&count] { count = countMonitorsOnGui(); }, Qt::BlockingQueuedConnection);
     if (!invoked) {
         sak::logWarning(
             "ScreenshotSettingsAction: failed to marshal monitor detection onto the GUI thread");

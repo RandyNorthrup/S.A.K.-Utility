@@ -11,6 +11,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -269,8 +270,10 @@ void appendTriStateFlags(const QJsonObject& node, QStringList& flags) {
         const char* m_on;
         const char* m_off;
     };
-    static const TriFlag kTri[] = {{"checked", "checked", "unchecked"},
-                                   {"expanded", "expanded", "collapsed"}};
+    static const auto kTri = std::to_array<TriFlag>({
+        {.m_key = "checked", .m_on = "checked", .m_off = "unchecked"},
+        {.m_key = "expanded", .m_on = "expanded", .m_off = "collapsed"},
+    });
     for (const auto& t : kTri) {
         if (node.contains(QLatin1String(t.m_key))) {
             flags << QLatin1String(node.value(QLatin1String(t.m_key)).toBool() ? t.m_on : t.m_off);
@@ -280,8 +283,16 @@ void appendTriStateFlags(const QJsonObject& node, QStringList& flags) {
 
 // Simple boolean flags whose label is the key.
 void appendBooleanFlags(const QJsonObject& node, QStringList& flags) {
-    static const char* const kBools[] = {
-        "editable", "disabled", "selected", "pressed", "readonly", "required", "invalid", "busy"};
+    static const auto kBools = std::to_array<const char*>({
+        "editable",
+        "disabled",
+        "selected",
+        "pressed",
+        "readonly",
+        "required",
+        "invalid",
+        "busy",
+    });
     for (const char* key : kBools) {
         if (node.value(QLatin1String(key)).toBool()) {
             flags << QLatin1String(key);
@@ -339,13 +350,27 @@ struct CmdSpec {
     QVector<ArgSpec> m_args;
 };
 
+/// An argument the call may leave out.
+ArgSpec optionalArg(const QString& key, const QString& type) {
+    return {.m_key = key, .m_type = type, .m_required = false};
+}
+
+/// An argument the call is refused without.
+ArgSpec requiredArg(const QString& key, const QString& type) {
+    return {.m_key = key, .m_type = type, .m_required = true};
+}
+
 // Navigation and read command specs: load a page, or capture or search it.
 QHash<QString, CmdSpec> navigationCommandSpecs() {
     return {
-        {QStringLiteral("browser_navigate"),
-         {QStringLiteral("navigate"),
-          QStringLiteral("none"),
-          {{QStringLiteral("url"), QStringLiteral("string"), true}}}},
+        {
+            QStringLiteral("browser_navigate"),
+            {
+                .m_cmd = QStringLiteral("navigate"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {requiredArg(QStringLiteral("url"), QStringLiteral("string"))},
+            },
+        },
         {
             QStringLiteral("browser_snapshot"),
             {
@@ -353,26 +378,10 @@ QHash<QString, CmdSpec> navigationCommandSpecs() {
                 .m_ref_mode = QStringLiteral("optional"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("depth"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("filter"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("max_chars"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("if_changed"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("depth"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("filter"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("max_chars"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("if_changed"), QStringLiteral("bool")),
                     },
             },
         },
@@ -391,31 +400,11 @@ QHash<QString, CmdSpec> findCommandSpecs() {
                 .m_ref_mode = QStringLiteral("none"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("text"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("query"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("regex"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("role"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("max_results"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("text"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("query"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("regex"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("role"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("max_results"), QStringLiteral("int")),
                     },
             },
         },
@@ -425,81 +414,114 @@ QHash<QString, CmdSpec> findCommandSpecs() {
 // Element-interaction command specs: deliver input.
 QHash<QString, CmdSpec> elementCommandSpecs() {
     return {
-        {QStringLiteral("browser_click"),
-         {QStringLiteral("click"),
-          QStringLiteral("required"),
-          {{QStringLiteral("button"), QStringLiteral("string"), false},
-           {QStringLiteral("click_count"), QStringLiteral("int"), false},
-           {QStringLiteral("modifiers"), QStringLiteral("string"), false}}}},
-        {QStringLiteral("browser_hover"),
-         {QStringLiteral("hover"),
-          QStringLiteral("optional"),
-          {{.m_key = QStringLiteral("x"), .m_type = QStringLiteral("number"), .m_required = false},
-           {.m_key = QStringLiteral("y"), .m_type = QStringLiteral("number"), .m_required = false},
-           {
-               .m_key = QStringLiteral("duration_ms"),
-               .m_type = QStringLiteral("int"),
-               .m_required = false,
-           },
-           {QStringLiteral("modifiers"), QStringLiteral("string"), false}}}},
-        {QStringLiteral("browser_drag"),
-         {QStringLiteral("drag"),
-          QStringLiteral("optional"),
-          {{
-               .m_key = QStringLiteral("from_x"),
-               .m_type = QStringLiteral("number"),
-               .m_required = false,
-           },
-           {
-               .m_key = QStringLiteral("from_y"),
-               .m_type = QStringLiteral("number"),
-               .m_required = false,
-           },
-           {
-               .m_key = QStringLiteral("to_x"),
-               .m_type = QStringLiteral("number"),
-               .m_required = false,
-           },
-           {
-               .m_key = QStringLiteral("to_y"),
-               .m_type = QStringLiteral("number"),
-               .m_required = false,
-           },
-           {QStringLiteral("steps"), QStringLiteral("int"), false},
-           {QStringLiteral("hold_ms"), QStringLiteral("int"), false}}}},
+        {
+            QStringLiteral("browser_click"),
+            {
+                .m_cmd = QStringLiteral("click"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("button"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("click_count"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("modifiers"), QStringLiteral("string")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_hover"),
+            {
+                .m_cmd = QStringLiteral("hover"),
+                .m_ref_mode = QStringLiteral("optional"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("x"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("y"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("duration_ms"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("modifiers"), QStringLiteral("string")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_drag"),
+            {
+                .m_cmd = QStringLiteral("drag"),
+                .m_ref_mode = QStringLiteral("optional"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("from_x"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("from_y"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("to_x"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("to_y"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("steps"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("hold_ms"), QStringLiteral("int")),
+                    },
+            },
+        },
     };
 }
 
 // Typing, key, scroll, click-at and dialog command specs.
 QHash<QString, CmdSpec> keyboardAndPointerCommandSpecs() {
     return {
-        {QStringLiteral("browser_type"),
-         {QStringLiteral("type"),
-          QStringLiteral("required"),
-          {{QStringLiteral("text"), QStringLiteral("string"), true},
-           {QStringLiteral("submit"), QStringLiteral("bool"), false}}}},
-        {QStringLiteral("browser_press_key"),
-         {QStringLiteral("pressKey"),
-          QStringLiteral("none"),
-          {{QStringLiteral("keys"), QStringLiteral("string"), true}}}},
-        {QStringLiteral("browser_scroll"),
-         {QStringLiteral("scroll"),
-          QStringLiteral("optional"),
-          {{QStringLiteral("direction"), QStringLiteral("string"), false},
-           {QStringLiteral("amount"), QStringLiteral("int"), false}}}},
-        {QStringLiteral("browser_click_at"),
-         {QStringLiteral("clickAt"),
-          QStringLiteral("none"),
-          {{.m_key = QStringLiteral("x"), .m_type = QStringLiteral("number"), .m_required = true},
-           {.m_key = QStringLiteral("y"), .m_type = QStringLiteral("number"), .m_required = true},
-           {QStringLiteral("button"), QStringLiteral("string"), false},
-           {QStringLiteral("click_count"), QStringLiteral("int"), false},
-           {QStringLiteral("modifiers"), QStringLiteral("string"), false}}}},
-        {QStringLiteral("browser_dialog"),
-         {QStringLiteral("dialog"),
-          QStringLiteral("none"),
-          {{QStringLiteral("action"), QStringLiteral("string"), false},
-           {QStringLiteral("text"), QStringLiteral("string"), false}}}},
+        {
+            QStringLiteral("browser_type"),
+            {
+                .m_cmd = QStringLiteral("type"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("text"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("submit"), QStringLiteral("bool")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_press_key"),
+            {
+                .m_cmd = QStringLiteral("pressKey"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {requiredArg(QStringLiteral("keys"), QStringLiteral("string"))},
+            },
+        },
+        {
+            QStringLiteral("browser_scroll"),
+            {
+                .m_cmd = QStringLiteral("scroll"),
+                .m_ref_mode = QStringLiteral("optional"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("direction"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("amount"), QStringLiteral("int")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_click_at"),
+            {
+                .m_cmd = QStringLiteral("clickAt"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("x"), QStringLiteral("number")),
+                        requiredArg(QStringLiteral("y"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("button"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("click_count"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("modifiers"), QStringLiteral("string")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_dialog"),
+            {
+                .m_cmd = QStringLiteral("dialog"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("action"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("text"), QStringLiteral("string")),
+                    },
+            },
+        },
     };
 }
 
@@ -515,22 +537,49 @@ QHash<QString, CmdSpec> interactionCommandSpecs() {
 // Form-control command specs (dropdown, value-set, media).
 QHash<QString, CmdSpec> formCommandSpecs() {
     return {
-        {QStringLiteral("browser_select"),
-         {QStringLiteral("select"),
-          QStringLiteral("required"),
-          {{QStringLiteral("value"), QStringLiteral("string"), false},
-           {QStringLiteral("label"), QStringLiteral("string"), false},
-           {QStringLiteral("index"), QStringLiteral("int"), false}}}},
-        {QStringLiteral("browser_set_value"),
-         {QStringLiteral("setValue"),
-          QStringLiteral("required"),
-          {{QStringLiteral("value"), QStringLiteral("string"), false},
-           {QStringLiteral("checked"), QStringLiteral("bool"), false}}}},
-        {QStringLiteral("browser_media"),
-         {QStringLiteral("media"),
-          QStringLiteral("required"),
-          {{QStringLiteral("action"), QStringLiteral("string"), true},
-           {QStringLiteral("value"), QStringLiteral("string"), false}}}},
+        {
+            QStringLiteral("browser_select"),
+            {
+                .m_cmd = QStringLiteral("select"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("value"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("label"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("index"), QStringLiteral("int")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_set_value"),
+            {
+                .m_cmd = QStringLiteral("setValue"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("value"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("checked"), QStringLiteral("bool")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_media"),
+            {
+                .m_cmd = QStringLiteral("media"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("action"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("value"), QStringLiteral("string")),
+                    },
+            },
+        },
+    };
+}
+
+// Commands that carry the caller's files or clipboard into the page.
+QHash<QString, CmdSpec> deliveryCommandSpecs() {
+    return {
         // The paths stay on this side: the app reads the files and sends their
         // bytes, so the command that reaches the extension names an element (or
         // none) and the files delivered for it, never a location on the user's
@@ -557,26 +606,10 @@ QHash<QString, CmdSpec> formCommandSpecs() {
                 .m_ref_mode = QStringLiteral("optional"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("action"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = true,
-                        },
-                        {
-                            .m_key = QStringLiteral("text"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("html"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("plain"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
+                        requiredArg(QStringLiteral("action"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("text"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("html"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("plain"), QStringLiteral("bool")),
                     },
             },
         },
@@ -586,10 +619,22 @@ QHash<QString, CmdSpec> formCommandSpecs() {
 // History and read/screenshot command specs.
 QHash<QString, CmdSpec> pageCommandSpecs() {
     return {
-        {QStringLiteral("browser_back"), {QStringLiteral("back"), QStringLiteral("none"), {}}},
-        {QStringLiteral("browser_forward"),
-         {QStringLiteral("forward"), QStringLiteral("none"), {}}},
-        {QStringLiteral("browser_reload"), {QStringLiteral("reload"), QStringLiteral("none"), {}}},
+        {
+            QStringLiteral("browser_back"),
+            {.m_cmd = QStringLiteral("back"), .m_ref_mode = QStringLiteral("none"), .m_args = {}},
+        },
+        {
+            QStringLiteral("browser_forward"),
+            {
+                .m_cmd = QStringLiteral("forward"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {},
+            },
+        },
+        {
+            QStringLiteral("browser_reload"),
+            {.m_cmd = QStringLiteral("reload"), .m_ref_mode = QStringLiteral("none"), .m_args = {}},
+        },
         {
             QStringLiteral("browser_read"),
             {
@@ -597,27 +642,11 @@ QHash<QString, CmdSpec> pageCommandSpecs() {
                 .m_ref_mode = QStringLiteral("optional"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("format"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("offset"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("max_chars"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {QStringLiteral("selector"), QStringLiteral("string"), false},
-                        {
-                            .m_key = QStringLiteral("mode"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("format"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("offset"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("max_chars"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("selector"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("mode"), QStringLiteral("string")),
                     },
             },
         },
@@ -634,41 +663,14 @@ QHash<QString, CmdSpec> screenshotCommandSpecs() {
                 .m_ref_mode = QStringLiteral("optional"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("full_page"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("include_control_overlay"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("purpose"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("x"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("y"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("width"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("height"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("full_page"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("include_control_overlay"),
+                                    QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("purpose"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("x"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("y"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("width"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("height"), QStringLiteral("int")),
                     },
             },
         },
@@ -678,7 +680,14 @@ QHash<QString, CmdSpec> screenshotCommandSpecs() {
 // Tab listing and console/network command specs.
 QHash<QString, CmdSpec> logCommandSpecs() {
     return {
-        {QStringLiteral("browser_tabs"), {QStringLiteral("listTabs"), QStringLiteral("none"), {}}},
+        {
+            QStringLiteral("browser_tabs"),
+            {
+                .m_cmd = QStringLiteral("listTabs"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {},
+            },
+        },
         {
             QStringLiteral("browser_console"),
             {
@@ -686,21 +695,9 @@ QHash<QString, CmdSpec> logCommandSpecs() {
                 .m_ref_mode = QStringLiteral("none"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("level"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("limit"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("clear"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("level"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("limit"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("clear"), QStringLiteral("bool")),
                     },
             },
         },
@@ -711,21 +708,9 @@ QHash<QString, CmdSpec> logCommandSpecs() {
                 .m_ref_mode = QStringLiteral("none"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("failed_only"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("limit"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("clear"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("failed_only"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("limit"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("clear"), QStringLiteral("bool")),
                     },
             },
         },
@@ -737,14 +722,22 @@ QHash<QString, CmdSpec> tabCommandSpecs() {
     return {
         // index is optional only because tab_id is the other way to name the
         // tab; exactly one of the two is enforced in applyToolExtras.
-        {QStringLiteral("browser_select_tab"),
-         {QStringLiteral("selectTab"),
-          QStringLiteral("none"),
-          {{QStringLiteral("index"), QStringLiteral("int"), false}}}},
-        {QStringLiteral("browser_new_tab"),
-         {QStringLiteral("newTab"),
-          QStringLiteral("none"),
-          {{QStringLiteral("url"), QStringLiteral("string"), false}}}},
+        {
+            QStringLiteral("browser_select_tab"),
+            {
+                .m_cmd = QStringLiteral("selectTab"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {optionalArg(QStringLiteral("index"), QStringLiteral("int"))},
+            },
+        },
+        {
+            QStringLiteral("browser_new_tab"),
+            {
+                .m_cmd = QStringLiteral("newTab"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {optionalArg(QStringLiteral("url"), QStringLiteral("string"))},
+            },
+        },
         {
             QStringLiteral("browser_close_tab"),
             {
@@ -752,24 +745,31 @@ QHash<QString, CmdSpec> tabCommandSpecs() {
                 .m_ref_mode = QStringLiteral("none"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("index"),
-                            .m_type = QStringLiteral("int"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("index"), QStringLiteral("int")),
                     },
             },
         },
-        {QStringLiteral("browser_group_tabs"),
-         {QStringLiteral("groupTabs"),
-          QStringLiteral("none"),
-          {{QStringLiteral("tab_indices"), QStringLiteral("string"), false},
-           {QStringLiteral("title"), QStringLiteral("string"), false},
-           {QStringLiteral("color"), QStringLiteral("string"), false}}}},
-        {QStringLiteral("browser_ungroup_tabs"),
-         {QStringLiteral("ungroupTabs"),
-          QStringLiteral("none"),
-          {{QStringLiteral("tab_indices"), QStringLiteral("string"), false}}}},
+        {
+            QStringLiteral("browser_group_tabs"),
+            {
+                .m_cmd = QStringLiteral("groupTabs"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("tab_indices"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("title"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("color"), QStringLiteral("string")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_ungroup_tabs"),
+            {
+                .m_cmd = QStringLiteral("ungroupTabs"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {optionalArg(QStringLiteral("tab_indices"), QStringLiteral("string"))},
+            },
+        },
         // Ending a task. Its tab_id is not in this list: it is added the way
         // every tab-scoped tool's is (acceptsTabId), so it is validated by the
         // same rule, but release is not tab-scoped -- without one it lets go of
@@ -781,11 +781,7 @@ QHash<QString, CmdSpec> tabCommandSpecs() {
                 .m_ref_mode = QStringLiteral("none"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("keep_open"),
-                            .m_type = QStringLiteral("bool"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("keep_open"), QStringLiteral("bool")),
                     },
             },
         },
@@ -804,43 +800,77 @@ QHash<QString, CmdSpec> pageAndTabCommandSpecs() {
 // Read-only inspection + robustness command specs (no page mutation).
 QHash<QString, CmdSpec> inspectionCommandSpecs() {
     return {
-        {QStringLiteral("browser_wait_for"),
-         {QStringLiteral("waitFor"),
-          QStringLiteral("none"),
-          {{
-               .m_key = QStringLiteral("text"),
-               .m_type = QStringLiteral("string"),
-               .m_required = false,
-           },
-           {QStringLiteral("url_contains"), QStringLiteral("string"), false},
-           {
-               .m_key = QStringLiteral("selector"),
-               .m_type = QStringLiteral("string"),
-               .m_required = false,
-           },
-           {QStringLiteral("network_idle"), QStringLiteral("bool"), false},
-           {QStringLiteral("idle_ms"), QStringLiteral("int"), false},
-           {QStringLiteral("absent"), QStringLiteral("bool"), false},
-           {QStringLiteral("timeout_ms"), QStringLiteral("int"), false}}}},
-        {QStringLiteral("browser_get_value"),
-         {QStringLiteral("getValue"), QStringLiteral("required"), {}}},
-        {QStringLiteral("browser_get_attribute"),
-         {QStringLiteral("getAttribute"),
-          QStringLiteral("required"),
-          {{QStringLiteral("name"), QStringLiteral("string"), false}}}},
-        {QStringLiteral("browser_box"), {QStringLiteral("box"), QStringLiteral("required"), {}}},
-        {QStringLiteral("browser_focus"),
-         {QStringLiteral("focus"), QStringLiteral("required"), {}}},
-        {QStringLiteral("browser_reveal"),
-         {QStringLiteral("reveal"), QStringLiteral("required"), {}}},
+        {
+            QStringLiteral("browser_wait_for"),
+            {
+                .m_cmd = QStringLiteral("waitFor"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("text"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("url_contains"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("selector"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("network_idle"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("idle_ms"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("absent"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("timeout_ms"), QStringLiteral("int")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_get_value"),
+            {
+                .m_cmd = QStringLiteral("getValue"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args = {},
+            },
+        },
+        {
+            QStringLiteral("browser_get_attribute"),
+            {
+                .m_cmd = QStringLiteral("getAttribute"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args = {optionalArg(QStringLiteral("name"), QStringLiteral("string"))},
+            },
+        },
+        {
+            QStringLiteral("browser_box"),
+            {
+                .m_cmd = QStringLiteral("box"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args = {},
+            },
+        },
+        {
+            QStringLiteral("browser_focus"),
+            {
+                .m_cmd = QStringLiteral("focus"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args = {},
+            },
+        },
+        {
+            QStringLiteral("browser_reveal"),
+            {
+                .m_cmd = QStringLiteral("reveal"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args = {},
+            },
+        },
     };
 }
 
 // Advanced (gated) input command specs.
 QHash<QString, CmdSpec> advancedInputCommandSpecs() {
     return {
-        {QStringLiteral("browser_js_click"),
-         {QStringLiteral("jsClick"), QStringLiteral("required"), {}}},
+        {
+            QStringLiteral("browser_js_click"),
+            {
+                .m_cmd = QStringLiteral("jsClick"),
+                .m_ref_mode = QStringLiteral("required"),
+                .m_args = {},
+            },
+        },
     };
 }
 
@@ -848,29 +878,40 @@ QHash<QString, CmdSpec> advancedInputCommandSpecs() {
 // the PAGE.
 QHash<QString, CmdSpec> renderingCommandSpecs() {
     return {
-        {QStringLiteral("browser_emulate"),
-         {QStringLiteral("emulate"),
-          QStringLiteral("none"),
-          {{QStringLiteral("width"), QStringLiteral("int"), false},
-           {QStringLiteral("height"), QStringLiteral("int"), false},
-           {
-               .m_key = QStringLiteral("device_scale_factor"),
-               .m_type = QStringLiteral("number"),
-               .m_required = false,
-           },
-           {QStringLiteral("mobile"), QStringLiteral("bool"), false},
-           {QStringLiteral("user_agent"), QStringLiteral("string"), false},
-           {QStringLiteral("touch"), QStringLiteral("bool"), false},
-           {QStringLiteral("reset"), QStringLiteral("bool"), false}}}},
-        {QStringLiteral("browser_print"),
-         {QStringLiteral("print"),
-          QStringLiteral("none"),
-          {{QStringLiteral("landscape"), QStringLiteral("bool"), false},
-           {QStringLiteral("scale"), QStringLiteral("number"), false},
-           {QStringLiteral("paper_width"), QStringLiteral("number"), false},
-           {QStringLiteral("paper_height"), QStringLiteral("number"), false},
-           {QStringLiteral("print_background"), QStringLiteral("bool"), false},
-           {QStringLiteral("page_ranges"), QStringLiteral("string"), false}}}},
+        {
+            QStringLiteral("browser_emulate"),
+            {
+                .m_cmd = QStringLiteral("emulate"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("width"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("height"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("device_scale_factor"),
+                                    QStringLiteral("number")),
+                        optionalArg(QStringLiteral("mobile"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("user_agent"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("touch"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("reset"), QStringLiteral("bool")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_print"),
+            {
+                .m_cmd = QStringLiteral("print"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("landscape"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("scale"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("paper_width"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("paper_height"), QStringLiteral("number")),
+                        optionalArg(QStringLiteral("print_background"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("page_ranges"), QStringLiteral("string")),
+                    },
+            },
+        },
     };
 }
 
@@ -890,43 +931,77 @@ QHash<QString, CmdSpec> infraCommandSpecs() {
                 .m_args = {},
             },
         },
-        {QStringLiteral("browser_permission"),
-         {QStringLiteral("permission"),
-          QStringLiteral("none"),
-          {{QStringLiteral("name"), QStringLiteral("string"), true},
-           {QStringLiteral("setting"), QStringLiteral("string"), true},
-           {QStringLiteral("origin"), QStringLiteral("string"), false}}}},
-        {QStringLiteral("browser_storage"),
-         {QStringLiteral("storage"),
-          QStringLiteral("none"),
-          {{QStringLiteral("action"), QStringLiteral("string"), true},
-           {QStringLiteral("area"), QStringLiteral("string"), false},
-           {QStringLiteral("key"), QStringLiteral("string"), false},
-           {QStringLiteral("value"), QStringLiteral("string"), false},
-           // The origin the caller BELIEVES it is acting on. Storage is
-           // per-origin, and the op targets whatever tab is active when it lands
-           // -- a focus change between plan and execution silently retargets it
-           // at another site. Declaring the expectation lets the extension refuse
-           // instead of reading the wrong origin's storage.
-           {QStringLiteral("expect_origin"), QStringLiteral("string"), false}}}},
-        {QStringLiteral("browser_cookies"),
-         {QStringLiteral("cookies"),
-          QStringLiteral("none"),
-          {{QStringLiteral("action"), QStringLiteral("string"), true},
-           {QStringLiteral("url"), QStringLiteral("string"), false},
-           {QStringLiteral("name"), QStringLiteral("string"), false},
-           {QStringLiteral("value"), QStringLiteral("string"), false},
-           {QStringLiteral("path"), QStringLiteral("string"), false},
-           {QStringLiteral("secure"), QStringLiteral("bool"), false},
-           {QStringLiteral("http_only"), QStringLiteral("bool"), false},
-           {QStringLiteral("same_site"), QStringLiteral("string"), false},
-           {QStringLiteral("expires_days"), QStringLiteral("number"), false}}}},
-        {QStringLiteral("browser_download"),
-         {QStringLiteral("download"),
-          QStringLiteral("none"),
-          {{QStringLiteral("url"), QStringLiteral("string"), true},
-           {QStringLiteral("filename"), QStringLiteral("string"), false},
-           {QStringLiteral("timeout_ms"), QStringLiteral("int"), false}}}},
+        {
+            QStringLiteral("browser_permission"),
+            {
+                .m_cmd = QStringLiteral("permission"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("name"), QStringLiteral("string")),
+                        requiredArg(QStringLiteral("setting"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("origin"), QStringLiteral("string")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_storage"),
+            {
+                .m_cmd = QStringLiteral("storage"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("action"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("area"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("key"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("value"), QStringLiteral("string")),
+                        // The origin the caller BELIEVES it is acting on. Storage is
+                        // per-origin, and the op targets whatever tab is active when it lands
+                        // -- a focus change between plan and execution silently retargets it
+                        // at another site. Declaring the expectation lets the extension refuse
+                        // instead of reading the wrong origin's storage.
+                        optionalArg(QStringLiteral("expect_origin"), QStringLiteral("string")),
+                    },
+            },
+        },
+    };
+}
+
+// Cookies and downloads: the other commands that act on the active tab's origin.
+QHash<QString, CmdSpec> cookieAndDownloadCommandSpecs() {
+    return {
+        {
+            QStringLiteral("browser_cookies"),
+            {
+                .m_cmd = QStringLiteral("cookies"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("action"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("url"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("name"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("value"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("path"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("secure"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("http_only"), QStringLiteral("bool")),
+                        optionalArg(QStringLiteral("same_site"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("expires_days"), QStringLiteral("number")),
+                    },
+            },
+        },
+        {
+            QStringLiteral("browser_download"),
+            {
+                .m_cmd = QStringLiteral("download"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("url"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("filename"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("timeout_ms"), QStringLiteral("int")),
+                    },
+            },
+        },
     };
 }
 
@@ -940,16 +1015,8 @@ QHash<QString, CmdSpec> recordingCommandSpecs() {
                 .m_ref_mode = QStringLiteral("none"),
                 .m_args =
                     {
-                        {
-                            .m_key = QStringLiteral("filename"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
-                        {
-                            .m_key = QStringLiteral("resolution"),
-                            .m_type = QStringLiteral("string"),
-                            .m_required = false,
-                        },
+                        optionalArg(QStringLiteral("filename"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("resolution"), QStringLiteral("string")),
                     },
             },
         },
@@ -961,36 +1028,52 @@ QHash<QString, CmdSpec> recordingCommandSpecs() {
                 .m_args = {},
             },
         },
-        {QStringLiteral("browser_http_auth"),
-         {QStringLiteral("httpAuth"),
-          QStringLiteral("none"),
-          {{QStringLiteral("username"), QStringLiteral("string"), false},
-           {QStringLiteral("password"), QStringLiteral("string"), false},
-           {QStringLiteral("clear"), QStringLiteral("bool"), false},
-           // Credentials are armed against whichever tab is active at execution
-           // time. A popup or focus change between the operator's decision and
-           // this call would arm them for an attacker's origin, and the later
-           // same-origin check would then validate against that wrong origin.
-           // Naming the intended origin is what makes the arming refusable.
-           {QStringLiteral("origin"), QStringLiteral("string"), false}}}},
+        {
+            QStringLiteral("browser_http_auth"),
+            {
+                .m_cmd = QStringLiteral("httpAuth"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        optionalArg(QStringLiteral("username"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("password"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("clear"), QStringLiteral("bool")),
+                        // Credentials are armed against whichever tab is active at execution
+                        // time. A popup or focus change between the operator's decision and
+                        // this call would arm them for an attacker's origin, and the later
+                        // same-origin check would then validate against that wrong origin.
+                        // Naming the intended origin is what makes the arming refusable.
+                        optionalArg(QStringLiteral("origin"), QStringLiteral("string")),
+                    },
+            },
+        },
     };
 }
 
 // Browser-window (chrome.windows) command specs.
 QHash<QString, CmdSpec> windowCommandSpecs() {
     return {
-        {QStringLiteral("browser_windows"),
-         {QStringLiteral("listWindows"), QStringLiteral("none"), {}}},
-        {QStringLiteral("browser_window"),
-         {QStringLiteral("window"),
-          QStringLiteral("none"),
-          {{
-               .m_key = QStringLiteral("action"),
-               .m_type = QStringLiteral("string"),
-               .m_required = true,
-           },
-           {QStringLiteral("window_id"), QStringLiteral("int"), false},
-           {QStringLiteral("url"), QStringLiteral("string"), false}}}},
+        {
+            QStringLiteral("browser_windows"),
+            {
+                .m_cmd = QStringLiteral("listWindows"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args = {},
+            },
+        },
+        {
+            QStringLiteral("browser_window"),
+            {
+                .m_cmd = QStringLiteral("window"),
+                .m_ref_mode = QStringLiteral("none"),
+                .m_args =
+                    {
+                        requiredArg(QStringLiteral("action"), QStringLiteral("string")),
+                        optionalArg(QStringLiteral("window_id"), QStringLiteral("int")),
+                        optionalArg(QStringLiteral("url"), QStringLiteral("string")),
+                    },
+            },
+        },
     };
 }
 
@@ -998,12 +1081,14 @@ const QHash<QString, CmdSpec>& commandSpecs() {
     static const QHash<QString, CmdSpec> kSpecs = [] {
         QHash<QString, CmdSpec> merged = interactionCommandSpecs();
         merged.insert(formCommandSpecs());
+        merged.insert(deliveryCommandSpecs());
         merged.insert(pageAndTabCommandSpecs());
         merged.insert(inspectionCommandSpecs());
         merged.insert(advancedInputCommandSpecs());
         merged.insert(windowCommandSpecs());
         merged.insert(renderingCommandSpecs());
         merged.insert(infraCommandSpecs());
+        merged.insert(cookieAndDownloadCommandSpecs());
         merged.insert(recordingCommandSpecs());
         return merged;
     }();
@@ -1102,7 +1187,7 @@ constexpr qsizetype kMaxFormTotalChars = qsizetype{256} * 1024;
 // without bindings) and adds nothing. Empty on success.
 QString bindRefTab(const QString& ref, const QJsonObject& entry, QJsonObject& command) {
     if (!entry.contains(QStringLiteral("tabId"))) {
-        return QString();
+        return {};
     }
     qint64 ref_tab = 0;
     if (!tabIdFromJson(entry.value(QStringLiteral("tabId")), &ref_tab)) {
@@ -1114,7 +1199,7 @@ QString bindRefTab(const QString& ref, const QJsonObject& entry, QJsonObject& co
     const QJsonValue asked = command.value(QStringLiteral("tab_id"));
     if (asked.isUndefined()) {
         command.insert(QStringLiteral("tab_id"), ref_tab);
-        return QString();
+        return {};
     }
     if (asked.toInteger() != ref_tab) {
         return QStringLiteral(
@@ -1126,7 +1211,7 @@ QString bindRefTab(const QString& ref, const QJsonObject& entry, QJsonObject& co
             .arg(ref_tab)
             .arg(asked.toInteger());
     }
-    return QString();
+    return {};
 }
 
 // Resolve an optional/required `ref` argument to a backendNodeId via the
@@ -1159,7 +1244,7 @@ QString resolveRef(const QJsonObject& args,
         return unbound;
     }
     command.insert(QStringLiteral("backendNodeId"), entry.value(QStringLiteral("backendNodeId")));
-    return QString();
+    return {};
 }
 
 // A JSON number is a valid "int" argument only if it is integral and within
@@ -1203,7 +1288,7 @@ QString buttonSemanticError(const QJsonValue& value) {
         button != QLatin1String("middle")) {
         return QStringLiteral("button must be left, right, or middle");
     }
-    return QString();
+    return {};
 }
 
 // click_count: the extension's clickCountOf accepts only 1, 2, or 3. Empty on
@@ -1215,7 +1300,7 @@ QString clickCountSemanticError(const QJsonValue& value) {
     if (count < kMinClickCount || count > kMaxClickCount) {
         return QStringLiteral("click_count must be 1, 2, or 3");
     }
-    return QString();
+    return {};
 }
 
 // direction: trimmed and lower-cased the same way the extension's
@@ -1225,7 +1310,7 @@ QString directionSemanticError(const QJsonValue& value) {
     if (direction != QLatin1String("up") && direction != QLatin1String("down")) {
         return QStringLiteral("direction must be \"up\" or \"down\"");
     }
-    return QString();
+    return {};
 }
 
 // Enum/range constraints for the small set of fields whose legal values the
@@ -1301,7 +1386,7 @@ QString argSemanticError(const QString& key, const QJsonValue& value) {
     if (key == QLatin1String("purpose")) {
         return purposeSemanticError(value);
     }
-    return QString();
+    return {};
 }
 
 QString copyArg(const QJsonObject& args, const ArgSpec& spec, QJsonObject& command) {
@@ -1326,11 +1411,11 @@ QString copyArg(const QJsonObject& args, const ArgSpec& spec, QJsonObject& comma
     } else {
         command.insert(spec.m_key, value.toString());
     }
-    return QString();
+    return {};
 }
 
 ExtensionCommand fail(const QString& reason) {
-    return {QJsonObject{}, false, reason};
+    return {.command = QJsonObject{}, .ok = false, .error = reason};
 }
 
 // browser_drag's second ref endpoint (to_ref). A wrong-typed to_ref is rejected
@@ -1345,7 +1430,7 @@ QString applyDragExtra(const QJsonObject& arguments,
     }
     const QString to_ref = to_ref_value.toString();
     if (to_ref.isEmpty()) {
-        return QString();
+        return {};
     }
     if (!ref_index.contains(to_ref)) {
         return QStringLiteral("Unknown element ref '%1'; call browser_snapshot to refresh")
@@ -1378,7 +1463,7 @@ QString applyDragExtra(const QJsonObject& arguments,
     }
     command.insert(QStringLiteral("to_backendNodeId"),
                    to_entry.value(QStringLiteral("backendNodeId")));
-    return QString();
+    return {};
 }
 
 // The tools that take an `agent` name: the two that make a tab this session's,
@@ -1423,7 +1508,7 @@ bool agentNameCharIsPrintable(char32_t point) {
 // the command trimmed. Empty on success.
 QString applyAgentName(const QJsonObject& arguments, QJsonObject& command) {
     if (!arguments.contains(QStringLiteral("agent"))) {
-        return QString();
+        return {};
     }
     const QJsonValue value = arguments.value(QStringLiteral("agent"));
     if (!value.isString()) {
@@ -1452,7 +1537,7 @@ QString applyAgentName(const QJsonObject& arguments, QJsonObject& command) {
             .arg(kMaxAgentNameChars);
     }
     command.insert(QStringLiteral("agent"), name);
-    return QString();
+    return {};
 }
 
 // A profile named by a call: a string of printable characters, 1 to 254 of
@@ -1461,7 +1546,7 @@ QString applyAgentName(const QJsonObject& arguments, QJsonObject& command) {
 // success.
 QString checkProfileArg(const QJsonObject& arguments) {
     if (!arguments.contains(QStringLiteral("profile"))) {
-        return QString();
+        return {};
     }
     const QJsonValue value = arguments.value(QStringLiteral("profile"));
     if (!value.isString()) {
@@ -1978,13 +2063,17 @@ QString rejectUnknownArgs(const QString& tool, const CmdSpec& spec, const QJsonO
 // -- Catalog -----------------------------------------------------------------
 
 QJsonObject stringProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject typedProperty(const QString& type, const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), type},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), type},
+        {QStringLiteral("description"), description},
+    };
 }
 
 // An integer property with its bounds advertised, so a client that validates
@@ -2099,27 +2188,41 @@ QJsonArray withActionSnapshotArguments(const QJsonArray& tools,
 }
 
 QJsonObject toolSchema(const QJsonObject& properties, const QJsonArray& required) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), required},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), required},
+        {QStringLiteral("additionalProperties"), false},
+    };
+}
+
+/// The schema of a tool that takes one element ref and nothing else.
+QJsonObject refOnlySchema(const QString& description) {
+    return toolSchema(QJsonObject{{QStringLiteral("ref"), stringProperty(description)}},
+                      QJsonArray{QStringLiteral("ref")});
 }
 
 QJsonObject toolEntry(const QString& name, const QString& description, const QJsonObject& schema) {
-    return QJsonObject{{QStringLiteral("name"), name},
-                       {QStringLiteral("description"), description},
-                       {QStringLiteral("inputSchema"), schema}};
+    return QJsonObject{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("description"), description},
+        {QStringLiteral("inputSchema"), schema},
+    };
 }
 
 void appendNavigateTool(QJsonArray& tools) {
-    tools.append(
-        toolEntry(QStringLiteral("browser_navigate"),
-                  QStringLiteral("Navigate the active tab to an http(s) URL (a bare host "
-                                 "is read as https; javascript:, data: and file: URLs are "
-                                 "refused)."),
-                  toolSchema(QJsonObject{{QStringLiteral("url"),
-                                          stringProperty(QStringLiteral("Absolute URL to open."))}},
-                             QJsonArray{QStringLiteral("url")})));
+    tools.append(toolEntry(QStringLiteral("browser_navigate"),
+                           QStringLiteral("Navigate the active tab to an http(s) URL (a bare host "
+                                          "is read as https; javascript:, data: and file: URLs are "
+                                          "refused)."),
+                           toolSchema(
+                               QJsonObject{
+                                   {
+                                       QStringLiteral("url"),
+                                       stringProperty(QStringLiteral("Absolute URL to open.")),
+                                   },
+                               },
+                               QJsonArray{QStringLiteral("url")})));
 }
 
 void appendSnapshotTool(QJsonArray& tools) {
@@ -2354,44 +2457,68 @@ void appendClickTool(QJsonArray& tools) {
                        "multi/range "
                        "select."),
         toolSchema(
-            QJsonObject{{QStringLiteral("ref"),
-                         stringProperty(QStringLiteral("Element ref, e.g. \"e5\"."))},
-                        {QStringLiteral("button"),
-                         stringProperty(QStringLiteral("left | right | middle (optional)."))},
-                        {QStringLiteral("click_count"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("1, 2, or 3 (optional)."))},
-                        {QStringLiteral("modifiers"),
-                         stringProperty(QStringLiteral("e.g. \"Control\", \"Shift\" "
-                                                       "(optional)."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(QStringLiteral("Element ref, e.g. \"e5\".")),
+                },
+                {
+                    QStringLiteral("button"),
+                    stringProperty(QStringLiteral("left | right | middle (optional).")),
+                },
+                {
+                    QStringLiteral("click_count"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("1, 2, or 3 (optional).")),
+                },
+                {
+                    QStringLiteral("modifiers"),
+                    stringProperty(QStringLiteral("e.g. \"Control\", \"Shift\" "
+                                                  "(optional).")),
+                },
+            },
             QJsonArray{QStringLiteral("ref")})));
 }
 
 void appendTypeTool(QJsonArray& tools) {
-    tools.append(toolEntry(
-        QStringLiteral("browser_type"),
-        QStringLiteral("Type text into the element with [ref] from the latest "
-                       "snapshot. Set submit "
-                       "to press Enter afterward."),
-        toolSchema(QJsonObject{{QStringLiteral("text"),
-                                stringProperty(QStringLiteral("Text to type."))},
-                               {QStringLiteral("ref"),
-                                stringProperty(QStringLiteral("Target element ref, e.g. \"e5\"."))},
-                               {QStringLiteral("submit"),
-                                typedProperty(QStringLiteral("boolean"),
-                                              QStringLiteral("Press Enter after typing."))}},
-                   QJsonArray{QStringLiteral("text"), QStringLiteral("ref")})));
+    tools.append(
+        toolEntry(QStringLiteral("browser_type"),
+                  QStringLiteral("Type text into the element with [ref] from the latest "
+                                 "snapshot. Set submit "
+                                 "to press Enter afterward."),
+                  toolSchema(
+                      QJsonObject{
+                          {
+                              QStringLiteral("text"),
+                              stringProperty(QStringLiteral("Text to type.")),
+                          },
+                          {
+                              QStringLiteral("ref"),
+                              stringProperty(QStringLiteral("Target element ref, e.g. \"e5\".")),
+                          },
+                          {
+                              QStringLiteral("submit"),
+                              typedProperty(QStringLiteral("boolean"),
+                                            QStringLiteral("Press Enter after typing.")),
+                          },
+                      },
+                      QJsonArray{QStringLiteral("text"), QStringLiteral("ref")})));
 }
 
 void appendPressKeyTool(QJsonArray& tools) {
-    tools.append(toolEntry(
-        QStringLiteral("browser_press_key"),
-        QStringLiteral("Press a key or chord, e.g. \"Enter\", \"Escape\", \"Shift+Tab\". "
-                       "A chord means what it means on the browser's platform: select all "
-                       "is \"Meta+A\" on macOS and \"Control+A\" on Windows and Linux."),
-        toolSchema(QJsonObject{{QStringLiteral("keys"),
-                                stringProperty(QStringLiteral("Key or chord to press."))}},
-                   QJsonArray{QStringLiteral("keys")})));
+    tools.append(toolEntry(QStringLiteral("browser_press_key"),
+                           QStringLiteral(
+                               "Press a key or chord, e.g. \"Enter\", \"Escape\", \"Shift+Tab\". "
+                               "A chord means what it means on the browser's platform: select all "
+                               "is \"Meta+A\" on macOS and \"Control+A\" on Windows and Linux."),
+                           toolSchema(
+                               QJsonObject{
+                                   {
+                                       QStringLiteral("keys"),
+                                       stringProperty(QStringLiteral("Key or chord to press.")),
+                                   },
+                               },
+                               QJsonArray{QStringLiteral("keys")})));
 }
 
 void appendScrollTool(QJsonArray& tools) {
@@ -2405,35 +2532,47 @@ void appendScrollTool(QJsonArray& tools) {
                        "is an edge already reached; scrolled 0 with room left means the "
                        "wheel never reached the scroller."),
         toolSchema(
-            QJsonObject{{
-                            QStringLiteral("ref"),
-                            stringProperty(QStringLiteral("Element ref to scroll (optional).")),
-                        },
-                        {QStringLiteral("direction"),
-                         stringProperty(QStringLiteral("\"up\" or \"down\"."))},
-                        {QStringLiteral("amount"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("Pixels to scroll."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(QStringLiteral("Element ref to scroll (optional).")),
+                },
+                {
+                    QStringLiteral("direction"),
+                    stringProperty(QStringLiteral("\"up\" or \"down\".")),
+                },
+                {
+                    QStringLiteral("amount"),
+                    typedProperty(QStringLiteral("integer"), QStringLiteral("Pixels to scroll.")),
+                },
+            },
             {})));
 }
 
 void appendDialogTool(QJsonArray& tools) {
-    tools.append(toolEntry(
-        QStringLiteral("browser_dialog"),
-        QStringLiteral("Set how the NEXT JavaScript dialog is answered "
-                       "and report the last one. "
-                       "Dialogs are auto-answered (alert/beforeunload "
-                       "accepted, confirm/prompt "
-                       "dismissed); call this with action \"accept\" "
-                       "just before the step that "
-                       "opens a confirm/prompt you want to accept."),
-        toolSchema(QJsonObject{{QStringLiteral("action"),
-                                stringProperty(QStringLiteral("\"accept\" or \"dismiss\" "
-                                                              "(default) for the next dialog."))},
-                               {QStringLiteral("text"),
-                                stringProperty(QStringLiteral("Text for an accepted prompt() "
-                                                              "dialog (optional)."))}},
-                   {})));
+    tools.append(
+        toolEntry(QStringLiteral("browser_dialog"),
+                  QStringLiteral("Set how the NEXT JavaScript dialog is answered "
+                                 "and report the last one. "
+                                 "Dialogs are auto-answered (alert/beforeunload "
+                                 "accepted, confirm/prompt "
+                                 "dismissed); call this with action \"accept\" "
+                                 "just before the step that "
+                                 "opens a confirm/prompt you want to accept."),
+                  toolSchema(
+                      QJsonObject{
+                          {
+                              QStringLiteral("action"),
+                              stringProperty(QStringLiteral("\"accept\" or \"dismiss\" "
+                                                            "(default) for the next dialog.")),
+                          },
+                          {
+                              QStringLiteral("text"),
+                              stringProperty(QStringLiteral("Text for an accepted prompt() "
+                                                            "dialog (optional).")),
+                          },
+                      },
+                      {})));
 }
 
 void appendActionTools(QJsonArray& tools) {
@@ -2445,30 +2584,42 @@ void appendActionTools(QJsonArray& tools) {
 }
 
 void appendClickAtTool(QJsonArray& tools) {
-    tools.append(toolEntry(
-        QStringLiteral("browser_click_at"),
-        QStringLiteral("Click at pixel coordinates read from the most recent "
-                       "browser_screenshot "
-                       "(x,y in that image's pixels). Use this only for targets "
-                       "with no [ref] "
-                       "(canvas, image maps); prefer browser_click by ref "
-                       "otherwise. Supports "
-                       "button, click_count, and modifiers like browser_click."),
-        toolSchema(
-            QJsonObject{{QStringLiteral("x"),
-                         typedProperty(QStringLiteral("number"),
-                                       QStringLiteral("X in screenshot pixels."))},
-                        {QStringLiteral("y"),
-                         typedProperty(QStringLiteral("number"),
-                                       QStringLiteral("Y in screenshot pixels."))},
-                        {QStringLiteral("button"),
-                         stringProperty(QStringLiteral("left | right | middle (optional)."))},
-                        {QStringLiteral("click_count"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("1, 2, or 3 (optional)."))},
-                        {QStringLiteral("modifiers"),
-                         stringProperty(QStringLiteral("e.g. \"Control+Shift\" (optional)."))}},
-            QJsonArray{QStringLiteral("x"), QStringLiteral("y")})));
+    tools.append(
+        toolEntry(QStringLiteral("browser_click_at"),
+                  QStringLiteral("Click at pixel coordinates read from the most recent "
+                                 "browser_screenshot "
+                                 "(x,y in that image's pixels). Use this only for targets "
+                                 "with no [ref] "
+                                 "(canvas, image maps); prefer browser_click by ref "
+                                 "otherwise. Supports "
+                                 "button, click_count, and modifiers like browser_click."),
+                  toolSchema(
+                      QJsonObject{
+                          {
+                              QStringLiteral("x"),
+                              typedProperty(QStringLiteral("number"),
+                                            QStringLiteral("X in screenshot pixels.")),
+                          },
+                          {
+                              QStringLiteral("y"),
+                              typedProperty(QStringLiteral("number"),
+                                            QStringLiteral("Y in screenshot pixels.")),
+                          },
+                          {
+                              QStringLiteral("button"),
+                              stringProperty(QStringLiteral("left | right | middle (optional).")),
+                          },
+                          {
+                              QStringLiteral("click_count"),
+                              typedProperty(QStringLiteral("integer"),
+                                            QStringLiteral("1, 2, or 3 (optional).")),
+                          },
+                          {
+                              QStringLiteral("modifiers"),
+                              stringProperty(QStringLiteral("e.g. \"Control+Shift\" (optional).")),
+                          },
+                      },
+                      QJsonArray{QStringLiteral("x"), QStringLiteral("y")})));
 }
 
 void appendHoverTool(QJsonArray& tools) {
@@ -2483,8 +2634,10 @@ void appendHoverTool(QJsonArray& tools) {
                        "browser_click_at takes them. Give a ref or x/y, never both."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("ref"),
-                 stringProperty(QStringLiteral("Element ref to hover, e.g. \"e5\"."))},
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(QStringLiteral("Element ref to hover, e.g. \"e5\".")),
+                },
                 {
                     QStringLiteral("x"),
                     typedProperty(QStringLiteral("number"),
@@ -2495,9 +2648,12 @@ void appendHoverTool(QJsonArray& tools) {
                     typedProperty(QStringLiteral("number"),
                                   QStringLiteral("Screenshot y, for an element with no ref.")),
                 },
-                {QStringLiteral("duration_ms"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral("Dwell time in ms (optional)."))}},
+                {
+                    QStringLiteral("duration_ms"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Dwell time in ms (optional).")),
+                },
+            },
             QJsonArray{QStringLiteral("ref")})));
 }
 
@@ -2513,10 +2669,15 @@ void appendDragTool(QJsonArray& tools) {
                        "hold_ms pauses after press for long-press pickup."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("ref"),
-                 stringProperty(QStringLiteral("Source element ref (optional if from_x/from_y)."))},
-                {QStringLiteral("to_ref"),
-                 stringProperty(QStringLiteral("Target element ref (optional if to_x/to_y)."))},
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(
+                        QStringLiteral("Source element ref (optional if from_x/from_y).")),
+                },
+                {
+                    QStringLiteral("to_ref"),
+                    stringProperty(QStringLiteral("Target element ref (optional if to_x/to_y).")),
+                },
                 {
                     QStringLiteral("from_x"),
                     typedProperty(QStringLiteral("number"),
@@ -2537,12 +2698,17 @@ void appendDragTool(QJsonArray& tools) {
                     typedProperty(QStringLiteral("number"),
                                   QStringLiteral("Target Y in screenshot pixels (optional).")),
                 },
-                {QStringLiteral("steps"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral("Interpolated moves (optional)."))},
-                {QStringLiteral("hold_ms"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral("Hold after press (optional)."))}},
+                {
+                    QStringLiteral("steps"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Interpolated moves (optional).")),
+                },
+                {
+                    QStringLiteral("hold_ms"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Hold after press (optional).")),
+                },
+            },
             {})));
 }
 
@@ -2603,23 +2769,40 @@ void appendSelectTool(QJsonArray& tools) {
                        "Fires the page's input and change events."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("ref"),
-                 stringProperty(QStringLiteral("The <select> element ref, e.g. \"e5\"."))},
-                {QStringLiteral("value"),
-                 stringProperty(QStringLiteral("Option value attribute to select (optional)."))},
-                {QStringLiteral("label"),
-                 stringProperty(QStringLiteral("Visible option text to select (optional)."))},
-                {QStringLiteral("index"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral("Zero-based option index (optional)."))},
-                {QStringLiteral("values"),
-                 QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
-                             {QStringLiteral("items"),
-                              QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}}},
-                             {QStringLiteral("description"),
-                              QStringLiteral("Option values or labels to select "
-                                             "in a multiple-select "
-                                             "(optional).")}}}},
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(QStringLiteral("The <select> element ref, e.g. \"e5\".")),
+                },
+                {
+                    QStringLiteral("value"),
+                    stringProperty(QStringLiteral("Option value attribute to select (optional).")),
+                },
+                {
+                    QStringLiteral("label"),
+                    stringProperty(QStringLiteral("Visible option text to select (optional).")),
+                },
+                {
+                    QStringLiteral("index"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Zero-based option index (optional).")),
+                },
+                {
+                    QStringLiteral("values"),
+                    QJsonObject{
+                        {QStringLiteral("type"), QStringLiteral("array")},
+                        {
+                            QStringLiteral("items"),
+                            QJsonObject{{QStringLiteral("type"), QStringLiteral("string")}},
+                        },
+                        {
+                            QStringLiteral("description"),
+                            QStringLiteral("Option values or labels to select "
+                                           "in a multiple-select "
+                                           "(optional)."),
+                        },
+                    },
+                },
+            },
             QJsonArray{QStringLiteral("ref")})));
 }
 
@@ -2670,14 +2853,22 @@ void appendSetValueTool(QJsonArray& tools) {
                        "for a "
                        "checkbox or radio. Use browser_type for normal text fields."),
         toolSchema(
-            QJsonObject{{QStringLiteral("ref"),
-                         stringProperty(QStringLiteral("Target control ref, e.g. \"e5\"."))},
-                        {QStringLiteral("value"),
-                         stringProperty(QStringLiteral("Value to set (e.g. \"7\", \"2026-07-29\", "
-                                                       "\"#ff2d95\")."))},
-                        {QStringLiteral("checked"),
-                         typedProperty(QStringLiteral("boolean"),
-                                       QStringLiteral("For a checkbox/radio: checked state."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(QStringLiteral("Target control ref, e.g. \"e5\".")),
+                },
+                {
+                    QStringLiteral("value"),
+                    stringProperty(QStringLiteral("Value to set (e.g. \"7\", \"2026-07-29\", "
+                                                  "\"#ff2d95\").")),
+                },
+                {
+                    QStringLiteral("checked"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("For a checkbox/radio: checked state.")),
+                },
+            },
             QJsonArray{QStringLiteral("ref")})));
 }
 
@@ -2692,14 +2883,21 @@ void appendMediaTool(QJsonArray& tools) {
                        "the media state."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("ref"),
-                 stringProperty(QStringLiteral("The media element ref, e.g. \"e5\"."))},
-                {QStringLiteral("action"),
-                 stringProperty(QStringLiteral("play | pause | mute | unmute | seek | volume | "
-                                               "rate."))},
-                {QStringLiteral("value"),
-                 stringProperty(
-                     QStringLiteral("Numeric argument for seek/volume/rate (optional)."))}},
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(QStringLiteral("The media element ref, e.g. \"e5\".")),
+                },
+                {
+                    QStringLiteral("action"),
+                    stringProperty(QStringLiteral("play | pause | mute | unmute | seek | volume | "
+                                                  "rate.")),
+                },
+                {
+                    QStringLiteral("value"),
+                    stringProperty(
+                        QStringLiteral("Numeric argument for seek/volume/rate (optional).")),
+                },
+            },
             QJsonArray{QStringLiteral("ref"), QStringLiteral("action")})));
 }
 
@@ -2988,24 +3186,34 @@ void appendTabGroupTools(QJsonArray& tools) {
                        "indices; the active tab is grouped if omitted."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("tab_indices"),
-                 stringProperty(QStringLiteral("Comma-separated zero-based tab indices, e.g. "
-                                               "\"0,1,2\" (optional; default the active tab)."))},
+                {
+                    QStringLiteral("tab_indices"),
+                    stringProperty(QStringLiteral("Comma-separated zero-based tab indices, e.g. "
+                                                  "\"0,1,2\" (optional; default the active tab).")),
+                },
                 {QStringLiteral("title"), stringProperty(QStringLiteral("Group name (optional)."))},
-                {QStringLiteral("color"),
-                 stringProperty(QStringLiteral("Group color: grey, blue, red, yellow, green, pink, "
-                                               "purple, cyan, or orange (optional)."))}},
+                {
+                    QStringLiteral("color"),
+                    stringProperty(
+                        QStringLiteral("Group color: grey, blue, red, yellow, green, pink, "
+                                       "purple, cyan, or orange (optional).")),
+                },
+            },
             {})));
-    tools.append(toolEntry(
-        QStringLiteral("browser_ungroup_tabs"),
-        QStringLiteral("Remove tabs from their Chrome tab group. tab_indices is "
-                       "a comma-separated "
-                       "list of zero-based tab indices; the active tab is "
-                       "ungrouped if omitted."),
-        toolSchema(QJsonObject{{QStringLiteral("tab_indices"),
-                                stringProperty(QStringLiteral(
-                                    "Comma-separated zero-based tab indices (optional)."))}},
-                   {})));
+    tools.append(toolEntry(QStringLiteral("browser_ungroup_tabs"),
+                           QStringLiteral("Remove tabs from their Chrome tab group. tab_indices is "
+                                          "a comma-separated "
+                                          "list of zero-based tab indices; the active tab is "
+                                          "ungrouped if omitted."),
+                           toolSchema(
+                               QJsonObject{
+                                   {
+                                       QStringLiteral("tab_indices"),
+                                       stringProperty(QStringLiteral(
+                                           "Comma-separated zero-based tab indices (optional).")),
+                                   },
+                               },
+                               {})));
 }
 
 void appendTabTools(QJsonArray& tools) {
@@ -3033,22 +3241,36 @@ void appendWaitForTool(QJsonArray& tools) {
                        "text/url/selector condition to go away instead. Read-only polling."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("text"),
-                 stringProperty(QStringLiteral("Page text to wait for (optional)."))},
-                {QStringLiteral("url_contains"),
-                 stringProperty(QStringLiteral("Substring the tab URL must contain (optional)."))},
-                {QStringLiteral("selector"),
-                 stringProperty(QStringLiteral("CSS selector to wait for (optional)."))},
-                {QStringLiteral("network_idle"),
-                 typedProperty(QStringLiteral("boolean"),
-                               QStringLiteral("Wait until network activity settles (optional)."))},
-                {QStringLiteral("idle_ms"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral(
-                                   "Quiet window for network_idle in ms (default 500)."))},
-                {QStringLiteral("absent"),
-                 typedProperty(QStringLiteral("boolean"),
-                               QStringLiteral("Wait for the condition to be false (optional)."))},
+                {
+                    QStringLiteral("text"),
+                    stringProperty(QStringLiteral("Page text to wait for (optional).")),
+                },
+                {
+                    QStringLiteral("url_contains"),
+                    stringProperty(
+                        QStringLiteral("Substring the tab URL must contain (optional).")),
+                },
+                {
+                    QStringLiteral("selector"),
+                    stringProperty(QStringLiteral("CSS selector to wait for (optional).")),
+                },
+                {
+                    QStringLiteral("network_idle"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral(
+                                      "Wait until network activity settles (optional).")),
+                },
+                {
+                    QStringLiteral("idle_ms"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral(
+                                      "Quiet window for network_idle in ms (default 500).")),
+                },
+                {
+                    QStringLiteral("absent"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("Wait for the condition to be false (optional).")),
+                },
                 {
                     QStringLiteral("timeout_ms"),
                     typedProperty(QStringLiteral("integer"),
@@ -3068,25 +3290,24 @@ void appendInspectionTools(QJsonArray& tools) {
                   QStringLiteral("Read the current state of a control with [ref]: value, "
                                  "checked, selected "
                                  "options, contenteditable text, and disabled. Read-only."),
-                  toolSchema(
-                      QJsonObject{
-                          {
-                              QStringLiteral("ref"),
-                              stringProperty(QStringLiteral("Target control ref, e.g. \"e5\".")),
-                          },
-                      },
-                      QJsonArray{QStringLiteral("ref")})));
+                  refOnlySchema(QStringLiteral("Target control ref, e.g. \"e5\"."))));
     tools.append(toolEntry(
         QStringLiteral("browser_get_attribute"),
         QStringLiteral("Read an element's attributes by [ref]: give name for one attribute "
                        "(e.g. href, src, aria-label), or omit name for all attributes. "
                        "Read-only."),
-        toolSchema(QJsonObject{{QStringLiteral("ref"),
-                                stringProperty(QStringLiteral("Target element ref, e.g. \"e5\"."))},
-                               {QStringLiteral("name"),
-                                stringProperty(
-                                    QStringLiteral("Attribute name (optional; all if omitted)."))}},
-                   QJsonArray{QStringLiteral("ref")})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("ref"),
+                    stringProperty(QStringLiteral("Target element ref, e.g. \"e5\".")),
+                },
+                {
+                    QStringLiteral("name"),
+                    stringProperty(QStringLiteral("Attribute name (optional; all if omitted).")),
+                },
+            },
+            QJsonArray{QStringLiteral("ref")})));
     tools.append(toolEntry(
         QStringLiteral("browser_box"),
         QStringLiteral("Report an element's geometry by [ref]: position/size in CSS px, "
@@ -3095,31 +3316,17 @@ void appendInspectionTools(QJsonArray& tools) {
                        "in "
                        "the viewport, and whether an overlay covers its center (occlusion). "
                        "Read-only."),
-        toolSchema(
-            QJsonObject{{QStringLiteral("ref"),
-                         stringProperty(QStringLiteral("Target element ref, e.g. \"e5\"."))}},
-            QJsonArray{QStringLiteral("ref")})));
-    tools.append(
-        toolEntry(QStringLiteral("browser_focus"),
-                  QStringLiteral("Focus the element with [ref] (to then browser_press_key "
-                                 "into it without "
-                                 "clicking)."),
-                  toolSchema(
-                      QJsonObject{
-                          {
-                              QStringLiteral("ref"),
-                              stringProperty(QStringLiteral("Target element ref, e.g. \"e5\".")),
-                          },
-                      },
-                      QJsonArray{QStringLiteral("ref")})));
+        refOnlySchema(QStringLiteral("Target element ref, e.g. \"e5\"."))));
+    tools.append(toolEntry(QStringLiteral("browser_focus"),
+                           QStringLiteral("Focus the element with [ref] (to then browser_press_key "
+                                          "into it without "
+                                          "clicking)."),
+                           refOnlySchema(QStringLiteral("Target element ref, e.g. \"e5\"."))));
     tools.append(
         toolEntry(QStringLiteral("browser_reveal"),
                   QStringLiteral("Scroll the element with [ref] into view (before a screenshot or "
                                  "browser_click_at)."),
-                  toolSchema(QJsonObject{{QStringLiteral("ref"),
-                                          stringProperty(
-                                              QStringLiteral("Target element ref, e.g. \"e5\"."))}},
-                             QJsonArray{QStringLiteral("ref")})));
+                  refOnlySchema(QStringLiteral("Target element ref, e.g. \"e5\"."))));
 }
 
 void appendWindowTools(QJsonArray& tools) {
@@ -3142,9 +3349,11 @@ void appendWindowTools(QJsonArray& tools) {
         toolSchema(
             QJsonObject{
                 {QStringLiteral("action"), stringProperty(QStringLiteral("new | focus | close."))},
-                {QStringLiteral("window_id"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral("Target window id for focus/close."))},
+                {
+                    QStringLiteral("window_id"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Target window id for focus/close.")),
+                },
                 {
                     QStringLiteral("url"),
                     stringProperty(QStringLiteral("URL to open for action new (optional).")),
@@ -3169,33 +3378,47 @@ void appendInfraTools(QJsonArray& tools) {
                        "and restore the real device. Overrides also clear when "
                        "you switch tabs."),
         toolSchema(
-            QJsonObject{{QStringLiteral("width"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("Viewport width in CSS "
-                                                      "px (with height)."))},
-                        {QStringLiteral("height"),
-                         typedProperty(QStringLiteral("integer"),
-                                       QStringLiteral("Viewport height in CSS "
-                                                      "px (with width)."))},
-                        {
-                            QStringLiteral("device_scale_factor"),
-                            typedProperty(QStringLiteral("number"),
-                                          QStringLiteral("Device pixel ratio, e.g. 1.25, 1.5, 2 "
-                                                         "(optional, default 1).")),
-                        },
-                        {QStringLiteral("mobile"),
-                         typedProperty(QStringLiteral("boolean"),
-                                       QStringLiteral(
-                                           "Emulate a mobile device (meta viewport, optional)."))},
-                        {QStringLiteral("user_agent"),
-                         stringProperty(QStringLiteral("User-Agent string to send (optional)."))},
-                        {QStringLiteral("touch"),
-                         typedProperty(QStringLiteral("boolean"),
-                                       QStringLiteral("Enable touch input emulation (optional)."))},
-                        {QStringLiteral("reset"),
-                         typedProperty(QStringLiteral("boolean"),
-                                       QStringLiteral(
-                                           "Clear all emulation and restore the real device."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("width"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Viewport width in CSS "
+                                                 "px (with height).")),
+                },
+                {
+                    QStringLiteral("height"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Viewport height in CSS "
+                                                 "px (with width).")),
+                },
+                {
+                    QStringLiteral("device_scale_factor"),
+                    typedProperty(QStringLiteral("number"),
+                                  QStringLiteral("Device pixel ratio, e.g. 1.25, 1.5, 2 "
+                                                 "(optional, default 1).")),
+                },
+                {
+                    QStringLiteral("mobile"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral(
+                                      "Emulate a mobile device (meta viewport, optional).")),
+                },
+                {
+                    QStringLiteral("user_agent"),
+                    stringProperty(QStringLiteral("User-Agent string to send (optional).")),
+                },
+                {
+                    QStringLiteral("touch"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("Enable touch input emulation (optional).")),
+                },
+                {
+                    QStringLiteral("reset"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral(
+                                      "Clear all emulation and restore the real device.")),
+                },
+            },
             {})));
 }
 
@@ -3211,24 +3434,37 @@ void appendPrintTool(QJsonArray& tools) {
                        "(default true), and page_ranges like \"1-3\"."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("landscape"),
-                 typedProperty(QStringLiteral("boolean"),
-                               QStringLiteral("Landscape orientation (optional)."))},
-                {QStringLiteral("scale"),
-                 typedProperty(QStringLiteral("number"),
-                               QStringLiteral("Render scale 0.1-2 (optional, default 1)."))},
-                {QStringLiteral("paper_width"),
-                 typedProperty(QStringLiteral("number"),
-                               QStringLiteral("Paper width in inches (optional)."))},
-                {QStringLiteral("paper_height"),
-                 typedProperty(QStringLiteral("number"),
-                               QStringLiteral("Paper height in inches (optional)."))},
-                {QStringLiteral("print_background"),
-                 typedProperty(QStringLiteral("boolean"),
-                               QStringLiteral("Print CSS backgrounds (optional, "
-                                              "default true)."))},
-                {QStringLiteral("page_ranges"),
-                 stringProperty(QStringLiteral("Pages to print, e.g. \"1-3\" (optional)."))}},
+                {
+                    QStringLiteral("landscape"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("Landscape orientation (optional).")),
+                },
+                {
+                    QStringLiteral("scale"),
+                    typedProperty(QStringLiteral("number"),
+                                  QStringLiteral("Render scale 0.1-2 (optional, default 1).")),
+                },
+                {
+                    QStringLiteral("paper_width"),
+                    typedProperty(QStringLiteral("number"),
+                                  QStringLiteral("Paper width in inches (optional).")),
+                },
+                {
+                    QStringLiteral("paper_height"),
+                    typedProperty(QStringLiteral("number"),
+                                  QStringLiteral("Paper height in inches (optional).")),
+                },
+                {
+                    QStringLiteral("print_background"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("Print CSS backgrounds (optional, "
+                                                 "default true).")),
+                },
+                {
+                    QStringLiteral("page_ranges"),
+                    stringProperty(QStringLiteral("Pages to print, e.g. \"1-3\" (optional).")),
+                },
+            },
             {})));
 }
 
@@ -3244,44 +3480,64 @@ void appendPermissionTool(QJsonArray& tools) {
                        "and ask default to the active tab."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("name"),
-                 stringProperty(QStringLiteral("Permission to set, e.g. geolocation or camera."))},
+                {
+                    QStringLiteral("name"),
+                    stringProperty(
+                        QStringLiteral("Permission to set, e.g. geolocation or camera.")),
+                },
                 {QStringLiteral("profile"), profileProperty(QStringLiteral("set it in"))},
-                {QStringLiteral("setting"),
-                 stringProperty(QStringLiteral("allow, block, or ask (default)."))},
-                {QStringLiteral("origin"),
-                 stringProperty(QStringLiteral("Origin the setting applies to. Required for "
-                                               "setting=allow; defaults to the active tab for "
-                                               "block and ask."))}},
+                {
+                    QStringLiteral("setting"),
+                    stringProperty(QStringLiteral("allow, block, or ask (default).")),
+                },
+                {
+                    QStringLiteral("origin"),
+                    stringProperty(QStringLiteral("Origin the setting applies to. Required for "
+                                                  "setting=allow; defaults to the active tab for "
+                                                  "block and ask.")),
+                },
+            },
             QJsonArray{QStringLiteral("name"), QStringLiteral("setting")})));
 }
 
 void appendStorageTool(QJsonArray& tools) {
-    tools.append(toolEntry(
-        QStringLiteral("browser_storage"),
-        QStringLiteral("Read or write the active tab's web storage: action is "
-                       "get, set, remove, "
-                       "clear, or keys; area is local (default) or session. "
-                       "get/set/remove need a "
-                       "key; set needs a string value. Returns the value, the "
-                       "key list, or a count. "
-                       "Values/keys are capped to keep results bounded."),
-        toolSchema(
-            QJsonObject{{QStringLiteral("action"),
-                         stringProperty(QStringLiteral("get, set, remove, clear, or keys."))},
-                        {QStringLiteral("area"),
-                         stringProperty(QStringLiteral("local (default) or session."))},
-                        {QStringLiteral("key"),
-                         stringProperty(QStringLiteral("Storage key for get/set/remove."))},
-                        {QStringLiteral("value"),
-                         stringProperty(QStringLiteral("String value to store for set."))},
-                        {QStringLiteral("expect_origin"),
-                         stringProperty(QStringLiteral(
-                             "Origin you expect the active tab to be on, e.g. "
-                             "https://example.com (optional). The call is refused if the "
-                             "tab is somewhere else, so a tab change cannot redirect the "
-                             "read or write at another site's storage."))}},
-            QJsonArray{QStringLiteral("action")})));
+    tools.append(
+        toolEntry(QStringLiteral("browser_storage"),
+                  QStringLiteral("Read or write the active tab's web storage: action is "
+                                 "get, set, remove, "
+                                 "clear, or keys; area is local (default) or session. "
+                                 "get/set/remove need a "
+                                 "key; set needs a string value. Returns the value, the "
+                                 "key list, or a count. "
+                                 "Values/keys are capped to keep results bounded."),
+                  toolSchema(
+                      QJsonObject{
+                          {
+                              QStringLiteral("action"),
+                              stringProperty(QStringLiteral("get, set, remove, clear, or keys.")),
+                          },
+                          {
+                              QStringLiteral("area"),
+                              stringProperty(QStringLiteral("local (default) or session.")),
+                          },
+                          {
+                              QStringLiteral("key"),
+                              stringProperty(QStringLiteral("Storage key for get/set/remove.")),
+                          },
+                          {
+                              QStringLiteral("value"),
+                              stringProperty(QStringLiteral("String value to store for set.")),
+                          },
+                          {
+                              QStringLiteral("expect_origin"),
+                              stringProperty(QStringLiteral(
+                                  "Origin you expect the active tab to be on, e.g. "
+                                  "https://example.com (optional). The call is refused if the "
+                                  "tab is somewhere else, so a tab change cannot redirect the "
+                                  "read or write at another site's storage.")),
+                          },
+                      },
+                      QJsonArray{QStringLiteral("action")})));
 }
 
 void appendCookiesTool(QJsonArray& tools) {
@@ -3299,25 +3555,40 @@ void appendCookiesTool(QJsonArray& tools) {
             QJsonObject{
                 {QStringLiteral("action"), stringProperty(QStringLiteral("get, set, or remove."))},
                 {QStringLiteral("profile"), profileProperty(QStringLiteral("use the cookies of"))},
-                {QStringLiteral("url"),
-                 stringProperty(
-                     QStringLiteral("Cookie url (optional; defaults to the active tab)."))},
-                {QStringLiteral("name"),
-                 stringProperty(QStringLiteral("Cookie name for set/remove."))},
+                {
+                    QStringLiteral("url"),
+                    stringProperty(
+                        QStringLiteral("Cookie url (optional; defaults to the active tab).")),
+                },
+                {
+                    QStringLiteral("name"),
+                    stringProperty(QStringLiteral("Cookie name for set/remove.")),
+                },
                 {QStringLiteral("value"), stringProperty(QStringLiteral("Cookie value for set."))},
-                {QStringLiteral("path"),
-                 stringProperty(QStringLiteral("Cookie path for set (optional)."))},
-                {QStringLiteral("secure"),
-                 typedProperty(QStringLiteral("boolean"),
-                               QStringLiteral("Secure flag (optional)."))},
-                {QStringLiteral("http_only"),
-                 typedProperty(QStringLiteral("boolean"),
-                               QStringLiteral("HttpOnly flag (optional)."))},
-                {QStringLiteral("same_site"),
-                 stringProperty(QStringLiteral("no_restriction, lax, or strict (optional)."))},
-                {QStringLiteral("expires_days"),
-                 typedProperty(QStringLiteral("number"),
-                               QStringLiteral("Lifetime in days; omit for a session cookie."))}},
+                {
+                    QStringLiteral("path"),
+                    stringProperty(QStringLiteral("Cookie path for set (optional).")),
+                },
+                {
+                    QStringLiteral("secure"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("Secure flag (optional).")),
+                },
+                {
+                    QStringLiteral("http_only"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("HttpOnly flag (optional).")),
+                },
+                {
+                    QStringLiteral("same_site"),
+                    stringProperty(QStringLiteral("no_restriction, lax, or strict (optional).")),
+                },
+                {
+                    QStringLiteral("expires_days"),
+                    typedProperty(QStringLiteral("number"),
+                                  QStringLiteral("Lifetime in days; omit for a session cookie.")),
+                },
+            },
             QJsonArray{QStringLiteral("action")})));
 }
 
@@ -3332,12 +3603,17 @@ void appendDownloadTool(QJsonArray& tools) {
         toolSchema(
             QJsonObject{
                 {QStringLiteral("url"), stringProperty(QStringLiteral("http(s) url to download."))},
-                {QStringLiteral("filename"),
-                 stringProperty(QStringLiteral("Relative save name, e.g. \"reports/a.pdf\" "
-                                               "(optional)."))},
-                {QStringLiteral("timeout_ms"),
-                 typedProperty(QStringLiteral("integer"),
-                               QStringLiteral("Max wait in ms (optional, default 30000)."))}},
+                {
+                    QStringLiteral("filename"),
+                    stringProperty(QStringLiteral("Relative save name, e.g. \"reports/a.pdf\" "
+                                                  "(optional).")),
+                },
+                {
+                    QStringLiteral("timeout_ms"),
+                    typedProperty(QStringLiteral("integer"),
+                                  QStringLiteral("Max wait in ms (optional, default 30000).")),
+                },
+            },
             QJsonArray{QStringLiteral("url")})));
 }
 
@@ -3390,13 +3666,20 @@ void appendHttpAuthTool(QJsonArray& tools) {
                        "back."),
         toolSchema(
             QJsonObject{
-                {QStringLiteral("username"),
-                 stringProperty(QStringLiteral("Auth username (required unless clear)."))},
-                {QStringLiteral("password"),
-                 stringProperty(QStringLiteral("Auth password (used only to answer challenges)."))},
-                {QStringLiteral("clear"),
-                 typedProperty(QStringLiteral("boolean"),
-                               QStringLiteral("Disarm and stop intercepting auth."))},
+                {
+                    QStringLiteral("username"),
+                    stringProperty(QStringLiteral("Auth username (required unless clear).")),
+                },
+                {
+                    QStringLiteral("password"),
+                    stringProperty(
+                        QStringLiteral("Auth password (used only to answer challenges).")),
+                },
+                {
+                    QStringLiteral("clear"),
+                    typedProperty(QStringLiteral("boolean"),
+                                  QStringLiteral("Disarm and stop intercepting auth.")),
+                },
                 {
                     QStringLiteral("origin"),
                     stringProperty(QStringLiteral("Origin the credentials are for, e.g. "
@@ -3420,14 +3703,7 @@ void appendAdvancedInputTools(QJsonArray& tools) {
                                  "zero-size but present, or ignoring synthetic pointer "
                                  "events). Prefer "
                                  "browser_click otherwise."),
-                  toolSchema(
-                      QJsonObject{
-                          {
-                              QStringLiteral("ref"),
-                              stringProperty(QStringLiteral("Target element ref, e.g. \"e5\".")),
-                          },
-                      },
-                      QJsonArray{QStringLiteral("ref")})));
+                  refOnlySchema(QStringLiteral("Target element ref, e.g. \"e5\"."))));
 }
 
 // Cap how many omitted-frame URLs are listed so a page spawning hundreds of
@@ -4332,10 +4608,14 @@ QString nodeRef(RefIssuer& issuer,
     }
     const QString ref = issueRef(issuer, backend_id);
     issuer.ref_index.insert(ref,
-                            QJsonObject{{QStringLiteral("backendNodeId"), backend_id},
-                                        {QStringLiteral("role"),
-                                         node.value(QStringLiteral("role")).toString()},
-                                        {QStringLiteral("name"), name}});
+                            QJsonObject{
+                                {QStringLiteral("backendNodeId"), backend_id},
+                                {
+                                    QStringLiteral("role"),
+                                    node.value(QStringLiteral("role")).toString(),
+                                },
+                                {QStringLiteral("name"), name},
+                            });
     return ref;
 }
 
@@ -5080,7 +5360,7 @@ ExtensionCommand buildExtensionCommand(const QString& tool,
     if (!extra.isEmpty()) {
         return fail(extra);
     }
-    return {command, true, QString()};
+    return {.command = command, .ok = true, .error = QString()};
 }
 
 }  // namespace sak::win32mcp::browser

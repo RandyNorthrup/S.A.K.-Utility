@@ -13,6 +13,7 @@
 #include <QJsonValue>
 
 #include <algorithm>
+#include <array>
 
 namespace sak {
 
@@ -33,7 +34,13 @@ constexpr qint64 kDirHashChunkBytes = 64 * 1024;
 // always applies.
 const QStringList& cacheFolderNames() {
     static const QStringList kNames = {
-        "Cache", "GPUCache", "Code Cache", "Service Worker", "Session Storage", "WebCache"};
+        "Cache",
+        "GPUCache",
+        "Code Cache",
+        "Service Worker",
+        "Session Storage",
+        "WebCache",
+    };
     return kNames;
 }
 
@@ -44,7 +51,13 @@ const QStringList& temporaryFolderNames() {
 
 const QStringList& temporaryFilePatterns() {
     static const QStringList kPatterns = {
-        ".*\\.tmp$", ".*\\.temp$", ".*\\.cache$", ".*~$", ".*\\.crdownload$", ".*\\.part$"};
+        ".*\\.tmp$",
+        ".*\\.temp$",
+        ".*\\.cache$",
+        ".*~$",
+        ".*\\.crdownload$",
+        ".*\\.part$",
+    };
     return kPatterns;
 }
 
@@ -63,19 +76,20 @@ bool containsAllOf(const QStringList& list, const QStringList& entries) {
     return std::ranges::all_of(entries,
                                [&list](const QString& entry) { return list.contains(entry); });
 }
-}  // namespace
 
 // Helper function to safely convert JSON number to qint64
-static qint64 qint64FromJson(const QJsonObject& json, const QString& key, qint64 defaultValue = 0) {
+qint64 qint64FromJson(const QJsonObject& json, const QString& key, qint64 default_value = 0) {
     if (!json.contains(key)) {
-        return defaultValue;
+        return default_value;
     }
     const QJsonValue value = json[key];
     if (value.isDouble()) {
         return static_cast<qint64>(value.toDouble());
     }
-    return defaultValue;
+    return default_value;
 }
+
+}  // namespace
 
 
 QJsonObject InstalledAppInfo::toJson() const {
@@ -102,13 +116,15 @@ InstalledAppInfo InstalledAppInfo::fromJson(const QJsonObject& json) {
 
 
 QStringList SmartFilter::mandatoryDangerousFiles() {
-    return {"NTUSER.DAT",
-            "NTUSER.DAT.LOG1",
-            "NTUSER.DAT.LOG2",
-            "ntuser.ini",
-            "UsrClass.dat",
-            "UsrClass.dat.LOG1",
-            "UsrClass.dat.LOG2"};
+    return {
+        "NTUSER.DAT",
+        "NTUSER.DAT.LOG1",
+        "NTUSER.DAT.LOG2",
+        "ntuser.ini",
+        "UsrClass.dat",
+        "UsrClass.dat.LOG1",
+        "UsrClass.dat.LOG2",
+    };
 }
 
 void SmartFilter::initializeDefaults() {
@@ -116,17 +132,19 @@ void SmartFilter::initializeDefaults() {
     dangerous_files = mandatoryDangerousFiles();
 
     // Pattern exclusions (case-insensitive)
-    exclude_patterns = {".*\\.tmp$",
-                        ".*\\.temp$",
-                        ".*\\.cache$",
-                        ".*\\.lock$",
-                        ".*\\.lck$",
-                        ".*~$",
-                        ".*\\.crdownload$",
-                        ".*\\.part$",
-                        "desktop\\.ini$",
-                        "thumbs\\.db$",
-                        "\\.DS_Store$"};
+    exclude_patterns = {
+        ".*\\.tmp$",
+        ".*\\.temp$",
+        ".*\\.cache$",
+        ".*\\.lock$",
+        ".*\\.lck$",
+        ".*~$",
+        ".*\\.crdownload$",
+        ".*\\.part$",
+        "desktop\\.ini$",
+        "thumbs\\.db$",
+        "\\.DS_Store$",
+    };
 
     // Folder exclusions
     exclude_folders = {
@@ -143,7 +161,7 @@ void SmartFilter::initializeDefaults() {
         ".git",
         ".svn",
         "__pycache__",
-        "Packages"  // UWP apps
+        "Packages",  // UWP apps
     };
 
     exclude_cache_paths = true;
@@ -214,15 +232,15 @@ SmartFilter SmartFilter::fromJson(const QJsonObject& json) {
     // Only override a list when the JSON actually carries an array for it; a missing
     // or non-array value keeps the default so partial/legacy manifests don't clear
     // the exclusion rules.
-    auto loadListIfPresent = [&](const char* key, QStringList& target) {
+    const auto load_list_if_present = [&](const char* key, QStringList& target) {
         const QJsonValue value = json.value(QLatin1String(key));
         if (value.isArray()) {
             target = arrayToStringList(value.toArray());
         }
     };
-    loadListIfPresent("exclude_patterns", filter.exclude_patterns);
-    loadListIfPresent("exclude_folders", filter.exclude_folders);
-    loadListIfPresent("dangerous_files", filter.dangerous_files);
+    load_list_if_present("exclude_patterns", filter.exclude_patterns);
+    load_list_if_present("exclude_folders", filter.exclude_folders);
+    load_list_if_present("dangerous_files", filter.dangerous_files);
 
     // dangerous_files are mandatory: re-add any built-in the supplied list omitted so
     // a hand-edited/hostile manifest can never expose a live registry hive.
@@ -451,10 +469,7 @@ bool BackupManifest::saveToFile(const QString& path) const {
 
     const QJsonDocument doc(toJson());
     const QByteArray json_bytes = doc.toJson(QJsonDocument::Indented);
-    if (file.write(json_bytes) != json_bytes.size()) {
-        return false;
-    }
-    return true;
+    return file.write(json_bytes) == json_bytes.size();
 }
 
 BackupManifest BackupManifest::loadFromFile(const QString& path) {
@@ -499,7 +514,7 @@ bool BackupManifest::verifyManifestChecksum() const {
 QString BackupManifest::hashDirectoryTree(const QString& dir_path) {
     const QDir root(dir_path);
     if (!root.exists()) {
-        return QString();
+        return {};
     }
 
     // Collect every regular file as a forward-slash relative path, then hash in a
@@ -552,7 +567,7 @@ struct FolderTypeEntry {
     const char* name;
 };
 
-static constexpr FolderTypeEntry kFolderTypes[] = {
+constexpr auto kFolderTypes = std::to_array<FolderTypeEntry>({
     {.type = FolderType::Documents, .name = "Documents"},
     {.type = FolderType::Desktop, .name = "Desktop"},
     {.type = FolderType::Pictures, .name = "Pictures"},
@@ -565,14 +580,14 @@ static constexpr FolderTypeEntry kFolderTypes[] = {
     {.type = FolderType::StartMenu, .name = "StartMenu"},
     {.type = FolderType::Custom, .name = "Custom"},
     {.type = FolderType::ApplicationData, .name = "ApplicationData"},
-};
+});
 
 }  // namespace
 
 QString folderTypeToString(FolderType type) {
-    const auto* it = std::ranges::find_if(kFolderTypes,
+    const auto it = std::ranges::find_if(kFolderTypes,
 
-                                          [type](const auto& entry) { return entry.type == type; });
+                                         [type](const auto& entry) { return entry.type == type; });
     if (it != std::end(kFolderTypes)) {
         return QString::fromLatin1(it->name);
     }
@@ -584,7 +599,7 @@ FolderType stringToFolderType(const QString& str) {
     // data and maps to Custom. The BackupManifest, FolderSelection and
     // BackupUserData fromJson asserts were removed for exactly this reason; this
     // one was missed and still aborted every Debug run.
-    const auto* it = std::ranges::find_if(kFolderTypes, [&str](const auto& entry) {
+    const auto it = std::ranges::find_if(kFolderTypes, [&str](const auto& entry) {
         return str == QLatin1String(entry.name);
     });
     if (it != std::end(kFolderTypes)) {
@@ -696,7 +711,7 @@ QVector<EthernetConfigInfo> EthernetConfigInfo::parseNetIpConfigJson(const QStri
         return configs;  // empty / null / unparseable: no adapters captured
     }
 
-    for (const QJsonValue& value : adapters) {
+    for (const QJsonValue value : adapters) {
         if (!value.isObject()) {
             continue;
         }

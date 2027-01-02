@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <tuple>
+#include <utility>
 
 namespace {
 constexpr qsizetype kInitialFileReserveCount = 256;
@@ -89,8 +90,8 @@ std::expected<void, sak::error_code> validateTargetDirectory(
 
 // An empty target_directory is not asserted here: execute() validates the path (must_exist +
 // must_be_directory) and fails the run with invalid_path, which is the contract.
-OrganizerWorker::OrganizerWorker(const Config& config, QObject* parent)
-    : WorkerBase(parent), m_config(config) {}
+OrganizerWorker::OrganizerWorker(Config config, QObject* parent)
+    : WorkerBase(parent), m_config(std::move(config)) {}
 
 auto OrganizerWorker::execute() -> std::expected<void, sak::error_code> {
     sak::logInfo("Starting directory organization: {}", m_config.target_directory.toStdString());
@@ -260,8 +261,8 @@ auto OrganizerWorker::categorizeFile(const std::filesystem::path& file_path) -> 
     return {};
 }
 
-auto OrganizerWorker::planMove(const std::filesystem::path& file_path, const QString& category)
-    -> MoveOperation {
+auto OrganizerWorker::planMove(const std::filesystem::path& file_path,
+                               const QString& category) const -> MoveOperation {
     MoveOperation op;
     op.source = file_path;
     op.category = category;
@@ -339,7 +340,8 @@ auto OrganizerWorker::executeMove(const MoveOperation& operation)
     return {};
 }
 
-auto OrganizerWorker::handleCollision(const MoveOperation& operation) -> std::filesystem::path {
+auto OrganizerWorker::handleCollision(const MoveOperation& operation) const
+    -> std::filesystem::path {
     if (m_config.collision_strategy == "skip") {
         return operation.source;  // Don't move
     }

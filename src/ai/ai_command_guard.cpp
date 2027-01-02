@@ -181,7 +181,7 @@ QStringList commandSecurityClauses(const AiCommandRequest& request) {
 }
 
 bool commandContainsBinaryContentRead(const QStringList& clauses) {
-    return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
+    return std::ranges::any_of(clauses, [](const QString& clause) {
         QString command_syntax = clause;
         command_syntax.replace(kQuotedTextRegex, QStringLiteral(" "));
         const bool reads_content = kReadCommandRegex.match(command_syntax).hasMatch() ||
@@ -192,14 +192,14 @@ bool commandContainsBinaryContentRead(const QStringList& clauses) {
 }
 
 bool commandContainsBroadRegistryRecursion(const QStringList& clauses) {
-    return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
+    return std::ranges::any_of(clauses, [](const QString& clause) {
         return kRegistryRootRegex.match(clause).hasMatch() &&
                kActiveRecurseRegex.match(clause).hasMatch();
     });
 }
 
 bool commandContainsPowerShellPidMutation(const QStringList& clauses) {
-    return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
+    return std::ranges::any_of(clauses, [](const QString& clause) {
         return kPidAssignmentRegex.match(clause).hasMatch();
     });
 }
@@ -218,7 +218,7 @@ bool commandContainsChecksumBypass(const QStringList& clauses) {
     //
     // A switch prefix is required (- / -- / /), so ordinary prose that merely contains the word
     // "checksum" in a preview or a comment does not trip the guard.
-    return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
+    return std::ranges::any_of(clauses, [](const QString& clause) {
         return kBypassSwitchRegex.match(clause).hasMatch() ||
                kChecksumFeatureDisableRegex.match(clause).hasMatch() ||
                clause.contains(QStringLiteral("chocolateyignorechecksums")) ||
@@ -241,7 +241,7 @@ bool commandContainsCachedPackageInstallerRun(const QStringList& clauses) {
     // set of launch verbs failed open: request.program can name the installer directly,
     // and "msiexec /i", &"path" without a space, a tab-separated call operator or an
     // environment-variable path all launch it without matching any of those verbs.
-    return std::any_of(clauses.cbegin(), clauses.cend(), [](const QString& clause) {
+    return std::ranges::any_of(clauses, [](const QString& clause) {
         return clauseContainsChocolateyCachePath(clause) &&
                kInstallerExtensionRegex.match(clause).hasMatch();
     });

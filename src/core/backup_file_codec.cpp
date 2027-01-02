@@ -22,6 +22,8 @@
 #include <memory>
 #include <optional>
 
+// next_in is a const pointer under ZLIB_CONST: zlib never writes its input.
+#define ZLIB_CONST
 #include <zlib.h>
 
 namespace sak {
@@ -126,7 +128,7 @@ public:
         if (!m_ready) {
             return false;
         }
-        m_zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(in.data()));
+        m_zs.next_in = reinterpret_cast<const Bytef*>(in.data());
         m_zs.avail_in = static_cast<uInt>(in.size());
         QByteArray buffer(kDeflateOutBytes, 0);
         do {

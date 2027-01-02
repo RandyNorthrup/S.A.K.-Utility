@@ -517,11 +517,13 @@ std::optional<CliMutationInputs> mutationInputsFromParser(const QCommandLinePars
     QString patch_offset_error;
     const auto patch_offset =
         patchOffsetForCommand(parser, *options.m_patch_offset, command, &patch_offset_error);
-    return CliMutationInputs{.m_file_name = *file_name,
-                             .m_directory_name = *directory_name,
-                             .m_payload = *payload,
-                             .m_patch_offset = patch_offset.value_or(0),
-                             .m_patch_offset_error = patch_offset_error};
+    return CliMutationInputs{
+        .m_file_name = *file_name,
+        .m_directory_name = *directory_name,
+        .m_payload = *payload,
+        .m_patch_offset = patch_offset.value_or(0),
+        .m_patch_offset_error = patch_offset_error,
+    };
 }
 
 // Read a credential file's exact bytes and STRICT-UTF-8 decode them. Fails closed on an
@@ -531,19 +533,19 @@ QString readCredentialFile(const QString& file_path, QString* error) {
     QFile credential_file(file_path);
     if (!credential_file.open(QIODevice::ReadOnly)) {
         *error = QStringLiteral("Unable to read credential file: %1").arg(file_path);
-        return QString();
+        return {};
     }
     const qint64 expected = credential_file.size();
     if (expected > kMaxCredentialFileBytes) {
         *error = QStringLiteral("Credential file exceeds the %1-byte limit")
                      .arg(kMaxCredentialFileBytes);
-        return QString();
+        return {};
     }
     QByteArray raw = credential_file.readAll();
     if (credential_file.error() != QFile::NoError || raw.size() != expected) {
         sak::secure_wiper::wipe(raw.data(), raw.size());
         *error = QStringLiteral("Unable to fully read credential file: %1").arg(file_path);
-        return QString();
+        return {};
     }
     // Default UTF-8 decoder; decoder.hasError() below is set on any invalid sequence, so we
     // fail closed on non-UTF-8 credential bytes rather than accept a replacement-char decode.
@@ -555,7 +557,7 @@ QString readCredentialFile(const QString& file_path, QString* error) {
     sak::secure_wiper::wipe(raw.data(), raw.size());
     if (decoder.hasError()) {
         *error = QStringLiteral("Credential file is not valid UTF-8: %1").arg(file_path);
-        return QString();
+        return {};
     }
     return credential;
 }
@@ -576,7 +578,7 @@ QString credentialFromParser(const QCommandLineParser& parser,
     if (parser.isSet(direct_option)) {
         *error = QStringLiteral("Specify only one of --%1 or --%2, not both")
                      .arg(direct_option.names().constFirst(), file_option.names().constFirst());
-        return QString();
+        return {};
     }
     return readCredentialFile(file_path, error);
 }
@@ -602,8 +604,10 @@ std::optional<CliSparseXattrInputs> sparseXattrFromParser(const QCommandLinePars
     if (!xattrs.has_value()) {
         return std::nullopt;
     }
-    return CliSparseXattrInputs{.m_sparse_logical_size = sparse_size,
-                                .m_xattrs = std::move(*xattrs)};
+    return CliSparseXattrInputs{
+        .m_sparse_logical_size = sparse_size,
+        .m_xattrs = std::move(*xattrs),
+    };
 }
 
 std::optional<CliInvocation> invocationFromParser(const QCommandLineParser& parser,
@@ -668,26 +672,28 @@ std::optional<CliInvocation> invocationFromParser(const QCommandLineParser& pars
         .m_compress_lzvn = parser.isSet(*options.m_compress_lzvn),
         .m_compress_lzbitmap = parser.isSet(*options.m_compress_lzbitmap),
         .m_sparse_logical_size = sparse_xattr->m_sparse_logical_size,
-        .m_xattrs = sparse_xattr->m_xattrs};
+        .m_xattrs = sparse_xattr->m_xattrs,
+    };
 }
 
 QJsonObject buildFormatImageReport(const CliInvocation& invocation) {
     return formatReport(invocation.m_command,
-                        sak::PartitionApfsWriter::buildImageOnlyFormatImage(
-                            {.image_path = invocation.m_target_path,
-                             .target_container_bytes = invocation.m_target_size_bytes,
-                             .block_size_bytes = invocation.m_block_size_bytes,
-                             .volume_name = invocation.m_volume_name,
-                             .additional_volume_names = invocation.m_additional_volume_names,
-                             .seed_file_name = {},
-                             .seed_file_data = {},
-                             .volume_password = invocation.m_volume_password,
-                             .recovery_key = invocation.m_recovery_key,
-                             .per_file_encryption = false,
-                             .per_file_kernel_variant = false,
-                             .target_wipe_confirmed = false,
-                             .allow_raw_device_target = false,
-                             .options = imageWriteOptions(invocation.m_evidence_id)}));
+                        sak::PartitionApfsWriter::buildImageOnlyFormatImage({
+                            .image_path = invocation.m_target_path,
+                            .target_container_bytes = invocation.m_target_size_bytes,
+                            .block_size_bytes = invocation.m_block_size_bytes,
+                            .volume_name = invocation.m_volume_name,
+                            .additional_volume_names = invocation.m_additional_volume_names,
+                            .seed_file_name = {},
+                            .seed_file_data = {},
+                            .volume_password = invocation.m_volume_password,
+                            .recovery_key = invocation.m_recovery_key,
+                            .per_file_encryption = false,
+                            .per_file_kernel_variant = false,
+                            .target_wipe_confirmed = false,
+                            .allow_raw_device_target = false,
+                            .options = imageWriteOptions(invocation.m_evidence_id),
+                        }));
 }
 
 std::optional<QJsonObject> buildRepairImageReport(const CliInvocation& invocation, QString* error) {
@@ -696,29 +702,31 @@ std::optional<QJsonObject> buildRepairImageReport(const CliInvocation& invocatio
         return std::nullopt;
     }
     return repairImageReport(invocation.m_command,
-                             sak::PartitionApfsWriter::repairImageOnlyObjectChecksums(
-                                 {.source_image_path = invocation.m_target_path,
-                                  .repaired_image_path = invocation.m_output_image_path,
-                                  .options = imageWriteOptions(invocation.m_evidence_id)}));
+                             sak::PartitionApfsWriter::repairImageOnlyObjectChecksums({
+                                 .source_image_path = invocation.m_target_path,
+                                 .repaired_image_path = invocation.m_output_image_path,
+                                 .options = imageWriteOptions(invocation.m_evidence_id),
+                             }));
 }
 
 QJsonObject buildFormatRawReport(const CliInvocation& invocation) {
     return formatReport(invocation.m_command,
-                        sak::PartitionApfsWriter::formatExistingContainerTarget(
-                            {.image_path = invocation.m_target_path,
-                             .target_container_bytes = invocation.m_target_size_bytes,
-                             .block_size_bytes = invocation.m_block_size_bytes,
-                             .volume_name = invocation.m_volume_name,
-                             .additional_volume_names = invocation.m_additional_volume_names,
-                             .seed_file_name = {},
-                             .seed_file_data = {},
-                             .volume_password = invocation.m_volume_password,
-                             .recovery_key = invocation.m_recovery_key,
-                             .per_file_encryption = false,
-                             .per_file_kernel_variant = false,
-                             .target_wipe_confirmed = invocation.m_confirm_target,
-                             .allow_raw_device_target = invocation.m_allow_raw_target,
-                             .options = rawWriteOptions(invocation.m_evidence_id)}));
+                        sak::PartitionApfsWriter::formatExistingContainerTarget({
+                            .image_path = invocation.m_target_path,
+                            .target_container_bytes = invocation.m_target_size_bytes,
+                            .block_size_bytes = invocation.m_block_size_bytes,
+                            .volume_name = invocation.m_volume_name,
+                            .additional_volume_names = invocation.m_additional_volume_names,
+                            .seed_file_name = {},
+                            .seed_file_data = {},
+                            .volume_password = invocation.m_volume_password,
+                            .recovery_key = invocation.m_recovery_key,
+                            .per_file_encryption = false,
+                            .per_file_kernel_variant = false,
+                            .target_wipe_confirmed = invocation.m_confirm_target,
+                            .allow_raw_device_target = invocation.m_allow_raw_target,
+                            .options = rawWriteOptions(invocation.m_evidence_id),
+                        }));
 }
 
 std::optional<QJsonObject> buildChangeVolumeLabelImageReport(const CliInvocation& invocation,
@@ -728,32 +736,35 @@ std::optional<QJsonObject> buildChangeVolumeLabelImageReport(const CliInvocation
         return std::nullopt;
     }
     return volumeLabelImageReport(invocation.m_command,
-                                  sak::PartitionApfsWriter::changeImageOnlyVolumeLabel(
-                                      {.source_image_path = invocation.m_target_path,
-                                       .written_image_path = invocation.m_output_image_path,
-                                       .volume_name = invocation.m_volume_name,
-                                       .options = imageWriteOptions(invocation.m_evidence_id)}));
+                                  sak::PartitionApfsWriter::changeImageOnlyVolumeLabel({
+                                      .source_image_path = invocation.m_target_path,
+                                      .written_image_path = invocation.m_output_image_path,
+                                      .volume_name = invocation.m_volume_name,
+                                      .options = imageWriteOptions(invocation.m_evidence_id),
+                                  }));
 }
 
 QJsonObject buildChangeVolumeLabelRawReport(const CliInvocation& invocation) {
     return volumeLabelRawReport(invocation.m_command,
-                                sak::PartitionApfsWriter::changeRawVolumeLabel(
-                                    {.target_path = invocation.m_target_path,
-                                     .target_container_bytes = invocation.m_target_size_bytes,
-                                     .volume_name = invocation.m_volume_name,
-                                     .target_write_confirmed = invocation.m_confirm_target,
-                                     .allow_raw_device_target = invocation.m_allow_raw_target,
-                                     .options = rawWriteOptions(invocation.m_evidence_id)}));
+                                sak::PartitionApfsWriter::changeRawVolumeLabel({
+                                    .target_path = invocation.m_target_path,
+                                    .target_container_bytes = invocation.m_target_size_bytes,
+                                    .volume_name = invocation.m_volume_name,
+                                    .target_write_confirmed = invocation.m_confirm_target,
+                                    .allow_raw_device_target = invocation.m_allow_raw_target,
+                                    .options = rawWriteOptions(invocation.m_evidence_id),
+                                }));
 }
 
 QJsonObject buildRepairRawReport(const CliInvocation& invocation) {
     return repairRawReport(invocation.m_command,
-                           sak::PartitionApfsWriter::repairRawObjectChecksums(
-                               {.target_path = invocation.m_target_path,
-                                .target_container_bytes = invocation.m_target_size_bytes,
-                                .target_repair_confirmed = invocation.m_confirm_target,
-                                .allow_raw_device_target = invocation.m_allow_raw_target,
-                                .options = rawWriteOptions(invocation.m_evidence_id)}));
+                           sak::PartitionApfsWriter::repairRawObjectChecksums({
+                               .target_path = invocation.m_target_path,
+                               .target_container_bytes = invocation.m_target_size_bytes,
+                               .target_repair_confirmed = invocation.m_confirm_target,
+                               .allow_raw_device_target = invocation.m_allow_raw_target,
+                               .options = rawWriteOptions(invocation.m_evidence_id),
+                           }));
 }
 
 bool isImageCommand(const QString& command) {
@@ -829,14 +840,15 @@ std::optional<QJsonObject> buildImportImageReport(const CliInvocation& invocatio
     // directories, files and symlinks with their identity and attributes -- into a freshly
     // formatted S.A.K. container, plus an optional added root file. The import refuses a source
     // it cannot reproduce instead of importing part of it (sak::PartitionApfsImporter).
-    const auto imported = sak::PartitionApfsImporter::importImage(
-        {.source_image_path = invocation.m_target_path,
-         .output_image_path = invocation.m_output_image_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .block_size_bytes = invocation.m_block_size_bytes,
-         .added_file_name = invocation.m_file_name,
-         .added_file_data = invocation.m_payload,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto imported = sak::PartitionApfsImporter::importImage({
+        .source_image_path = invocation.m_target_path,
+        .output_image_path = invocation.m_output_image_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .block_size_bytes = invocation.m_block_size_bytes,
+        .added_file_name = invocation.m_file_name,
+        .added_file_data = invocation.m_payload,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     if (!imported.ok) {
         *error = imported.blockers.join(QStringLiteral("; "));
         return std::nullopt;
@@ -948,10 +960,11 @@ std::optional<QJsonObject> buildCommitCheckpointReport(const CliInvocation& invo
         *error = QStringLiteral("--output-image is required for commit-image-checkpoint.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyCheckpoint(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyCheckpoint({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"), QStringLiteral("APFS in-place checkpoint commit"));
@@ -979,12 +992,13 @@ std::optional<QJsonObject> buildCommitFileRenameReport(const CliInvocation& invo
         *error = QStringLiteral("--output-image is required for commit-image-file-rename.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileRename(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .file_name = invocation.m_file_name,
-         .new_file_name = invocation.m_directory_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileRename({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .file_name = invocation.m_file_name,
+        .new_file_name = invocation.m_directory_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"), QStringLiteral("APFS in-place file rename commit"));
@@ -1011,12 +1025,13 @@ std::optional<QJsonObject> buildCommitDirectoryCreateReport(const CliInvocation&
         *error = QStringLiteral("--output-image is required for commit-image-directory-create.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryCreate(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .directory_name = invocation.m_directory_name,
-         .parent_directory_path = invocation.m_parent_directory_path,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryCreate({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .directory_name = invocation.m_directory_name,
+        .parent_directory_path = invocation.m_parent_directory_path,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"),
@@ -1043,12 +1058,13 @@ std::optional<QJsonObject> buildCommitDirectoryDeleteReport(const CliInvocation&
         *error = QStringLiteral("--output-image is required for commit-image-directory-delete.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryDelete(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .directory_name = invocation.m_directory_name,
-         .parent_directory_path = {},
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryDelete({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .directory_name = invocation.m_directory_name,
+        .parent_directory_path = {},
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"),
@@ -1076,13 +1092,14 @@ std::optional<QJsonObject> buildCommitDirectoryChildWriteReport(const CliInvocat
             QStringLiteral("--output-image is required for commit-image-directory-child-write.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryChildWrite(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .file_data = invocation.m_payload,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryChildWrite({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .file_data = invocation.m_payload,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"),
@@ -1111,12 +1128,13 @@ std::optional<QJsonObject> buildCommitDirectoryChildDeleteReport(const CliInvoca
             QStringLiteral("--output-image is required for commit-image-directory-child-delete.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryChildDelete(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyDirectoryChildDelete({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"),
@@ -1144,28 +1162,29 @@ std::optional<QJsonObject> buildCommitFileWriteReport(const CliInvocation& invoc
         *error = QStringLiteral("--output-image is required for commit-image-file-write.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileWrite(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .file_name = invocation.m_file_name,
-         .file_data = invocation.m_payload,
-         .parent_directory_path = {},
-         .compress_zlib = invocation.m_compress_zlib,
-         .compress_lzfse = invocation.m_compress_lzfse,
-         .compress_lzvn = invocation.m_compress_lzvn,
-         .compress_lzbitmap = invocation.m_compress_lzbitmap,
-         .xattrs = {},
-         .sparse_logical_size = 0,
-         .preserve_inode_metadata = false,
-         .inode_owner = 0,
-         .inode_group = 0,
-         .inode_mode = 0,
-         .inode_bsd_flags = 0,
-         .inode_create_time = 0,
-         .inode_mod_time = 0,
-         .inode_change_time = 0,
-         .inode_access_time = 0,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileWrite({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .file_name = invocation.m_file_name,
+        .file_data = invocation.m_payload,
+        .parent_directory_path = {},
+        .compress_zlib = invocation.m_compress_zlib,
+        .compress_lzfse = invocation.m_compress_lzfse,
+        .compress_lzvn = invocation.m_compress_lzvn,
+        .compress_lzbitmap = invocation.m_compress_lzbitmap,
+        .xattrs = {},
+        .sparse_logical_size = 0,
+        .preserve_inode_metadata = false,
+        .inode_owner = 0,
+        .inode_group = 0,
+        .inode_mode = 0,
+        .inode_bsd_flags = 0,
+        .inode_create_time = 0,
+        .inode_mod_time = 0,
+        .inode_change_time = 0,
+        .inode_access_time = 0,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"),
@@ -1193,28 +1212,29 @@ std::optional<QJsonObject> buildCommitFileInsertReport(const CliInvocation& invo
         *error = QStringLiteral("--output-image is required for commit-image-file-insert.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileInsert(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .file_name = invocation.m_file_name,
-         .file_data = invocation.m_payload,
-         .parent_directory_path = {},
-         .compress_zlib = invocation.m_compress_zlib,
-         .compress_lzfse = invocation.m_compress_lzfse,
-         .compress_lzvn = invocation.m_compress_lzvn,
-         .compress_lzbitmap = invocation.m_compress_lzbitmap,
-         .xattrs = invocation.m_xattrs,
-         .sparse_logical_size = invocation.m_sparse_logical_size,
-         .preserve_inode_metadata = false,
-         .inode_owner = 0,
-         .inode_group = 0,
-         .inode_mode = 0,
-         .inode_bsd_flags = 0,
-         .inode_create_time = 0,
-         .inode_mod_time = 0,
-         .inode_change_time = 0,
-         .inode_access_time = 0,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileInsert({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .file_name = invocation.m_file_name,
+        .file_data = invocation.m_payload,
+        .parent_directory_path = {},
+        .compress_zlib = invocation.m_compress_zlib,
+        .compress_lzfse = invocation.m_compress_lzfse,
+        .compress_lzvn = invocation.m_compress_lzvn,
+        .compress_lzbitmap = invocation.m_compress_lzbitmap,
+        .xattrs = invocation.m_xattrs,
+        .sparse_logical_size = invocation.m_sparse_logical_size,
+        .preserve_inode_metadata = false,
+        .inode_owner = 0,
+        .inode_group = 0,
+        .inode_mode = 0,
+        .inode_bsd_flags = 0,
+        .inode_create_time = 0,
+        .inode_mod_time = 0,
+        .inode_change_time = 0,
+        .inode_access_time = 0,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"), QStringLiteral("APFS in-place file insert commit"));
@@ -1241,12 +1261,13 @@ std::optional<QJsonObject> buildCommitFileCloneReport(const CliInvocation& invoc
         *error = QStringLiteral("--output-image is required for commit-image-file-clone.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileClone(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .source_file_name = invocation.m_file_name,
-         .clone_file_name = invocation.m_directory_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileClone({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .source_file_name = invocation.m_file_name,
+        .clone_file_name = invocation.m_directory_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"), QStringLiteral("APFS in-place file clone commit"));
@@ -1274,11 +1295,12 @@ std::optional<QJsonObject> buildCommitResizeReport(const CliInvocation& invocati
         *error = QStringLiteral("--output-image is required for commit-image-resize.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyResize(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .new_size_bytes = invocation.m_new_size_bytes,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyResize({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .new_size_bytes = invocation.m_new_size_bytes,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"),
@@ -1307,12 +1329,13 @@ std::optional<QJsonObject> buildCommitFileHardlinkReport(const CliInvocation& in
         *error = QStringLiteral("--output-image is required for commit-image-file-hardlink.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileHardlink(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .source_file_name = invocation.m_file_name,
-         .link_file_name = invocation.m_directory_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileHardlink({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .source_file_name = invocation.m_file_name,
+        .link_file_name = invocation.m_directory_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"),
@@ -1341,11 +1364,12 @@ std::optional<QJsonObject> buildCommitFileDeleteReport(const CliInvocation& invo
         *error = QStringLiteral("--output-image is required for commit-image-file-delete.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileDelete(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .file_name = invocation.m_file_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileDelete({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .file_name = invocation.m_file_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     QJsonObject report;
     report.insert(QStringLiteral("ok"), commit.ok);
     report.insert(QStringLiteral("operation"), QStringLiteral("APFS in-place file delete commit"));
@@ -1389,21 +1413,22 @@ QJsonObject commitResultReport(const sak::PartitionApfsImageCheckpointCommitResu
 
 std::optional<QJsonObject> buildCommitRawFileWriteReport(const CliInvocation& invocation,
                                                          QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFileWrite(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .file_name = invocation.m_file_name,
-         .file_data = invocation.m_payload,
-         .file_data_path = {},
-         .file_data_stream_size = 0,
-         .parent_directory_path = invocation.m_parent_directory_path,
-         .compress_zlib = invocation.m_compress_zlib,
-         .compress_lzfse = invocation.m_compress_lzfse,
-         .compress_lzvn = invocation.m_compress_lzvn,
-         .compress_lzbitmap = invocation.m_compress_lzbitmap,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFileWrite({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .file_name = invocation.m_file_name,
+        .file_data = invocation.m_payload,
+        .file_data_path = {},
+        .file_data_stream_size = 0,
+        .parent_directory_path = invocation.m_parent_directory_path,
+        .compress_zlib = invocation.m_compress_zlib,
+        .compress_lzfse = invocation.m_compress_lzfse,
+        .compress_lzvn = invocation.m_compress_lzvn,
+        .compress_lzbitmap = invocation.m_compress_lzbitmap,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(commit,
                               QStringLiteral(
                                   "APFS raw in-place file write (create-or-replace) commit"),
@@ -1413,99 +1438,105 @@ std::optional<QJsonObject> buildCommitRawFileWriteReport(const CliInvocation& in
 
 std::optional<QJsonObject> buildCommitRawFileInsertReport(const CliInvocation& invocation,
                                                           QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFileInsert(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .file_name = invocation.m_file_name,
-         .file_data = invocation.m_payload,
-         .file_data_path = {},
-         .file_data_stream_size = 0,
-         .parent_directory_path = invocation.m_parent_directory_path,
-         .compress_zlib = invocation.m_compress_zlib,
-         .compress_lzfse = invocation.m_compress_lzfse,
-         .compress_lzvn = invocation.m_compress_lzvn,
-         .compress_lzbitmap = invocation.m_compress_lzbitmap,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFileInsert({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .file_name = invocation.m_file_name,
+        .file_data = invocation.m_payload,
+        .file_data_path = {},
+        .file_data_stream_size = 0,
+        .parent_directory_path = invocation.m_parent_directory_path,
+        .compress_zlib = invocation.m_compress_zlib,
+        .compress_lzfse = invocation.m_compress_lzfse,
+        .compress_lzvn = invocation.m_compress_lzvn,
+        .compress_lzbitmap = invocation.m_compress_lzbitmap,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place file insert commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawFileDeleteReport(const CliInvocation& invocation,
                                                           QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFileDelete(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .file_name = invocation.m_file_name,
-         .parent_directory_path = invocation.m_parent_directory_path,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFileDelete({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .file_name = invocation.m_file_name,
+        .parent_directory_path = invocation.m_parent_directory_path,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place file delete commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawFileRenameReport(const CliInvocation& invocation,
                                                           QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFileRename(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .file_name = invocation.m_file_name,
-         .new_file_name = invocation.m_directory_name,
-         .parent_directory_path = invocation.m_parent_directory_path,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFileRename({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .file_name = invocation.m_file_name,
+        .new_file_name = invocation.m_directory_name,
+        .parent_directory_path = invocation.m_parent_directory_path,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place file rename commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawDirectoryCreateReport(const CliInvocation& invocation,
                                                                QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryCreate(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .directory_name = invocation.m_directory_name,
-         .parent_directory_path = invocation.m_parent_directory_path,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryCreate({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .directory_name = invocation.m_directory_name,
+        .parent_directory_path = invocation.m_parent_directory_path,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place directory create commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawDirectoryDeleteReport(const CliInvocation& invocation,
                                                                QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryDelete(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .directory_name = invocation.m_directory_name,
-         .parent_directory_path = {},
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryDelete({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .directory_name = invocation.m_directory_name,
+        .parent_directory_path = {},
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place directory delete commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawDirectoryChildWriteReport(const CliInvocation& invocation,
                                                                    QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryChildWrite(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .file_data = invocation.m_payload,
-         .file_data_path = {},
-         .file_data_stream_size = 0,
-         .compress_zlib = invocation.m_compress_zlib,
-         .compress_lzfse = invocation.m_compress_lzfse,
-         .compress_lzvn = invocation.m_compress_lzvn,
-         .compress_lzbitmap = invocation.m_compress_lzbitmap,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryChildWrite({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .file_data = invocation.m_payload,
+        .file_data_path = {},
+        .file_data_stream_size = 0,
+        .compress_zlib = invocation.m_compress_zlib,
+        .compress_lzfse = invocation.m_compress_lzfse,
+        .compress_lzvn = invocation.m_compress_lzvn,
+        .compress_lzbitmap = invocation.m_compress_lzbitmap,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit,
         QStringLiteral("APFS raw in-place directory-child write (create-or-replace) commit"),
@@ -1515,14 +1546,15 @@ std::optional<QJsonObject> buildCommitRawDirectoryChildWriteReport(const CliInvo
 
 std::optional<QJsonObject> buildCommitRawDirectoryChildDeleteReport(const CliInvocation& invocation,
                                                                     QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryChildDelete(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawDirectoryChildDelete({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(commit,
                               QStringLiteral("APFS raw in-place directory-child delete commit"),
                               invocation,
@@ -1535,30 +1567,32 @@ std::optional<QJsonObject> buildCommitFileMoveReport(const CliInvocation& invoca
         *error = QStringLiteral("--output-image is required for commit-image-file-move.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileMove(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .source_directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .destination_directory_name = invocation.m_destination_directory_name,
-         .new_file_name = invocation.m_new_file_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFileMove({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .source_directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .destination_directory_name = invocation.m_destination_directory_name,
+        .new_file_name = invocation.m_new_file_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS in-place file move commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawFileMoveReport(const CliInvocation& invocation,
                                                         QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFileMove(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .source_directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .destination_directory_name = invocation.m_destination_directory_name,
-         .new_file_name = invocation.m_new_file_name,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFileMove({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .source_directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .destination_directory_name = invocation.m_destination_directory_name,
+        .new_file_name = invocation.m_new_file_name,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place file move commit"), invocation, error);
 }
@@ -1569,30 +1603,32 @@ std::optional<QJsonObject> buildCommitFilePatchReport(const CliInvocation& invoc
         *error = QStringLiteral("--output-image is required for commit-image-file-patch.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFilePatch(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .patch_offset_bytes = invocation.m_patch_offset_bytes,
-         .patch_data = invocation.m_payload,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlyFilePatch({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .patch_offset_bytes = invocation.m_patch_offset_bytes,
+        .patch_data = invocation.m_payload,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS in-place file patch commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawFilePatchReport(const CliInvocation& invocation,
                                                          QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFilePatch(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .directory_name = invocation.m_directory_name,
-         .file_name = invocation.m_file_name,
-         .patch_offset_bytes = invocation.m_patch_offset_bytes,
-         .patch_data = invocation.m_payload,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFilePatch({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .directory_name = invocation.m_directory_name,
+        .file_name = invocation.m_file_name,
+        .patch_offset_bytes = invocation.m_patch_offset_bytes,
+        .patch_data = invocation.m_payload,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place file patch commit"), invocation, error);
 }
@@ -1603,24 +1639,26 @@ std::optional<QJsonObject> buildCommitSnapshotCreateReport(const CliInvocation& 
         *error = QStringLiteral("--output-image is required for commit-image-snapshot-create.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlySnapshotCreate(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .snapshot_name = invocation.m_snapshot_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlySnapshotCreate({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .snapshot_name = invocation.m_snapshot_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS in-place snapshot create commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawSnapshotCreateReport(const CliInvocation& invocation,
                                                               QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawSnapshotCreate(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .snapshot_name = invocation.m_snapshot_name,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawSnapshotCreate({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .snapshot_name = invocation.m_snapshot_name,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place snapshot create commit"), invocation, error);
 }
@@ -1631,24 +1669,26 @@ std::optional<QJsonObject> buildCommitSnapshotDeleteReport(const CliInvocation& 
         *error = QStringLiteral("--output-image is required for commit-image-snapshot-delete.");
         return std::nullopt;
     }
-    const auto commit = sak::PartitionApfsWriter::commitImageOnlySnapshotDelete(
-        {.source_image_path = invocation.m_target_path,
-         .written_image_path = invocation.m_output_image_path,
-         .snapshot_name = invocation.m_snapshot_name,
-         .options = imageWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitImageOnlySnapshotDelete({
+        .source_image_path = invocation.m_target_path,
+        .written_image_path = invocation.m_output_image_path,
+        .snapshot_name = invocation.m_snapshot_name,
+        .options = imageWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS in-place snapshot delete commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawSnapshotDeleteReport(const CliInvocation& invocation,
                                                               QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawSnapshotDelete(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .snapshot_name = invocation.m_snapshot_name,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawSnapshotDelete({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .snapshot_name = invocation.m_snapshot_name,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place snapshot delete commit"), invocation, error);
 }
@@ -1671,54 +1711,58 @@ std::optional<QJsonObject> buildCommitSnapshotRevertReport(const CliInvocation& 
 
 std::optional<QJsonObject> buildCommitRawSnapshotRevertReport(const CliInvocation& invocation,
                                                               QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawSnapshotRevert(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .snapshot_name = invocation.m_snapshot_name,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawSnapshotRevert({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .snapshot_name = invocation.m_snapshot_name,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place snapshot revert commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawFileCloneReport(const CliInvocation& invocation,
                                                          QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFileClone(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .source_file_name = invocation.m_file_name,
-         .clone_file_name = invocation.m_new_file_name,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFileClone({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .source_file_name = invocation.m_file_name,
+        .clone_file_name = invocation.m_new_file_name,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place file clone commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawFileHardlinkReport(const CliInvocation& invocation,
                                                             QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawFileHardlink(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .source_file_name = invocation.m_file_name,
-         .link_file_name = invocation.m_new_file_name,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawFileHardlink({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .source_file_name = invocation.m_file_name,
+        .link_file_name = invocation.m_new_file_name,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place file hard link commit"), invocation, error);
 }
 
 std::optional<QJsonObject> buildCommitRawResizeReport(const CliInvocation& invocation,
                                                       QString* error) {
-    const auto commit = sak::PartitionApfsWriter::commitRawResize(
-        {.target_path = invocation.m_target_path,
-         .target_container_bytes = invocation.m_target_size_bytes,
-         .new_size_bytes = invocation.m_new_size_bytes,
-         .target_mutation_confirmed = invocation.m_confirm_target,
-         .allow_raw_device_target = invocation.m_allow_raw_target,
-         .options = rawWriteOptions(invocation.m_evidence_id)});
+    const auto commit = sak::PartitionApfsWriter::commitRawResize({
+        .target_path = invocation.m_target_path,
+        .target_container_bytes = invocation.m_target_size_bytes,
+        .new_size_bytes = invocation.m_new_size_bytes,
+        .target_mutation_confirmed = invocation.m_confirm_target,
+        .allow_raw_device_target = invocation.m_allow_raw_target,
+        .options = rawWriteOptions(invocation.m_evidence_id),
+    });
     return commitResultReport(
         commit, QStringLiteral("APFS raw in-place container resize commit"), invocation, error);
 }
@@ -1729,45 +1773,55 @@ std::optional<QJsonObject> buildCommitCommandReport(const CliInvocation& invocat
                                                     QString* error,
                                                     bool* handled) {
     using CommitBuilder = std::optional<QJsonObject> (*)(const CliInvocation&, QString*);
-    static const std::array<std::pair<QLatin1StringView, CommitBuilder>, 33> kCommitBuilders = {{
-        {QLatin1StringView("commit-image-checkpoint"), buildCommitCheckpointReport},
-        {QLatin1StringView("commit-image-file-move"), buildCommitFileMoveReport},
-        {QLatin1StringView("commit-raw-file-move"), buildCommitRawFileMoveReport},
-        {QLatin1StringView("commit-image-file-patch"), buildCommitFilePatchReport},
-        {QLatin1StringView("commit-raw-file-patch"), buildCommitRawFilePatchReport},
-        {QLatin1StringView("commit-image-file-write"), buildCommitFileWriteReport},
-        {QLatin1StringView("commit-image-directory-create"), buildCommitDirectoryCreateReport},
-        {QLatin1StringView("commit-image-directory-delete"), buildCommitDirectoryDeleteReport},
-        {QLatin1StringView("commit-image-directory-child-write"),
-         buildCommitDirectoryChildWriteReport},
-        {QLatin1StringView("commit-image-directory-child-delete"),
-         buildCommitDirectoryChildDeleteReport},
-        {QLatin1StringView("commit-image-file-insert"), buildCommitFileInsertReport},
-        {QLatin1StringView("commit-image-file-clone"), buildCommitFileCloneReport},
-        {QLatin1StringView("commit-image-file-hardlink"), buildCommitFileHardlinkReport},
-        {QLatin1StringView("commit-image-resize"), buildCommitResizeReport},
-        {QLatin1StringView("commit-image-file-delete"), buildCommitFileDeleteReport},
-        {QLatin1StringView("commit-image-file-rename"), buildCommitFileRenameReport},
-        {QLatin1StringView("commit-raw-file-insert"), buildCommitRawFileInsertReport},
-        {QLatin1StringView("commit-raw-file-write"), buildCommitRawFileWriteReport},
-        {QLatin1StringView("commit-raw-file-clone"), buildCommitRawFileCloneReport},
-        {QLatin1StringView("commit-raw-file-hardlink"), buildCommitRawFileHardlinkReport},
-        {QLatin1StringView("commit-raw-resize"), buildCommitRawResizeReport},
-        {QLatin1StringView("commit-raw-file-delete"), buildCommitRawFileDeleteReport},
-        {QLatin1StringView("commit-raw-file-rename"), buildCommitRawFileRenameReport},
-        {QLatin1StringView("commit-raw-directory-create"), buildCommitRawDirectoryCreateReport},
-        {QLatin1StringView("commit-raw-directory-delete"), buildCommitRawDirectoryDeleteReport},
-        {QLatin1StringView("commit-raw-directory-child-write"),
-         buildCommitRawDirectoryChildWriteReport},
-        {QLatin1StringView("commit-raw-directory-child-delete"),
-         buildCommitRawDirectoryChildDeleteReport},
-        {QLatin1StringView("commit-image-snapshot-create"), buildCommitSnapshotCreateReport},
-        {QLatin1StringView("commit-raw-snapshot-create"), buildCommitRawSnapshotCreateReport},
-        {QLatin1StringView("commit-image-snapshot-delete"), buildCommitSnapshotDeleteReport},
-        {QLatin1StringView("commit-raw-snapshot-delete"), buildCommitRawSnapshotDeleteReport},
-        {QLatin1StringView("commit-image-snapshot-revert"), buildCommitSnapshotRevertReport},
-        {QLatin1StringView("commit-raw-snapshot-revert"), buildCommitRawSnapshotRevertReport},
-    }};
+    static const std::array<std::pair<QLatin1StringView, CommitBuilder>, 33> kCommitBuilders = {
+        {
+            {QLatin1StringView("commit-image-checkpoint"), buildCommitCheckpointReport},
+            {QLatin1StringView("commit-image-file-move"), buildCommitFileMoveReport},
+            {QLatin1StringView("commit-raw-file-move"), buildCommitRawFileMoveReport},
+            {QLatin1StringView("commit-image-file-patch"), buildCommitFilePatchReport},
+            {QLatin1StringView("commit-raw-file-patch"), buildCommitRawFilePatchReport},
+            {QLatin1StringView("commit-image-file-write"), buildCommitFileWriteReport},
+            {QLatin1StringView("commit-image-directory-create"), buildCommitDirectoryCreateReport},
+            {QLatin1StringView("commit-image-directory-delete"), buildCommitDirectoryDeleteReport},
+            {
+                QLatin1StringView("commit-image-directory-child-write"),
+                buildCommitDirectoryChildWriteReport,
+            },
+            {
+                QLatin1StringView("commit-image-directory-child-delete"),
+                buildCommitDirectoryChildDeleteReport,
+            },
+            {QLatin1StringView("commit-image-file-insert"), buildCommitFileInsertReport},
+            {QLatin1StringView("commit-image-file-clone"), buildCommitFileCloneReport},
+            {QLatin1StringView("commit-image-file-hardlink"), buildCommitFileHardlinkReport},
+            {QLatin1StringView("commit-image-resize"), buildCommitResizeReport},
+            {QLatin1StringView("commit-image-file-delete"), buildCommitFileDeleteReport},
+            {QLatin1StringView("commit-image-file-rename"), buildCommitFileRenameReport},
+            {QLatin1StringView("commit-raw-file-insert"), buildCommitRawFileInsertReport},
+            {QLatin1StringView("commit-raw-file-write"), buildCommitRawFileWriteReport},
+            {QLatin1StringView("commit-raw-file-clone"), buildCommitRawFileCloneReport},
+            {QLatin1StringView("commit-raw-file-hardlink"), buildCommitRawFileHardlinkReport},
+            {QLatin1StringView("commit-raw-resize"), buildCommitRawResizeReport},
+            {QLatin1StringView("commit-raw-file-delete"), buildCommitRawFileDeleteReport},
+            {QLatin1StringView("commit-raw-file-rename"), buildCommitRawFileRenameReport},
+            {QLatin1StringView("commit-raw-directory-create"), buildCommitRawDirectoryCreateReport},
+            {QLatin1StringView("commit-raw-directory-delete"), buildCommitRawDirectoryDeleteReport},
+            {
+                QLatin1StringView("commit-raw-directory-child-write"),
+                buildCommitRawDirectoryChildWriteReport,
+            },
+            {
+                QLatin1StringView("commit-raw-directory-child-delete"),
+                buildCommitRawDirectoryChildDeleteReport,
+            },
+            {QLatin1StringView("commit-image-snapshot-create"), buildCommitSnapshotCreateReport},
+            {QLatin1StringView("commit-raw-snapshot-create"), buildCommitRawSnapshotCreateReport},
+            {QLatin1StringView("commit-image-snapshot-delete"), buildCommitSnapshotDeleteReport},
+            {QLatin1StringView("commit-raw-snapshot-delete"), buildCommitRawSnapshotDeleteReport},
+            {QLatin1StringView("commit-image-snapshot-revert"), buildCommitSnapshotRevertReport},
+            {QLatin1StringView("commit-raw-snapshot-revert"), buildCommitRawSnapshotRevertReport},
+        },
+    };
     for (const auto& [command, builder] : kCommitBuilders) {
         if (invocation.m_command == command) {
             *handled = true;
@@ -1824,7 +1878,8 @@ bool isFileNameCommand(const QString& command) {
         QStringLiteral("commit-image-file-move"),
         QStringLiteral("commit-raw-file-move"),
         QStringLiteral("commit-image-file-patch"),
-        QStringLiteral("commit-raw-file-patch")};
+        QStringLiteral("commit-raw-file-patch"),
+    };
     return kFileNameCommands.contains(command);
 }
 
@@ -1903,7 +1958,8 @@ bool commandTakesOptionalPayload(const QString& command) {
         QStringLiteral("commit-raw-file-write"),
         QStringLiteral("commit-raw-file-insert"),
         QStringLiteral("commit-image-file-patch"),
-        QStringLiteral("commit-raw-file-patch")};
+        QStringLiteral("commit-raw-file-patch"),
+    };
     return kOptionalPayloadCommands.contains(command);
 }
 
@@ -2068,35 +2124,37 @@ struct CliOptions {
 
 // Register every CLI option plus the positional command argument on `parser`.
 void registerCliOptions(QCommandLineParser& parser, CliOptions& options) {
-    parser.addOptions({options.m_target,
-                       options.m_size,
-                       options.m_new_size,
-                       options.m_block_size,
-                       options.m_volume_name,
-                       options.m_additional_volume_name,
-                       options.m_output_image,
-                       options.m_file_name,
-                       options.m_directory_name,
-                       options.m_parent_directory_path,
-                       options.m_new_file_name,
-                       options.m_destination_directory_name,
-                       options.m_payload,
-                       options.m_patch_offset,
-                       options.m_snapshot_name,
-                       options.m_output_json,
-                       options.m_evidence,
-                       options.m_confirm,
-                       options.m_allow_raw,
-                       options.m_compress_zlib,
-                       options.m_compress_lzfse,
-                       options.m_compress_lzvn,
-                       options.m_compress_lzbitmap,
-                       options.m_volume_password,
-                       options.m_recovery_key,
-                       options.m_volume_password_file,
-                       options.m_recovery_key_file,
-                       options.m_sparse_size,
-                       options.m_xattr});
+    parser.addOptions({
+        options.m_target,
+        options.m_size,
+        options.m_new_size,
+        options.m_block_size,
+        options.m_volume_name,
+        options.m_additional_volume_name,
+        options.m_output_image,
+        options.m_file_name,
+        options.m_directory_name,
+        options.m_parent_directory_path,
+        options.m_new_file_name,
+        options.m_destination_directory_name,
+        options.m_payload,
+        options.m_patch_offset,
+        options.m_snapshot_name,
+        options.m_output_json,
+        options.m_evidence,
+        options.m_confirm,
+        options.m_allow_raw,
+        options.m_compress_zlib,
+        options.m_compress_lzfse,
+        options.m_compress_lzvn,
+        options.m_compress_lzbitmap,
+        options.m_volume_password,
+        options.m_recovery_key,
+        options.m_volume_password_file,
+        options.m_recovery_key_file,
+        options.m_sparse_size,
+        options.m_xattr,
+    });
     parser.addPositionalArgument(
         QStringLiteral("command"),
         QStringLiteral(
@@ -2110,45 +2168,45 @@ std::optional<CliInvocation> parseCliInvocation(const QCommandLineParser& parser
                                                 const CliOptions& options,
                                                 QString* error) {
     return invocationFromParser(parser,
-                                {.m_target = &options.m_target,
-                                 .m_size = &options.m_size,
-                                 .m_new_size = &options.m_new_size,
-                                 .m_block_size = &options.m_block_size,
-                                 .m_volume_name = &options.m_volume_name,
-                                 .m_additional_volume_name = &options.m_additional_volume_name,
-                                 .m_output_image = &options.m_output_image,
-                                 .m_file_name = &options.m_file_name,
-                                 .m_directory_name = &options.m_directory_name,
-                                 .m_parent_directory_path = &options.m_parent_directory_path,
-                                 .m_new_file_name = &options.m_new_file_name,
-                                 .m_destination_directory_name =
-                                     &options.m_destination_directory_name,
-                                 .m_payload = &options.m_payload,
-                                 .m_patch_offset = &options.m_patch_offset,
-                                 .m_snapshot_name = &options.m_snapshot_name,
-                                 .m_evidence = &options.m_evidence,
-                                 .m_confirm = &options.m_confirm,
-                                 .m_allow_raw = &options.m_allow_raw,
-                                 .m_compress_zlib = &options.m_compress_zlib,
-                                 .m_compress_lzfse = &options.m_compress_lzfse,
-                                 .m_compress_lzvn = &options.m_compress_lzvn,
-                                 .m_compress_lzbitmap = &options.m_compress_lzbitmap,
-                                 .m_volume_password = &options.m_volume_password,
-                                 .m_recovery_key = &options.m_recovery_key,
-                                 .m_volume_password_file = &options.m_volume_password_file,
-                                 .m_recovery_key_file = &options.m_recovery_key_file,
-                                 .m_sparse_size = &options.m_sparse_size,
-                                 .m_xattr = &options.m_xattr},
+                                {
+                                    .m_target = &options.m_target,
+                                    .m_size = &options.m_size,
+                                    .m_new_size = &options.m_new_size,
+                                    .m_block_size = &options.m_block_size,
+                                    .m_volume_name = &options.m_volume_name,
+                                    .m_additional_volume_name = &options.m_additional_volume_name,
+                                    .m_output_image = &options.m_output_image,
+                                    .m_file_name = &options.m_file_name,
+                                    .m_directory_name = &options.m_directory_name,
+                                    .m_parent_directory_path = &options.m_parent_directory_path,
+                                    .m_new_file_name = &options.m_new_file_name,
+                                    .m_destination_directory_name =
+                                        &options.m_destination_directory_name,
+                                    .m_payload = &options.m_payload,
+                                    .m_patch_offset = &options.m_patch_offset,
+                                    .m_snapshot_name = &options.m_snapshot_name,
+                                    .m_evidence = &options.m_evidence,
+                                    .m_confirm = &options.m_confirm,
+                                    .m_allow_raw = &options.m_allow_raw,
+                                    .m_compress_zlib = &options.m_compress_zlib,
+                                    .m_compress_lzfse = &options.m_compress_lzfse,
+                                    .m_compress_lzvn = &options.m_compress_lzvn,
+                                    .m_compress_lzbitmap = &options.m_compress_lzbitmap,
+                                    .m_volume_password = &options.m_volume_password,
+                                    .m_recovery_key = &options.m_recovery_key,
+                                    .m_volume_password_file = &options.m_volume_password_file,
+                                    .m_recovery_key_file = &options.m_recovery_key_file,
+                                    .m_sparse_size = &options.m_sparse_size,
+                                    .m_xattr = &options.m_xattr,
+                                },
                                 error);
 }
-
-}  // namespace
 
 // Physical drive numbers backing the OS system volume, or empty if they cannot be
 // determined. Native (no elevation needed). A spanned/striped/mirrored system volume
 // can be backed by more than one physical disk, so every reported extent's disk is
 // returned, not just the first.
-static std::vector<int> osSystemPhysicalDrives() {
+std::vector<int> osSystemPhysicalDrives() {
     std::vector<int> drives;
     wchar_t win_dir[MAX_PATH] = {};
     const UINT len = GetWindowsDirectoryW(win_dir, MAX_PATH);
@@ -2187,7 +2245,7 @@ static std::vector<int> osSystemPhysicalDrives() {
 // Physical drive numbers backing a volume/device alias (\\.\C:, \\?\Volume{GUID},
 // \\.\GLOBALROOT\Device\HarddiskVolumeN). Empty when the path cannot be opened or
 // its disk extents cannot be queried. Native (no elevation needed).
-static std::vector<int> volumeBackingPhysicalDrives(const QString& path) {
+std::vector<int> volumeBackingPhysicalDrives(const QString& path) {
     std::vector<int> drives;
     const std::wstring wide = path.toStdWString();
     HANDLE handle = CreateFileW(
@@ -2219,7 +2277,7 @@ static std::vector<int> volumeBackingPhysicalDrives(const QString& path) {
 }
 
 // A \\.\X: or \\?\X: whole-volume handle addressed by drive letter.
-static bool isDriveLetterVolumePath(const QString& path) {
+bool isDriveLetterVolumePath(const QString& path) {
     if (path.size() != kDriveLetterVolumePathLength ||
         path[kDriveLetterVolumeColonIndex] != QLatin1Char(':') ||
         !path[kDriveLetterVolumeLetterIndex].isLetter()) {
@@ -2234,7 +2292,7 @@ static bool isDriveLetterVolumePath(const QString& path) {
 // \\.\HarddiskVolumeN and \\.\HarddiskN\PartitionM. A \\.\C: alias resolves to
 // the OS volume yet slips past a PhysicalDrive-prefix-only check; the backing
 // disk of any of these is resolved via IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS.
-static bool isWindowsRawVolumeAliasPath(const QString& path) {
+bool isWindowsRawVolumeAliasPath(const QString& path) {
     if (isDriveLetterVolumePath(path)) {
         return true;
     }
@@ -2250,7 +2308,7 @@ static bool isWindowsRawVolumeAliasPath(const QString& path) {
 
 // Refuse a \\.\PhysicalDriveN target that is PhysicalDrive0 or the OS system disk.
 // Fails closed when the number cannot be parsed or the OS identity is unknown.
-static QString physicalDriveTargetRefusal(const QString& path, const QString& prefix) {
+QString physicalDriveTargetRefusal(const QString& path, const QString& prefix) {
     bool ok = false;
     const int drive = path.mid(prefix.size()).toInt(&ok);
     if (!ok || drive < 0) {
@@ -2270,13 +2328,13 @@ static QString physicalDriveTargetRefusal(const QString& path, const QString& pr
         return QStringLiteral(
             "Refusing raw APFS write: target PhysicalDrive backs the OS system volume");
     }
-    return QString();
+    return {};
 }
 
 // Refuse a volume/device alias (\\.\C:, \Volume{GUID}, GLOBALROOT) whose backing
 // disk is PhysicalDrive0 or the OS system disk. Fails closed when the OS identity
 // or the alias's backing drive cannot be resolved.
-static QString volumeAliasTargetRefusal(const QString& path) {
+QString volumeAliasTargetRefusal(const QString& path) {
     const std::vector<int> os_drives = osSystemPhysicalDrives();
     if (os_drives.empty()) {
         return QStringLiteral(
@@ -2295,7 +2353,7 @@ static QString volumeAliasTargetRefusal(const QString& path) {
             "Refusing raw APFS write: volume/device target resolves to the OS system disk "
             "or PhysicalDrive0");
     }
-    return QString();
+    return {};
 }
 
 // Defense-in-depth OS-disk guard for confirmed raw-device APFS commands. The GUI
@@ -2307,9 +2365,9 @@ static QString volumeAliasTargetRefusal(const QString& path) {
 // OS volume yet bypass a PhysicalDrive-prefix-only check. Returns a refusal
 // reason, or an empty string when the target is provably a different disk / not a
 // raw whole-disk form this guard covers.
-static QString rawTargetProtectedDiskRefusal(const CliInvocation& invocation) {
+QString rawTargetProtectedDiskRefusal(const CliInvocation& invocation) {
     if (!invocation.m_allow_raw_target) {
-        return QString();
+        return {};
     }
     QString path = invocation.m_target_path.trimmed();
     path.replace(QLatin1Char('/'), QLatin1Char('\\'));
@@ -2324,8 +2382,10 @@ static QString rawTargetProtectedDiskRefusal(const CliInvocation& invocation) {
     if (isWindowsRawVolumeAliasPath(path)) {
         return volumeAliasTargetRefusal(path);
     }
-    return QString();
+    return {};
 }
+
+}  // namespace
 
 int main(int argc, char* argv[]) {
     const QCoreApplication app(argc, argv);

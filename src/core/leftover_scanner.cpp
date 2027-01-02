@@ -52,12 +52,12 @@ constexpr DWORD kMaxRegistryValueDataLen = 1024;
 // cannot be hijacked by a PATH/CWD-planted binary of the same name. Fail closed
 // (empty) if the Windows root cannot be trusted.
 QString system32Exe(const QString& exe) {
-    wchar_t buffer[MAX_PATH];
-    const UINT len = GetWindowsDirectoryW(buffer, MAX_PATH);
+    std::array<wchar_t, MAX_PATH> buffer{};
+    const UINT len = GetWindowsDirectoryW(buffer.data(), MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
         return {};
     }
-    return QDir::cleanPath(QString::fromWCharArray(buffer, static_cast<int>(len)) +
+    return QDir::cleanPath(QString::fromWCharArray(buffer.data(), static_cast<int>(len)) +
                            QStringLiteral("/System32/") + exe);
 }
 
@@ -264,15 +264,15 @@ const QStringList LeftoverScanner::kProtectedPaths = {
     "C:\\Windows\\System32",
     "C:\\Windows\\SysWOW64",
     "C:\\Windows\\WinSxS",
-    "C:\\Program Files\\Common Files\\Microsoft Shared",
+    R"(C:\Program Files\Common Files\Microsoft Shared)",
     "C:\\Program Files\\Windows",
     "C:\\ProgramData\\Microsoft",
     "C:\\Users\\Default",
     "C:\\Users\\Public",
-    "HKLM\\SOFTWARE\\Microsoft\\Windows",
-    "HKLM\\SOFTWARE\\Microsoft\\Windows NT",
-    "HKLM\\SYSTEM\\CurrentControlSet\\Control",
-    "HKLM\\SYSTEM\\CurrentControlSet\\Enum",
+    R"(HKLM\SOFTWARE\Microsoft\Windows)",
+    R"(HKLM\SOFTWARE\Microsoft\Windows NT)",
+    R"(HKLM\SYSTEM\CurrentControlSet\Control)",
+    R"(HKLM\SYSTEM\CurrentControlSet\Enum)",
     "HKCR\\CLSID\\{00000000-",
 };
 
@@ -409,7 +409,7 @@ QString LeftoverScanner::provenInstallLocation(const QString& screenedLocation,
         refusalOut = QStringLiteral("it is a reparse point (junction or symbolic link)");
         return {};
     }
-    const QString canonical = QDir::toNativeSeparators(info.canonicalFilePath());
+    QString canonical = QDir::toNativeSeparators(info.canonicalFilePath());
     if (canonical.isEmpty() ||
         !installLocationSyntaxRefusal(canonical, criticalInstallRoots()).isEmpty()) {
         refusalOut = QStringLiteral("it does not resolve to a literal local directory");
@@ -833,35 +833,35 @@ QVector<LeftoverItem> LeftoverScanner::scan(
         }
     };
 
-    auto runPhase = [&](auto scanner_fn) {
+    const auto run_phase = [&](auto scanner_fn) {
         if (!stopRequested.load()) {
             appendAndReportItems(all_items, scanner_fn(), report);
         }
     };
 
     // Phase 0: What the installer recorded before the uninstall and is still there
-    runPhase([&] { return scanInstallFootprint(); });
+    run_phase([&] { return scanInstallFootprint(); });
 
     // Phase 1: Known install location
-    runPhase([&] { return scanInstallLocation(stopRequested); });
+    run_phase([&] { return scanInstallLocation(stopRequested); });
 
     // Phase 2: Standard application directories
-    runPhase([&] { return scanKnownPaths(stopRequested); });
+    run_phase([&] { return scanKnownPaths(stopRequested); });
 
     // Phase 3: Registry (snapshot diff + known paths)
     if (m_level == ScanLevel::Moderate || m_level == ScanLevel::Advanced) {
-        runPhase(
+        run_phase(
             [&] { return scanRegistryDiff(stopRequested, rel.registry_ok, rel.registry_gap); });
-        runPhase([&] { return scanKnownRegistryPaths(stopRequested); });
+        run_phase([&] { return scanKnownRegistryPaths(stopRequested); });
     }
 
     // Phase 4: System objects (Advanced only)
     if (m_level == ScanLevel::Advanced) {
-        runPhase([&] { return scanSystemObjects(stopRequested, rel); });
+        run_phase([&] { return scanSystemObjects(stopRequested, rel); });
     }
 
     // Surface per-phase reliability (a shell-out phase that failed returns empty, which without
-    // this would read as an honest "nothing found"). runPhase skips a phase entirely when a stop
+    // this would read as an honest "nothing found"). run_phase skips a phase entirely when a stop
     // was already requested; leaving its flag true is correct -- the op reports cancellation
     // separately.
     if (reliability != nullptr) {
@@ -1072,7 +1072,7 @@ QVector<LeftoverItem> LeftoverScanner::reportOnlyInstallLocation() const {
 // ======================================================================
 
 QVector<LeftoverItem> LeftoverScanner::scanKnownPaths(
-    const std::atomic<bool>& stopRequested) const {
+    const std::atomic<bool>& stop_requested) const {
     QVector<LeftoverItem> items;
 
     // Scan roots come from environment variables (there is no OS-agnostic other source). That is
@@ -1102,27 +1102,27 @@ QVector<LeftoverItem> LeftoverScanner::scanKnownPaths(
     }
 
     for (const auto& base : base_dirs) {
-        if (stopRequested.load()) {
+        if (stop_requested.load()) {
             break;
         }
-        items.append(scanStandardDirs(base, stopRequested));
-        items.append(scanStandardFiles(base, stopRequested));
+        items.append(scanStandardDirs(base, stop_requested));
+        items.append(scanStandardFiles(base, stop_requested));
     }
 
     return items;
 }
 
 QVector<LeftoverItem> LeftoverScanner::scanStandardDirs(
-    const QString& basePath, const std::atomic<bool>& stopRequested) const {
+    const QString& base_path, const std::atomic<bool>& stop_requested) const {
     QVector<LeftoverItem> items;
-    const QDir base(basePath);
+    const QDir base(base_path);
     if (!base.exists()) {
         return items;
     }
 
     const auto entries = base.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const auto& entry : entries) {
-        if (stopRequested.load()) {
+        if (stop_requested.load()) {
             break;
         }
 
@@ -1131,7 +1131,7 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardDirs(
         // Direct match: directory name matches program or install dir
         if (const NameMatch match = matchName(dir_lower); match != NameMatch::None) {
             items.append(folderLeftover(
-                entry, QString("Leftover folder in %1").arg(basePath), match, stopRequested));
+                entry, QString("Leftover folder in %1").arg(base_path), match, stop_requested));
             continue;
         }
 
@@ -1142,7 +1142,7 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardDirs(
         const QDir pub_dir(entry.absoluteFilePath());
         const auto sub_entries = pub_dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const auto& sub : sub_entries) {
-            if (stopRequested.load()) {
+            if (stop_requested.load()) {
                 break;
             }
             const NameMatch match = matchName(sub.fileName().toLower());
@@ -1152,7 +1152,7 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardDirs(
             items.append(folderLeftover(sub,
                                         QStringLiteral("Leftover folder under publisher directory"),
                                         match,
-                                        stopRequested));
+                                        stop_requested));
         }
     }
 
@@ -1174,9 +1174,9 @@ LeftoverItem LeftoverScanner::folderLeftover(const QFileInfo& folder,
 }
 
 QVector<LeftoverItem> LeftoverScanner::scanStandardFiles(
-    const QString& basePath, const std::atomic<bool>& stopRequested) const {
+    const QString& base_path, const std::atomic<bool>& stop_requested) const {
     QVector<LeftoverItem> items;
-    const QDir base(basePath);
+    const QDir base(base_path);
     if (!base.exists()) {
         return items;
     }
@@ -1184,7 +1184,7 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardFiles(
     // QDir::System lists .lnk shortcuts whose program is gone too (Qt leaves them out otherwise).
     const auto files = base.entryInfoList(QDir::Files | QDir::System);
     for (const auto& file : files) {
-        if (stopRequested.load()) {
+        if (stop_requested.load()) {
             break;
         }
         const NameMatch match = matchName(file.completeBaseName().toLower());
@@ -1194,7 +1194,7 @@ QVector<LeftoverItem> LeftoverScanner::scanStandardFiles(
         LeftoverItem item;
         item.type = LeftoverItem::Type::File;
         item.path = QDir::toNativeSeparators(file.absoluteFilePath());
-        item.description = QString("Leftover file in %1").arg(basePath);
+        item.description = QString("Leftover file in %1").arg(base_path);
         item.sizeBytes = std::max<qint64>(0, ownFileSize(file.absoluteFilePath()));
         item.risk = classifyRisk(item.path, item.type);
         markIfNameOnly(item, match);
@@ -1255,10 +1255,10 @@ LeftoverScanner::NameMatch LeftoverScanner::registryKeyMatchesProgram(
     const QString key_lower = keyPath.toLower();
 
     // Skip Windows system keys
-    if (key_lower.contains("\\microsoft\\windows\\") ||
-        key_lower.contains("\\microsoft\\windows nt\\") ||
-        key_lower.contains("\\currentcontrolset\\control\\") ||
-        key_lower.contains("\\currentcontrolset\\enum\\")) {
+    if (key_lower.contains(R"(\microsoft\windows\)") ||
+        key_lower.contains(R"(\microsoft\windows nt\)") ||
+        key_lower.contains(R"(\currentcontrolset\control\)") ||
+        key_lower.contains(R"(\currentcontrolset\enum\)")) {
         return NameMatch::None;
     }
 
@@ -1297,7 +1297,7 @@ QVector<LeftoverItem> LeftoverScanner::scanKnownRegistryPaths(
         return items;
     }
 
-    auto checkKey =
+    const auto check_key =
         [&](HKEY hive, const QString& subkey, const QString& hiveName, const QString& description) {
             HKEY key = nullptr;
             LONG const rc =
@@ -1319,24 +1319,24 @@ QVector<LeftoverItem> LeftoverScanner::scanKnownRegistryPaths(
     // Check the program's own uninstall registry key
     if (!m_program.registryKeyPath.isEmpty()) {
         if (m_program.registryKeyPath.startsWith("HKLM\\")) {
-            checkKey(HKEY_LOCAL_MACHINE,
-                     m_program.registryKeyPath.mid(kRegistryHivePrefixLength),
-                     "HKLM",
-                     "Program uninstall key still exists");
+            check_key(HKEY_LOCAL_MACHINE,
+                      m_program.registryKeyPath.mid(kRegistryHivePrefixLength),
+                      "HKLM",
+                      "Program uninstall key still exists");
         } else if (m_program.registryKeyPath.startsWith("HKCU\\")) {
-            checkKey(HKEY_CURRENT_USER,
-                     m_program.registryKeyPath.mid(kRegistryHivePrefixLength),
-                     "HKCU",
-                     "Program uninstall key still exists");
+            check_key(HKEY_CURRENT_USER,
+                      m_program.registryKeyPath.mid(kRegistryHivePrefixLength),
+                      "HKCU",
+                      "Program uninstall key still exists");
         }
     }
 
     // Check for product keys under standard hives
     if (!m_installDirName.isEmpty()) {
         const QString dir_proper = QDir(m_screenedInstallLocation).dirName();
-        checkKey(
+        check_key(
             HKEY_CURRENT_USER, "Software\\" + dir_proper, "HKCU", "Leftover product registry key");
-        checkKey(
+        check_key(
             HKEY_LOCAL_MACHINE, "SOFTWARE\\" + dir_proper, "HKLM", "Leftover product registry key");
     }
 
@@ -1376,7 +1376,7 @@ QVector<QPair<QString, QString>> enumerateWin32Services(const std::atomic<bool>&
                                                         bool& ok) {
     QVector<QPair<QString, QString>> services;
 
-    const SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE);
+    auto* const scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE);
     if (scm == nullptr) {
         ok = false;  // cannot even open the SCM -> a failed read, not "none found"
         return services;
@@ -1475,12 +1475,14 @@ QVector<LeftoverItem> LeftoverScanner::scanScheduledTasks(const std::atomic<bool
         return items;
     }
     const auto result = sak::runProcess(schtasks,
-                                        {QStringLiteral("/query"),
-                                         QStringLiteral("/fo"),
-                                         QStringLiteral("CSV"),
-                                         QStringLiteral("/nh")},
+                                        {
+                                            QStringLiteral("/query"),
+                                            QStringLiteral("/fo"),
+                                            QStringLiteral("CSV"),
+                                            QStringLiteral("/nh"),
+                                        },
                                         kPowerShellTimeoutMs,
-                                        [&stopRequested]() { return stopRequested.load(); });
+                                        [&stopRequested] { return stopRequested.load(); });
     if (!result.succeeded()) {
         ok =
             false;  // schtasks failed/blocked/timed out -> empty is a FAILED read, not "none found"
@@ -1607,10 +1609,9 @@ void LeftoverScanner::scanFirewallDirection(const QStringList& netsh_args,
         ok = false;  // cannot resolve a trusted System32 netsh -> fail closed
         return;
     }
-    const auto result =
-        sak::runProcess(netsh, netsh_args, kPowerShellTimeoutMs, [&stopRequested]() {
-            return stopRequested.load();
-        });
+    const auto result = sak::runProcess(netsh, netsh_args, kPowerShellTimeoutMs, [&stopRequested] {
+        return stopRequested.load();
+    });
     if (!result.succeeded()) {
         ok = false;  // netsh failed/blocked/timed out -> empty is a FAILED read, not "none found"
         return;
@@ -1724,8 +1725,8 @@ RunValueRead readRunKeyValue(HKEY key, DWORD index) {
     std::vector<BYTE> data_buf(kMaxRegistryValueDataLen);
     RunValueRead out;
     for (;;) {
-        DWORD name_len = static_cast<DWORD>(name_buf.size());
-        DWORD data_len = static_cast<DWORD>(data_buf.size());
+        auto name_len = static_cast<DWORD>(name_buf.size());
+        auto data_len = static_cast<DWORD>(data_buf.size());
         DWORD type = 0;
         const LONG rc = RegEnumValueW(
             key, index, name_buf.data(), &name_len, nullptr, &type, data_buf.data(), &data_len);
@@ -1962,12 +1963,14 @@ bool leftoverInsideOwnInstallSubfolder(const QString& path_native,
 }  // namespace
 
 LeftoverScanner::SystemFolders LeftoverScanner::liveSystemFolders() {
-    return {.windows = knownFolderPath(FOLDERID_Windows),
-            .program_files = knownFolderPath(FOLDERID_ProgramFiles),
-            .program_files_common = knownFolderPath(FOLDERID_ProgramFilesCommon),
-            .program_data = knownFolderPath(FOLDERID_ProgramData),
-            .user_profiles = knownFolderPath(FOLDERID_UserProfiles),
-            .public_profile = knownFolderPath(FOLDERID_Public)};
+    return {
+        .windows = knownFolderPath(FOLDERID_Windows),
+        .program_files = knownFolderPath(FOLDERID_ProgramFiles),
+        .program_files_common = knownFolderPath(FOLDERID_ProgramFilesCommon),
+        .program_data = knownFolderPath(FOLDERID_ProgramData),
+        .user_profiles = knownFolderPath(FOLDERID_UserProfiles),
+        .public_profile = knownFolderPath(FOLDERID_Public),
+    };
 }
 
 QStringList LeftoverScanner::protectedPathsFor(const SystemFolders& folders) {

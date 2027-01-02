@@ -61,7 +61,7 @@ inline constexpr int kPipeHeaderSize = 5;
 inline constexpr uint32_t kPipeMaxPayload = 4 * 1024 * 1024;
 
 /// @brief Named pipe base path
-inline constexpr char kPipeBasePath[] = "\\\\.\\pipe\\SAK_Elevated_";
+inline constexpr const char* kPipeBasePath = R"(\\.\pipe\SAK_Elevated_)";
 
 /// @brief Helper inactivity timeout (5 minutes)
 inline constexpr int kHelperTimeoutMs = 5 * 60 * 1000;
@@ -194,7 +194,7 @@ inline constexpr int kPipeNonceHexWidth = 16;
     if (std::cmp_greater(payload.size(), kPipeMaxPayload)) {
         return {};
     }
-    uint32_t payload_len = static_cast<uint32_t>(payload.size());
+    const auto payload_len = static_cast<uint32_t>(payload.size());
     QByteArray frame;
     frame.reserve(kPipeHeaderSize + static_cast<int>(payload_len));
 
@@ -388,7 +388,7 @@ struct PipeMessage {
 /// @brief Generate a unique pipe name with random nonce
 [[nodiscard]] inline QString generatePipeName() {
     // Use process ID + random to prevent pipe squatting
-    quint32 pid = static_cast<quint32>(QCoreApplication::applicationPid());
+    const auto pid = static_cast<quint32>(QCoreApplication::applicationPid());
     quint64 nonce = 0;
 
     // Crypto-quality randomness: system() is the OS CSPRNG (BCryptGenRandom on Windows), not

@@ -50,7 +50,7 @@ struct NativeFrame {
     enum class Status {
         Ok,        ///< A complete, valid frame was decoded into `message`.
         NeedMore,  ///< The buffer does not yet hold a full frame; read more bytes.
-        Error      ///< The frame is malformed (bad length or non-object JSON).
+        Error,     ///< The frame is malformed (bad length or non-object JSON).
     };
 
     Status status{Status::NeedMore};

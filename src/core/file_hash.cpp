@@ -21,7 +21,6 @@
 #include <iomanip>
 #include <sstream>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 namespace sak {
@@ -57,7 +56,7 @@ file_hasher::file_hasher(hash_algorithm algorithm, std::size_t chunk_size) noexc
 
 auto file_hasher::calculateHash(const std::filesystem::path& file_path,
                                 hash_progress_callback progress,
-                                std::stop_token stop_token) const
+                                const std::stop_token& stop_token) const
     -> std::expected<std::string, error_code> {
     // An empty path is rejected by the exists() check below and reported as
     // file_not_found. No assert, for the reason given on the constructor.
@@ -110,11 +109,12 @@ auto file_hasher::calculateHash(std::span<const std::byte> data) const
 
 auto file_hasher::verifyHash(const std::filesystem::path& file_path,
                              std::string_view expected_hash,
-                             std::stop_token stop_token) const -> std::expected<bool, error_code> {
+                             const std::stop_token& stop_token) const
+    -> std::expected<bool, error_code> {
     // An empty file_path is reported as file_not_found by calculateHash, and an
     // empty expected_hash simply does not match. No asserts: both are handled
     // identically in Release, and asserting would abort a Debug build instead.
-    auto calculated = calculateHash(file_path, nullptr, std::move(stop_token));
+    auto calculated = calculateHash(file_path, nullptr, stop_token);
     if (!calculated) {
         return std::unexpected(calculated.error());
     }
@@ -136,7 +136,7 @@ auto file_hasher::verifyHash(const std::filesystem::path& file_path,
 
 auto file_hasher::calculateMd5(const std::filesystem::path& file_path,
                                hash_progress_callback& progress,
-                               std::stop_token stop_token) const
+                               const std::stop_token& stop_token) const
     -> std::expected<std::string, error_code> {
     // file_path is not asserted: an empty path fails the QFile open below and is
     // reported. m_chunk_size stays asserted because it is an invariant this
@@ -180,7 +180,7 @@ auto file_hasher::calculateMd5(const std::filesystem::path& file_path,
 
 auto file_hasher::calculateSha256(const std::filesystem::path& file_path,
                                   hash_progress_callback& progress,
-                                  std::stop_token stop_token) const
+                                  const std::stop_token& stop_token) const
     -> std::expected<std::string, error_code> {
     // See calculateMd5: file_path is handled at the open, m_chunk_size is a
     // constructor-guaranteed invariant.

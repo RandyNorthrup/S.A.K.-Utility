@@ -283,13 +283,15 @@ static constexpr uint32_t kByteMask = 0xFFu;
 static constexpr int kBitsPerWord = 16;
 static constexpr uint32_t kWordMask = 0xFFFFu;
 
+namespace {
+
 // MS-PST 2.2.2.7.1 / 2.2.2.8.1: 32-bit "weak" CRC. Standard reflected CRC-32
 // lookup table (poly 0xEDB88320) with initial value 0 and NO final inversion --
 // this differs from ISO 3309 CRC-32, which pre/post-inverts with 0xFFFFFFFF.
 // Writes the computed CRC to @p out; returns false (without writing) when the
 // requested range lies outside @p data so the caller fails closed rather than
 // hashing a truncated span.
-static bool msPstWeakCrc(const QByteArray& data, int offset, int len, uint32_t& out) {
+bool msPstWeakCrc(const QByteArray& data, int offset, int len, uint32_t& out) {
     static const std::array<uint32_t, 256> kTable = [] {
         std::array<uint32_t, 256> table{};
         for (uint32_t i = 0; i < 256; ++i) {
@@ -321,14 +323,14 @@ static bool msPstWeakCrc(const QByteArray& data, int offset, int len, uint32_t& 
 // exceeds 4 GiB (a >4 GiB OST/PST), which would false-reject every trailer past
 // that mark. Authenticates that a page/block trailer belongs at its file offset
 // with its declared BID.
-static uint16_t msPstComputeSig(uint64_t ib, uint64_t bid) {
+uint16_t msPstComputeSig(uint64_t ib, uint64_t bid) {
     const uint64_t value = ib ^ bid;
     return static_cast<uint16_t>(((value >> kBitsPerWord) ^ value) & kWordMask);
 }
 
 // MS-OXCMSG: PR_SUBJECT may begin with a prefix marker (U+0001) followed by
 // a single character encoding the prefix length.  Strip these control bytes.
-static QString stripSubjectPrefix(const QString& subject) {
+QString stripSubjectPrefix(const QString& subject) {
     if (subject.size() >= kSubjectPrefixMinChars && subject.at(0) == QChar(kSubjectPrefixMarker)) {
         return subject.mid(kSubjectPrefixStripChars);
     }
@@ -340,7 +342,7 @@ static QString stripSubjectPrefix(const QString& subject) {
 // ============================================================================
 
 /// Types whose PC/TC values are stored as HNIDs requiring resolution
-static bool isHnidResolvableType(uint16_t prop_type) {
+bool isHnidResolvableType(uint16_t prop_type) {
     return prop_type == sak::email::kPropTypeString8 || prop_type == sak::email::kPropTypeUnicode ||
            prop_type == sak::email::kPropTypeBinary ||
            prop_type == sak::email::kPropTypeMultiInt32 ||
@@ -349,13 +351,13 @@ static bool isHnidResolvableType(uint16_t prop_type) {
 }
 
 /// PC variable types: HNID-resolvable + large fixed types (>4 bytes)
-static bool isPcVariableType(uint16_t prop_type) {
+bool isPcVariableType(uint16_t prop_type) {
     return isHnidResolvableType(prop_type) || prop_type == sak::email::kPropTypeSysTime ||
            prop_type == sak::email::kPropTypeInt64 || prop_type == sak::email::kPropTypeFloat64;
 }
 
 /// Validate that the PST data version is a known format
-static bool isKnownDataVersion(uint16_t version) {
+bool isKnownDataVersion(uint16_t version) {
     // MS-PST 2.2.2.6: an ANSI store's wVer is 14 OR 15 (both accepted); 15 stays classified as
     // ANSI since 15 < kUnicodeVersion and 15 != kUnicode4kVersion.
     return version == sak::email::kAnsiVersion || version == sak::email::kAnsiVersion2 ||
@@ -367,7 +369,7 @@ static bool isKnownDataVersion(uint16_t version) {
 // ============================================================================
 
 template <typename T>
-static T localReadLE(const QByteArray& data, int offset) {
+T localReadLE(const QByteArray& data, int offset) {
     // Bounds-check every fixed read: BTree leaf loops derive the record stride
     // from an attacker-controlled entry_size that can be smaller than the fixed
     // record actually read (e.g. a legacy page reading a uint32 at off+24 while
@@ -382,35 +384,35 @@ static T localReadLE(const QByteArray& data, int offset) {
     return value;
 }
 
-static QString formatInt16Value(const QByteArray& raw) {
+QString formatInt16Value(const QByteArray& raw) {
     if (raw.size() < kInt16PropertyBytes) {
         return QStringLiteral("<invalid>");
     }
     return QString::number(localReadLE<int16_t>(raw, 0));
 }
 
-static QString formatInt32Value(const QByteArray& raw) {
+QString formatInt32Value(const QByteArray& raw) {
     if (raw.size() < kInt32PropertyBytes) {
         return QStringLiteral("<invalid>");
     }
     return QString::number(localReadLE<int32_t>(raw, 0));
 }
 
-static QString formatInt64Value(const QByteArray& raw) {
+QString formatInt64Value(const QByteArray& raw) {
     if (raw.size() < kInt64PropertyBytes) {
         return QStringLiteral("<invalid>");
     }
     return QString::number(localReadLE<int64_t>(raw, 0));
 }
 
-static QString formatBooleanValue(const QByteArray& raw) {
+QString formatBooleanValue(const QByteArray& raw) {
     if (raw.size() < 1) {
         return QStringLiteral("<invalid>");
     }
     return (raw[0] != 0) ? QStringLiteral("true") : QStringLiteral("false");
 }
 
-static QString formatFloat64Value(const QByteArray& raw) {
+QString formatFloat64Value(const QByteArray& raw) {
     if (raw.size() < kInt64PropertyBytes) {
         return QStringLiteral("<invalid>");
     }
@@ -419,7 +421,7 @@ static QString formatFloat64Value(const QByteArray& raw) {
     return QString::number(val, 'g', kFloat64DisplayPrecision);
 }
 
-static QString formatString8Value(const QByteArray& raw) {
+QString formatString8Value(const QByteArray& raw) {
     // PT_STRING8 properties can be encoded in various codepages.
     // Try UTF-8 first (most modern systems).
     auto utf8_result = QString::fromUtf8(raw);
@@ -452,7 +454,7 @@ static QString formatString8Value(const QByteArray& raw) {
     return QString::fromLatin1(raw);
 }
 
-static QString formatUnicodeValue(const QByteArray& raw) {
+QString formatUnicodeValue(const QByteArray& raw) {
     if (raw.size() < kInt16PropertyBytes) {
         return {};
     }
@@ -465,7 +467,7 @@ static QString formatUnicodeValue(const QByteArray& raw) {
     return result;
 }
 
-static QString formatSysTimeValue(const QByteArray& raw) {
+QString formatSysTimeValue(const QByteArray& raw) {
     if (raw.size() < kInt64PropertyBytes) {
         return QStringLiteral("<invalid>");
     }
@@ -479,7 +481,7 @@ static QString formatSysTimeValue(const QByteArray& raw) {
     return QDateTime::fromMSecsSinceEpoch(unix_ms, QTimeZone::UTC).toString(Qt::ISODate);
 }
 
-static QString formatBinaryValue(const QByteArray& raw) {
+QString formatBinaryValue(const QByteArray& raw) {
     constexpr int kMaxInlineHexBytes = 32;
     if (raw.size() <= kMaxInlineHexBytes) {
         return raw.toHex(' ');
@@ -490,7 +492,7 @@ static QString formatBinaryValue(const QByteArray& raw) {
 using PropFormatter = QString (*)(const QByteArray&);
 
 // clang-format off
-static const QHash<uint16_t, PropFormatter>& propFormatters() {
+const QHash<uint16_t, PropFormatter>& propFormatters() {
     static const QHash<uint16_t, PropFormatter> kMap = {
         {sak::email::kPropTypeInt16,    formatInt16Value},
         {sak::email::kPropTypeInt32,    formatInt32Value},
@@ -516,7 +518,7 @@ using FolderSetter = void (*)(sak::PstFolder&, const sak::MapiProperty&);
 using AttachSetter = void (*)(sak::PstAttachmentInfo&, const QString&);
 
 // clang-format off
-static const QHash<uint16_t, DetailSetter>& messageIdentityDetailSetters() {
+const QHash<uint16_t, DetailSetter>& messageIdentityDetailSetters() {
     static const QHash<uint16_t, DetailSetter> kMap = {
         {sak::email::kPropIdSubject,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
@@ -524,29 +526,39 @@ static const QHash<uint16_t, DetailSetter>& messageIdentityDetailSetters() {
          },},
         {sak::email::kPropIdSenderName,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
-             if (d.sender_name.isEmpty()) d.sender_name = p.display_value;
+             if (d.sender_name.isEmpty()) {
+                 d.sender_name = p.display_value;
+             }
          },},
         {sak::email::kPropIdSentRepresentingName,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
-             if (d.sender_name.isEmpty()) d.sender_name = p.display_value;
+             if (d.sender_name.isEmpty()) {
+                 d.sender_name = p.display_value;
+             }
          },},
         {sak::email::kPropIdSenderEmail,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
-             if (d.sender_email.isEmpty()) d.sender_email = p.display_value;
+             if (d.sender_email.isEmpty()) {
+                 d.sender_email = p.display_value;
+             }
          },},
         {sak::email::kPropIdSentRepresentingEmail,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
-             if (d.sender_email.isEmpty()) d.sender_email = p.display_value;
+             if (d.sender_email.isEmpty()) {
+                 d.sender_email = p.display_value;
+             }
          },},
         {sak::email::kPropIdMessageDeliveryTime,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
-             if (!d.date.isValid())
+             if (!d.date.isValid()) {
                  d.date = QDateTime::fromString(p.display_value, Qt::ISODate);
+             }
          },},
         {sak::email::kPropIdClientSubmitTime,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
-             if (!d.date.isValid())
+             if (!d.date.isValid()) {
                  d.date = QDateTime::fromString(p.display_value, Qt::ISODate);
+             }
          },},
         {sak::email::kPropIdMessageSize,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
@@ -564,7 +576,7 @@ static const QHash<uint16_t, DetailSetter>& messageIdentityDetailSetters() {
     return kMap;
 }
 
-static const QHash<uint16_t, DetailSetter>& messageBodyDetailSetters() {
+const QHash<uint16_t, DetailSetter>& messageBodyDetailSetters() {
     static const QHash<uint16_t, DetailSetter> kMap = {
         {sak::email::kPropIdBody,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
@@ -606,7 +618,7 @@ static const QHash<uint16_t, DetailSetter>& messageBodyDetailSetters() {
     return kMap;
 }
 
-static const QHash<uint16_t, DetailSetter>& contactTaskDetailSetters() {
+const QHash<uint16_t, DetailSetter>& contactTaskDetailSetters() {
     static const QHash<uint16_t, DetailSetter> kMap = {
         {sak::email::kPropIdGivenName,
          [](sak::PstItemDetail& d, const sak::MapiProperty& p) {
@@ -648,7 +660,7 @@ static const QHash<uint16_t, DetailSetter>& contactTaskDetailSetters() {
     return kMap;
 }
 
-static const QHash<uint16_t, DetailSetter>& detailSetters() {
+const QHash<uint16_t, DetailSetter>& detailSetters() {
     static const QHash<uint16_t, DetailSetter> kMap = [] {
         auto map = messageIdentityDetailSetters();
         map.insert(messageBodyDetailSetters());
@@ -658,12 +670,13 @@ static const QHash<uint16_t, DetailSetter>& detailSetters() {
     return kMap;
 }
 
-static const QHash<uint16_t, SummarySetter>& summarySetters() {
+const QHash<uint16_t, SummarySetter>& summarySetters() {
     static const QHash<uint16_t, SummarySetter> kMap = {
         {kPidTagLtpRowId,  // PidTagLtpRowId -- NID
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
-             if (col.raw_value.size() >= kPropertyValueRefSize)
+             if (col.raw_value.size() >= kPropertyValueRefSize) {
                  item.node_id = localReadLE<uint32_t>(col.raw_value, 0);
+             }
          },},
         {sak::email::kPropIdSubject,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
@@ -679,13 +692,15 @@ static const QHash<uint16_t, SummarySetter>& summarySetters() {
          },},
         {sak::email::kPropIdMessageDeliveryTime,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
-             if (!item.date.isValid())
+             if (!item.date.isValid()) {
                  item.date = QDateTime::fromString(col.display_value, Qt::ISODate);
+             }
          },},
         {sak::email::kPropIdClientSubmitTime,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
-             if (!item.date.isValid())
+             if (!item.date.isValid()) {
                  item.date = QDateTime::fromString(col.display_value, Qt::ISODate);
+             }
          },},
         {sak::email::kPropIdMessageSize,
          [](sak::PstItemSummary& item, const sak::MapiProperty& col) {
@@ -719,7 +734,7 @@ static const QHash<uint16_t, SummarySetter>& summarySetters() {
     return kMap;
 }
 
-static const QHash<uint16_t, FolderSetter>& folderSetters() {
+const QHash<uint16_t, FolderSetter>& folderSetters() {
     static const QHash<uint16_t, FolderSetter> kMap = {
         {sak::email::kPropIdDisplayName,
          [](sak::PstFolder& f, const sak::MapiProperty& p) {
@@ -745,7 +760,7 @@ static const QHash<uint16_t, FolderSetter>& folderSetters() {
     return kMap;
 }
 
-static const QHash<uint16_t, AttachSetter>& attachmentSetters() {
+const QHash<uint16_t, AttachSetter>& attachmentSetters() {
     static const QHash<uint16_t, AttachSetter> kMap = {
         {sak::email::kPropIdAttachFilename,
          [](sak::PstAttachmentInfo& a, const QString& v) { a.filename = v; },},
@@ -774,7 +789,7 @@ static const QHash<uint16_t, AttachSetter>& attachmentSetters() {
 // clang-format on
 
 /// Sender property ID -> slot mapping: 0=name, 1=email
-static const QHash<uint16_t, int>& senderPropSlots() {
+const QHash<uint16_t, int>& senderPropSlots() {
     static const QHash<uint16_t, int> kMap = {
         {sak::email::kPropIdSenderName, 0},
         {sak::email::kPropIdSentRepresentingName, 0},
@@ -785,7 +800,7 @@ static const QHash<uint16_t, int>& senderPropSlots() {
 }
 
 /// Extract child NIDs from a hierarchy table
-static QVector<uint64_t> extractChildNids(const QVector<QVector<sak::MapiProperty>>& htable) {
+QVector<uint64_t> extractChildNids(const QVector<QVector<sak::MapiProperty>>& htable) {
     QVector<uint64_t> child_nids;
     child_nids.reserve(htable.size());
     for (const auto& row : htable) {
@@ -803,9 +818,9 @@ static QVector<uint64_t> extractChildNids(const QVector<QVector<sak::MapiPropert
 }
 
 /// Resolve block offset for a Heap-on-Node HID block index
-static std::expected<int, error_code> resolveHnBlockOffset(uint16_t hid_block_index,
-                                                           const QVector<int>& block_offsets,
-                                                           int heap_size) {
+std::expected<int, error_code> resolveHnBlockOffset(uint16_t hid_block_index,
+                                                    const QVector<int>& block_offsets,
+                                                    int heap_size) {
     if (hid_block_index == 0) {
         return 0;
     }
@@ -824,7 +839,7 @@ static std::expected<int, error_code> resolveHnBlockOffset(uint16_t hid_block_in
 // Table Context helpers (use PstParser::TcColDesc and PstParser::TcInfo)
 // ============================================================================
 
-static std::expected<PstParser::TcInfo, error_code> parseTcInfo(const QByteArray& tc_raw) {
+std::expected<PstParser::TcInfo, error_code> parseTcInfo(const QByteArray& tc_raw) {
     if (tc_raw.size() < kTcinfoHeaderSize) {
         return std::unexpected(error_code::pst_table_context_error);
     }
@@ -833,7 +848,7 @@ static std::expected<PstParser::TcInfo, error_code> parseTcInfo(const QByteArray
     }
 
     PstParser::TcInfo info;
-    const uint8_t col_count = static_cast<uint8_t>(tc_raw[1]);
+    const auto col_count = static_cast<uint8_t>(tc_raw.at(1));
     info.rgib_tci_1b = localReadLE<uint16_t>(tc_raw, kTcHeaderRgibTci1bOffset);
     info.rgib_tci_bm = localReadLE<uint16_t>(tc_raw, kTcHeaderRgibTciBmOffset);
     info.hid_row_index = localReadLE<uint32_t>(tc_raw, kTcHeaderRowIndexHidOffset);
@@ -863,7 +878,7 @@ static std::expected<PstParser::TcInfo, error_code> parseTcInfo(const QByteArray
 // File-Scope BTree Entry Readers
 // ============================================================================
 
-static sak::PstNode readNodeLeafEntry(const QByteArray& data, int off, bool is_unicode) {
+sak::PstNode readNodeLeafEntry(const QByteArray& data, int off, bool is_unicode) {
     sak::PstNode node;
     if (is_unicode) {
         // MS-PST section 2.2.2.7.7.4: NBTENTRY nid field is 8 bytes in Unicode
@@ -888,7 +903,7 @@ struct BlockLeafEntry {
     uint16_t cb = 0;
 };
 
-static BlockLeafEntry readBlockLeafEntry(const QByteArray& data, int off, bool is_unicode) {
+BlockLeafEntry readBlockLeafEntry(const QByteArray& data, int off, bool is_unicode) {
     BlockLeafEntry entry;
     if (is_unicode) {
         entry.bid = localReadLE<uint64_t>(data, off);
@@ -901,6 +916,8 @@ static BlockLeafEntry readBlockLeafEntry(const QByteArray& data, int off, bool i
     }
     return entry;
 }
+
+}  // namespace
 
 // ============================================================================
 // Constructor / Destructor
@@ -1538,7 +1555,7 @@ void PstParser::parseHeaderRootPointers(const QByteArray& data) {
     m_header.root_bbt_page = readLE<uint32_t>(data, kAnsiRootOffset + kAnsiRootBbtOffset);
 }
 
-std::expected<void, error_code> PstParser::verifyHeaderIntegrity(const QByteArray& data) {
+std::expected<void, error_code> PstParser::verifyHeaderIntegrity(const QByteArray& data) const {
     // dwCRCPartial (offset 4) is present in every MS-PST version and covers 471
     // bytes from wMagicClient (offset 8).
     uint32_t partial = 0;
@@ -1667,7 +1684,7 @@ std::expected<PstParser::BTreePageInfo, error_code> PstParser::parseBTreePage(
     }
 
     const int trailer_offset = fmt.page_size - fmt.trailer_size;
-    const uint8_t ptype = static_cast<uint8_t>((*page_data)[trailer_offset]);
+    const auto ptype = static_cast<uint8_t>(page_data->at(trailer_offset));
     // ptype and its duplicate (ptypeRepeat) must agree, and the page must be exactly the BTree
     // type the caller expected (ptypeNBT vs ptypeBBT). The all-zeros page that a truncated or
     // crafted file yields satisfies the duplicate check by coincidence; the expected-type gate
@@ -1697,7 +1714,7 @@ std::expected<PstParser::BTreePageInfo, error_code> PstParser::parseBTreePage(
 
 std::expected<void, error_code> PstParser::verifyPageTrailer(const QByteArray& page_data,
                                                              const PageFormatSizes& fmt,
-                                                             uint64_t page_offset) {
+                                                             uint64_t page_offset) const {
     // section 2.2.2.7.1: dwCRC over the page body preceding the trailer, and
     // wSig == ComputeSig(page ib, page bid). A structurally-typed-but-corrupt page
     // (bit rot, or a crafted page whose ptype matches by luck) fails here.
@@ -1962,7 +1979,7 @@ std::expected<QByteArray, error_code> PstParser::readDataTreeGuarded(uint64_t bi
         return std::unexpected(error_code::pst_corrupted_btree);
     }
 
-    const uint8_t block_level = static_cast<uint8_t>(data[1]);
+    const auto block_level = static_cast<uint8_t>(data.at(1));
     const auto entry_count = readLE<uint16_t>(data, kBlockTreeEntryCountOffset);
 
     // The in-block entry count is independent of the block's byte length (which
@@ -2292,9 +2309,9 @@ std::expected<PstParser::BthLeafResult, error_code> PstParser::collectBthLeafDat
         return std::unexpected(error_code::pst_property_context_error);
     }
 
-    const uint8_t key_size = static_cast<uint8_t>((*bth_header)[kBthKeySizeOffset]);
-    const uint8_t data_size = static_cast<uint8_t>((*bth_header)[kBthDataSizeOffset]);
-    const uint8_t idx_levels = static_cast<uint8_t>((*bth_header)[kBthIndexLevelsOffset]);
+    const auto key_size = static_cast<uint8_t>(bth_header->at(kBthKeySizeOffset));
+    const auto data_size = static_cast<uint8_t>(bth_header->at(kBthDataSizeOffset));
+    const auto idx_levels = static_cast<uint8_t>(bth_header->at(kBthIndexLevelsOffset));
     const auto bth_root_hid = readLE<uint32_t>(*bth_header, kBthRootHidOffset);
     if (bth_root_hid == 0) {
         return BthLeafResult{};
@@ -2644,9 +2661,9 @@ QVector<uint32_t> PstParser::collectTcLiveRowIndices(const TcInfo& tc, const Hea
         static_cast<uint8_t>((*bth_header)[0]) != kBthSignature) {
         return live_row_indices;
     }
-    const uint8_t key_size = static_cast<uint8_t>((*bth_header)[kBthKeySizeOffset]);
-    const uint8_t data_size = static_cast<uint8_t>((*bth_header)[kBthDataSizeOffset]);
-    const uint8_t idx_levels = static_cast<uint8_t>((*bth_header)[kBthIndexLevelsOffset]);
+    const auto key_size = static_cast<uint8_t>(bth_header->at(kBthKeySizeOffset));
+    const auto data_size = static_cast<uint8_t>(bth_header->at(kBthDataSizeOffset));
+    const auto idx_levels = static_cast<uint8_t>(bth_header->at(kBthIndexLevelsOffset));
     const auto root_hid = readLE<uint32_t>(*bth_header, kBthRootHidOffset);
     // TCROWID record layout: dwRowID (key, 4 bytes) + dwRowIndex (data, 4 bytes).
     if (key_size != kInt32PropertyBytes || data_size != kInt32PropertyBytes || root_hid == 0) {
@@ -2837,7 +2854,7 @@ std::expected<QHash<uint64_t, sak::PstNode>, error_code> PstParser::readSubNodeB
         return std::unexpected(error_code::pst_corrupted_btree);
     }
 
-    const uint8_t level = static_cast<uint8_t>(data[1]);
+    const auto level = static_cast<uint8_t>(data.at(1));
     const auto entry_count = readLE<uint16_t>(data, kBlockTreeEntryCountOffset);
     constexpr int kSubnodeHeaderSize = 8;
 
@@ -2931,8 +2948,10 @@ QString PstParser::formatPropertyValue(uint16_t prop_type, const QByteArray& raw
         .arg(prop_type, kPropertyIdHexWidth, kPropertyIdHexBase, QLatin1Char('0'));
 }
 
+namespace {
+
 // clang-format off
-static const QHash<uint16_t, QString>& corePropertyNameTable() {
+const QHash<uint16_t, QString>& corePropertyNameTable() {
     static const QHash<uint16_t, QString> kTable = {
         {sak::email::kPropIdSubject,              QStringLiteral("PR_SUBJECT")},
         {sak::email::kPropIdMessageClass,         QStringLiteral("PR_MESSAGE_CLASS")},
@@ -2981,7 +3000,7 @@ static const QHash<uint16_t, QString>& corePropertyNameTable() {
     return kTable;
 }
 
-static const QHash<uint16_t, QString>& extendedPropertyNameTable() {
+const QHash<uint16_t, QString>& extendedPropertyNameTable() {
     static const QHash<uint16_t, QString> kTable = {
         {0x0029, QStringLiteral("PR_READ_RECEIPT_REQUESTED")},
         {0x003b, QStringLiteral("PR_SENT_REPRESENTING_SEARCH_KEY")},
@@ -3026,7 +3045,7 @@ static const QHash<uint16_t, QString>& extendedPropertyNameTable() {
     return kTable;
 }
 
-static const QHash<uint16_t, QString>& propertyNameTable() {
+const QHash<uint16_t, QString>& propertyNameTable() {
     static const QHash<uint16_t, QString> kTable = [] {
         auto table = corePropertyNameTable();
         table.insert(extendedPropertyNameTable());
@@ -3034,6 +3053,8 @@ static const QHash<uint16_t, QString>& propertyNameTable() {
     }();
     return kTable;
 }
+
+}  // namespace
 // clang-format on
 
 QString PstParser::propertyIdToName(uint16_t prop_id) {
@@ -3462,7 +3483,7 @@ std::pair<QString, QString> PstParser::extractSenderFromLeaf(const BthLeafResult
 
     const int record_count = static_cast<int>(bth.leaf_data.size() / record_size);
     const auto& slot_map = senderPropSlots();
-    QString results[kResolvedRecipientPartCount];
+    std::array<QString, kResolvedRecipientPartCount> results;
 
     for (int rec_idx = 0; rec_idx < record_count; ++rec_idx) {
         const int rec_offset = rec_idx * record_size;
@@ -3475,7 +3496,7 @@ std::pair<QString, QString> PstParser::extractSenderFromLeaf(const BthLeafResult
         if (slot_it == slot_map.end()) {
             continue;
         }
-        if (!results[slot_it.value()].isEmpty()) {
+        if (!results.at(slot_it.value()).isEmpty()) {
             continue;
         }
 
@@ -3495,13 +3516,13 @@ std::pair<QString, QString> PstParser::extractSenderFromLeaf(const BthLeafResult
             std::memcpy(raw_value.data(), &value_ref, kPropertyValueRefSize);
         }
 
-        results[slot_it.value()] = formatPropertyValue(prop_type, raw_value);
-        if (!results[0].isEmpty() && !results[1].isEmpty()) {
+        results.at(slot_it.value()) = formatPropertyValue(prop_type, raw_value);
+        if (!results.at(0).isEmpty() && !results.at(1).isEmpty()) {
             break;
         }
     }
 
-    return {results[0], results[1]};
+    return {results.at(0), results.at(1)};
 }
 
 bool PstParser::loadNodeHeapContext(const sak::PstNode& entry, HeapContext& ctx) {
@@ -3806,7 +3827,7 @@ sak::EmailItemType PstParser::classifyMessageClass(const QString& message_class)
     // bookkeeping under IPM too (rule templates, settings, people-card records, and kinds nobody
     // has listed yet), and the store says nothing else about what such an item is. One left out
     // this way is still counted as left out, and still opens in its folder.
-    static constexpr Mapping kMappings[] = {
+    static constexpr auto kMappings = std::to_array<Mapping>({
         {.prefix = "IPM.Note.Rules", .type = sak::EmailItemType::Unknown},
         {.prefix = "IPM.Note", .type = sak::EmailItemType::Email},
         {.prefix = "IPM.Post", .type = sak::EmailItemType::Email},
@@ -3828,7 +3849,7 @@ sak::EmailItemType PstParser::classifyMessageClass(const QString& message_class)
         {.prefix = "IPM.Activity", .type = sak::EmailItemType::JournalEntry},
         {.prefix = "IPM.DistList", .type = sak::EmailItemType::DistList},
         {.prefix = "IPM.Schedule.Meeting", .type = sak::EmailItemType::MeetingRequest},
-    };
+    });
 
     // A class name extends by a dot: IPM.TaskRequest is a message about a task, not an IPM.Task.
     const auto names = [&message_class](const char* prefix) {

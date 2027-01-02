@@ -399,7 +399,11 @@ bool aiAccessModeAllowsLocalExecution(AiAccessMode mode) noexcept {
 
 AiPromptAssembly AiPromptAssembler::assemble(const AiPromptAssemblyInput& input) {
     if (!aiAccessModeIsValid(input.access_mode)) {
-        return AiPromptAssembly{{}, {}, QStringLiteral("Invalid AI access mode")};
+        return AiPromptAssembly{
+            .trusted_instructions = {},
+            .untrusted_user_context = {},
+            .error_message = QStringLiteral("Invalid AI access mode"),
+        };
     }
     QStringList trusted_lines = baseGuardrails();
     if (aiAccessModeAllowsLocalExecution(input.access_mode)) {
@@ -414,9 +418,11 @@ AiPromptAssembly AiPromptAssembler::assemble(const AiPromptAssemblyInput& input)
 
     QStringList untrusted_lines;
     appendUntrustedContextSections(untrusted_lines, input);
-    return AiPromptAssembly{trusted_lines.join(QLatin1Char('\n')),
-                            untrusted_lines.join(QLatin1Char('\n')),
-                            {}};
+    return AiPromptAssembly{
+        .trusted_instructions = trusted_lines.join(QLatin1Char('\n')),
+        .untrusted_user_context = untrusted_lines.join(QLatin1Char('\n')),
+        .error_message = {},
+    };
 }
 
 }  // namespace sak::ai

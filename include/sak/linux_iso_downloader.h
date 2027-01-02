@@ -42,7 +42,7 @@ public:
         Downloading,        ///< aria2c is downloading the image
         VerifyingChecksum,  ///< Hashing the image and checking the vendor's signature
         Completed,          ///< Download and verification succeeded
-        Failed              ///< An error occurred
+        Failed,             ///< An error occurred
     };
     Q_ENUM(Phase)
 

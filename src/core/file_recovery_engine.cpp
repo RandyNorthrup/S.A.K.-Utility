@@ -17,6 +17,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <utility>
 
@@ -54,7 +55,16 @@ constexpr uint64_t kScanWorkBudgetFactor = 4;
 constexpr uint64_t kScanWorkBudgetFloorBytes = 64ULL * 1024 * 1024;
 // A source is read a window at a time, with room past each window for a file that starts in it.
 constexpr uint64_t kScanWindowBytes = 256ULL * 1024 * 1024;
-constexpr char kPngSignature[kPngSignatureSize] = {'\x89', 'P', 'N', 'G', '\r', '\n', '\x1a', '\n'};
+constexpr std::array<char, kPngSignatureSize> kPngSignature = {
+    '\x89',
+    'P',
+    'N',
+    'G',
+    '\r',
+    '\n',
+    '\x1a',
+    '\n',
+};
 
 struct CandidateMatch {
     QString format;
@@ -100,7 +110,7 @@ std::optional<uint64_t> pngSizeAt(const QByteArray& data,
                                   qsizetype offset,
                                   uint64_t maxCandidateBytes,
                                   uint64_t* work) {
-    if (!hasBytesAt(data, offset, QByteArrayView(kPngSignature, kPngSignatureSize))) {
+    if (!hasBytesAt(data, offset, QByteArrayView(kPngSignature.data(), kPngSignatureSize))) {
         return std::nullopt;
     }
     qsizetype cursor = offset + kPngSignatureSize;
@@ -198,7 +208,7 @@ std::optional<uint64_t> pdfSizeAt(const QByteArray& data,
 // Whether a signature can start with this byte. This runs on every byte of the source, so it is
 // what decides how long a whole drive takes.
 bool canStartSignature(char byte) {
-    return byte == kPngSignature[0] || byte == '\xff' || byte == '%';
+    return byte == kPngSignature.front() || byte == '\xff' || byte == '%';
 }
 
 std::optional<CandidateMatch> matchAt(const QByteArray& data,
@@ -209,22 +219,28 @@ std::optional<CandidateMatch> matchAt(const QByteArray& data,
         return std::nullopt;
     }
     if (const auto size = pngSizeAt(data, offset, maxCandidateBytes, work)) {
-        return CandidateMatch{.format = QStringLiteral("PNG image"),
-                              .extension = QStringLiteral("png"),
-                              .offset = static_cast<uint64_t>(offset),
-                              .size = *size};
+        return CandidateMatch{
+            .format = QStringLiteral("PNG image"),
+            .extension = QStringLiteral("png"),
+            .offset = static_cast<uint64_t>(offset),
+            .size = *size,
+        };
     }
     if (const auto size = jpegSizeAt(data, offset, maxCandidateBytes, work)) {
-        return CandidateMatch{.format = QStringLiteral("JPEG image"),
-                              .extension = QStringLiteral("jpg"),
-                              .offset = static_cast<uint64_t>(offset),
-                              .size = *size};
+        return CandidateMatch{
+            .format = QStringLiteral("JPEG image"),
+            .extension = QStringLiteral("jpg"),
+            .offset = static_cast<uint64_t>(offset),
+            .size = *size,
+        };
     }
     if (const auto size = pdfSizeAt(data, offset, maxCandidateBytes, work)) {
-        return CandidateMatch{.format = QStringLiteral("PDF document"),
-                              .extension = QStringLiteral("pdf"),
-                              .offset = static_cast<uint64_t>(offset),
-                              .size = *size};
+        return CandidateMatch{
+            .format = QStringLiteral("PDF document"),
+            .extension = QStringLiteral("pdf"),
+            .offset = static_cast<uint64_t>(offset),
+            .size = *size,
+        };
     }
     return std::nullopt;
 }
@@ -581,14 +597,14 @@ uint64_t rawDeviceLengthBytes(const QFile& image) {
     (void)DeviceIoControl(
         handle, FSCTL_ALLOW_EXTENDED_DASD_IO, nullptr, 0, nullptr, 0, &returned, nullptr);
     GET_LENGTH_INFORMATION length{};
-    if (!DeviceIoControl(handle,
-                         IOCTL_DISK_GET_LENGTH_INFO,
-                         nullptr,
-                         0,
-                         &length,
-                         sizeof(length),
-                         &returned,
-                         nullptr)) {
+    if (DeviceIoControl(handle,
+                        IOCTL_DISK_GET_LENGTH_INFO,
+                        nullptr,
+                        0,
+                        &length,
+                        sizeof(length),
+                        &returned,
+                        nullptr) == 0) {
         return 0;
     }
     return static_cast<uint64_t>(length.Length.QuadPart);
@@ -638,10 +654,11 @@ void fillScanWindow(const ScanSource& source, ScanWindow* window, FileRecoverySc
         if (source.cancel != nullptr && source.cancel->load()) {
             break;
         }
-        const qint64 want = static_cast<qint64>(std::min<uint64_t>(
-            {static_cast<uint64_t>(kHashChunkBytes),
-             source.scan_bytes - result->bytes_read,
-             source.wanted_in_memory - static_cast<uint64_t>(window->data.size())}));
+        const qint64 want = static_cast<qint64>(std::min<uint64_t>({
+            static_cast<uint64_t>(kHashChunkBytes),
+            source.scan_bytes - result->bytes_read,
+            source.wanted_in_memory - static_cast<uint64_t>(window->data.size()),
+        }));
         const QByteArray chunk = source.image->read(want);
         if (chunk.isEmpty()) {
             if (source.image->error() != QFileDevice::NoError) {
@@ -739,10 +756,12 @@ void carveSource(QFile* image,
                  const FileRecoveryScanOptions& options,
                  FileRecoveryScanResult* result,
                  const std::atomic<bool>* cancel) {
-    const ScanSource source{image,
-                            scanBytes,
-                            kScanWindowBytes + std::min(options.max_candidate_bytes, scanBytes),
-                            cancel};
+    const ScanSource source{
+        .image = image,
+        .scan_bytes = scanBytes,
+        .wanted_in_memory = kScanWindowBytes + std::min(options.max_candidate_bytes, scanBytes),
+        .cancel = cancel,
+    };
     ScanWindow window;
     while (true) {
         fillScanWindow(source, &window, result);
@@ -857,10 +876,12 @@ FileRecoveryRestoreResult FileRecoveryEngine::restoreCandidates(
         return result;
     }
 
-    const RestoreContext context{.image = &image,
-                                 .destination = *destination,
-                                 .overwrite_existing = options.overwrite_existing,
-                                 .result = &result};
+    const RestoreContext context{
+        .image = &image,
+        .destination = *destination,
+        .overwrite_existing = options.overwrite_existing,
+        .result = &result,
+    };
     for (const auto& candidate : options.candidates) {
         restoreCandidate(context, candidate);
     }

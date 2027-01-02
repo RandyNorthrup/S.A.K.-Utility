@@ -40,11 +40,11 @@ namespace sak::win32mcp {
 //     as an argument. Pumps native-messaging frames between Chrome and the bridge pipe.
 
 // True when this process was launched as the MCP server or the browser relay.
-[[nodiscard]] bool isWin32McpHelperInvocation(int argc, char** argv);
+[[nodiscard]] bool isWin32McpHelperInvocation(int argc, char* const* argv);
 
 // Run the win32 MCP helper (MCP server or browser relay, auto-detected). Sets up binary
 // stdio + DPI awareness and runs fully synchronously with no Qt event loop. The caller
 // (app main()) must return this value and never continue into GUI startup.
-[[nodiscard]] int runWin32McpProcess(int argc, char** argv);
+[[nodiscard]] int runWin32McpProcess(int argc, char* const* argv);
 
 }  // namespace sak::win32mcp

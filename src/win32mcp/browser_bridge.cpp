@@ -1125,10 +1125,11 @@ void BrowserBridgeSession::fillPrintResult(const QJsonObject& payload, Incoming&
         incoming.error = std::move(error);
         return;
     }
-    incoming.text =
-        compactJson(QJsonObject{{QStringLiteral("ok"), true},
-                                {QStringLiteral("saved"), QDir::toNativeSeparators(path)},
-                                {QStringLiteral("bytes"), static_cast<int>(pdf.size())}});
+    incoming.text = compactJson(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("saved"), QDir::toNativeSeparators(path)},
+        {QStringLiteral("bytes"), static_cast<int>(pdf.size())},
+    });
 }
 
 BrowserBridgeSession::Incoming BrowserBridgeSession::onReply(const QJsonObject& frame) {

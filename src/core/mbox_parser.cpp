@@ -141,10 +141,7 @@ std::expected<qint64, error_code> prepareIndexScan(QFile* file) {
 }
 
 bool indexStartsAtOrigin(const QVector<qint64>& offsets) {
-    if (offsets.isEmpty() || offsets.first() != 0) {
-        return false;
-    }
-    return true;
+    return !offsets.isEmpty() && offsets.first() == 0;
 }
 
 std::optional<int> nextIndexProgress(qint64 file_size, qint64 bytes_read, int last_progress) {

@@ -363,13 +363,13 @@ private:
     void addOperation(State op);
     void removeOperation(State op);
     bool isWorkerGroupBusy(State op) const;
-    /// Runs @p work on a fresh worker thread; @p afterFinished (optional) runs on this thread once
+    /// Runs @p work on a fresh worker thread; @p after_finished (optional) runs on this thread once
     /// the worker has finished and the operation has been removed. @p work must hold what it uses
     /// by shared ownership and never reach this controller through `this`: a thread that overruns
     /// its stop deadline at teardown is retained with @p work after the controller is gone.
     void runOnThread(std::function<void()> work,
-                     State operationState,
-                     std::function<void()> afterFinished = {});
+                     State operation_state,
+                     std::function<void()> after_finished = {});
     /// Starts the periodic WiFi refresh after the continuous scan's first (worker) scan.
     void beginContinuousWiFiRefresh();
     /// Destroys @p op's thread, or -- still running past @p stop_wait_ms -- reports it and hands

@@ -19,7 +19,7 @@ namespace sak {
 /// @brief Writes RFC 5322 MIME .eml files from PstItemDetail data
 class EmlWriter {
 public:
-    explicit EmlWriter(const QString& output_dir,
+    explicit EmlWriter(QString output_dir,
                        bool prefix_with_date = true,
                        bool preserve_folders = true);
 

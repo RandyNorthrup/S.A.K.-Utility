@@ -95,7 +95,7 @@ void appendToolTextSummary(QStringList* lines,
 }
 
 QString commandLabel(const AiToolResultRecordRequest& request) {
-    const QString preview = request.command_preview.trimmed();
+    QString preview = request.command_preview.trimmed();
     if (!preview.isEmpty()) {
         return preview;
     }

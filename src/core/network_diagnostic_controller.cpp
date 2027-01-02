@@ -167,8 +167,8 @@ bool NetworkDiagnosticController::hasActiveOperations() const {
 void NetworkDiagnosticController::setState(State s) {
     // Legacy compat: Idle means remove all ops, else add the op
     if (s == State::Idle) {
-        auto ops = m_activeOps;
-        for (auto op : ops) {
+        const auto ops = m_activeOps;
+        for (const auto op : ops) {
             removeOperation(op);
         }
     } else {
@@ -215,37 +215,40 @@ bool NetworkDiagnosticController::isWorkerGroupBusy(State op) const {
 }
 
 void NetworkDiagnosticController::runOnThread(std::function<void()> work,
-                                              State operationState,
-                                              std::function<void()> afterFinished) {
-    if (isWorkerGroupBusy(operationState)) {
+                                              State operation_state,
+                                              std::function<void()> after_finished) {
+    if (isWorkerGroupBusy(operation_state)) {
         Q_EMIT errorOccurred(QStringLiteral("That operation is already in progress"));
         return;
     }
 
     // Drop any prior cached result for this op BEFORE it runs: if this run fails or is
     // canceled, the stale prior-run data must not remain eligible for the next report.
-    clearCacheFor(operationState);
+    clearCacheFor(operation_state);
     // Record that this diagnostic was attempted so the report can render an explicit
     // "not run" marker if the run fails or yields nothing, instead of silently omitting it.
-    m_attemptedOps.insert(operationState);
+    m_attemptedOps.insert(operation_state);
 
-    cleanupThread(operationState, kWorkerStopWaitMs);
-    addOperation(operationState);
+    cleanupThread(operation_state, kWorkerStopWaitMs);
+    addOperation(operation_state);
 
     // The thread owns `work` and everything it captured: released past its stop deadline, it is
     // retained in ThreadCustody with them, never terminated and never waited on without bound.
     // By design the worker QObject keeps this thread's affinity while work() runs synchronously
     // on the worker thread; results cross back through queued AutoConnection signals.
     QThread* const thread = QThread::create(std::move(work));
-    m_worker_threads.insert(operationState, thread);
+    m_worker_threads.insert(operation_state, thread);
 
     // Auto-cleanup when thread finishes, then the caller's continuation (on this thread).
-    QObject::connect(thread, &QThread::finished, this, [this, operationState, afterFinished]() {
-        removeOperation(operationState);
-        if (afterFinished) {
-            afterFinished();
-        }
-    });
+    QObject::connect(thread,
+                     &QThread::finished,
+                     this,
+                     [this, operation_state, after_finished = std::move(after_finished)] {
+                         removeOperation(operation_state);
+                         if (after_finished) {
+                             after_finished();
+                         }
+                     });
 
     thread->start();
 }
@@ -265,7 +268,7 @@ void NetworkDiagnosticController::cleanupThread(State op, int stop_wait_ms) {
 void NetworkDiagnosticController::cleanupAllThreads() {
     const QDeadlineTimer deadline(kWorkerStopWaitMs);
     const auto states = m_worker_threads.keys();
-    for (auto op : states) {
+    for (const auto op : states) {
         cleanupThread(op, static_cast<int>(std::max<qint64>(deadline.remainingTime(), 0)));
     }
 }
@@ -309,12 +312,8 @@ void NetworkDiagnosticController::clearCacheFor(State op) {
 }
 
 bool NetworkDiagnosticController::canGenerateReport() const {
-    for (auto op : m_activeOps) {
-        if (op != State::MonitoringConnections) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::all_of(m_activeOps,
+                               [](State op) { return op == State::MonitoringConnections; });
 }
 
 void NetworkDiagnosticController::connectWorkerSignals() {
@@ -338,7 +337,7 @@ void NetworkDiagnosticController::connectAdapterInspectorSignals() {
         m_adapter_inspector.get(),
         &NetworkAdapterInspector::scanComplete,
         this,
-        [this](QVector<NetworkAdapterInfo> adapters) {
+        [this](const QVector<NetworkAdapterInfo>& adapters) {
             m_cachedAdapters = adapters;
             Q_EMIT adaptersScanComplete(adapters);
             Q_EMIT logOutput(
@@ -361,7 +360,7 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
     connect(m_connectivity_tester.get(),
             &ConnectivityTester::pingComplete,
             this,
-            [this](PingResult result) {
+            [this](const PingResult& result) {
                 m_cachedPing = result;
                 Q_EMIT pingComplete(result);
                 Q_EMIT logOutput(QStringLiteral("Ping complete: %1/%2 received, avg %3 ms")
@@ -378,7 +377,7 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
     connect(m_connectivity_tester.get(),
             &ConnectivityTester::tracerouteComplete,
             this,
-            [this](TracerouteResult result) {
+            [this](const TracerouteResult& result) {
                 m_cachedTraceroute = result;
                 Q_EMIT tracerouteComplete(result);
                 Q_EMIT logOutput(QStringLiteral("Traceroute to %1 complete: %2 hops")
@@ -394,7 +393,7 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
     connect(m_connectivity_tester.get(),
             &ConnectivityTester::mtrComplete,
             this,
-            [this](MtrResult result) {
+            [this](const MtrResult& result) {
                 Q_EMIT mtrComplete(result);
                 Q_EMIT logOutput(QStringLiteral("MTR to %1 complete: %2 cycles")
                                      .arg(result.target)
@@ -426,7 +425,7 @@ void NetworkDiagnosticController::connectDnsToolSignals() {
     connect(m_dns_tool.get(),
             &DnsDiagnosticTool::comparisonComplete,
             this,
-            [this](DnsServerComparison comparison) {
+            [this](const DnsServerComparison& comparison) {
                 Q_EMIT dnsComparisonComplete(comparison);
                 Q_EMIT logOutput(
                     QStringLiteral("DNS comparison complete: %1 servers, "
@@ -463,7 +462,7 @@ void NetworkDiagnosticController::connectPortScannerSignals() {
     connect(m_port_scanner.get(),
             &PortScanner::scanComplete,
             this,
-            [this](QVector<PortScanResult> results) {
+            [this](const QVector<PortScanResult>& results) {
                 m_cachedPortScan = results;
                 Q_EMIT portScanComplete(results);
                 int openCount = 0;
@@ -581,7 +580,7 @@ void NetworkDiagnosticController::cacheHttpSpeedResult(double downloadMbps,
     result.uploadMbps = uploadMbps;
     result.latencyMs = latencyMs;
     result.timestamp = QDateTime::currentDateTime();
-    m_cachedBandwidth = result;
+    m_cachedBandwidth = std::move(result);
 }
 
 void NetworkDiagnosticController::connectWifiAnalyzerSignals() {
@@ -590,11 +589,11 @@ void NetworkDiagnosticController::connectWifiAnalyzerSignals() {
     connect(m_wifi_analyzer.get(),
             &WiFiAnalyzer::scanComplete,
             this,
-            [this](QVector<WiFiNetworkInfo> networks) {
+            [this](const QVector<WiFiNetworkInfo>& networks) {
                 m_cachedWifi = networks;
                 Q_EMIT wifiScanComplete(networks);
 
-                auto channels = WiFiAnalyzer::calculateChannelUtilization(networks);
+                const auto channels = WiFiAnalyzer::calculateChannelUtilization(networks);
                 Q_EMIT wifiChannelUtilization(channels);
 
                 Q_EMIT logOutput(
@@ -611,7 +610,7 @@ void NetworkDiagnosticController::connectConnectionMonitorSignals() {
     connect(m_connectionMonitor.get(),
             &ActiveConnectionsMonitor::connectionsUpdated,
             this,
-            [this](QVector<ConnectionInfo> connections) {
+            [this](const QVector<ConnectionInfo>& connections) {
                 m_cachedConnections = connections;
                 Q_EMIT connectionsUpdated(connections);
             });
@@ -627,9 +626,9 @@ void NetworkDiagnosticController::connectFirewallAuditorSignals() {
     connect(m_firewall_auditor.get(),
             &FirewallRuleAuditor::auditComplete,
             this,
-            [this](QVector<FirewallRule> rules,
-                   QVector<FirewallConflict> conflicts,
-                   QVector<FirewallGap> gaps) {
+            [this](const QVector<FirewallRule>& rules,
+                   const QVector<FirewallConflict>& conflicts,
+                   const QVector<FirewallGap>& gaps) {
                 m_cachedFirewallRules = rules;
                 m_cachedFirewallConflicts = conflicts;
                 m_cachedFirewallGaps = gaps;
@@ -652,7 +651,7 @@ void NetworkDiagnosticController::connectShareBrowserSignals() {
     connect(m_share_browser.get(),
             &NetworkShareBrowser::discoveryComplete,
             this,
-            [this](QVector<NetworkShareInfo> shares) {
+            [this](const QVector<NetworkShareInfo>& shares) {
                 m_cachedShares = shares;
                 Q_EMIT sharesDiscovered(shares);
                 Q_EMIT logOutput(
@@ -666,12 +665,12 @@ void NetworkDiagnosticController::connectShareBrowserSignals() {
     connect(m_share_browser.get(),
             &NetworkShareBrowser::discoveryFailed,
             this,
-            [this](QVector<NetworkShareInfo> partialShares, QString reason) {
+            [this](const QVector<NetworkShareInfo>& partial_shares, const QString& reason) {
                 Q_EMIT errorOccurred(reason);
                 Q_EMIT logOutput(QStringLiteral("Share discovery incomplete: %1 (%2 partial "
                                                 "entries discarded)")
                                      .arg(reason)
-                                     .arg(partialShares.size()));
+                                     .arg(partial_shares.size()));
                 removeOperation(State::BrowsingShares);
             });
     connect(m_share_browser.get(),
@@ -892,9 +891,11 @@ NetworkDiagnosticController::serverListenChoices(const QVector<NetworkAdapterInf
             if (!BandwidthTester::isSpecificListenAddress(QHostAddress(address))) {
                 continue;
             }
-            choices.append({.label = QStringLiteral("%1 - %2").arg(adapter.name, address),
-                            .address = address,
-                            .default_route = default_route});
+            choices.append({
+                .label = QStringLiteral("%1 - %2").arg(adapter.name, address),
+                .address = address,
+                .default_route = default_route,
+            });
         }
     }
     return choices;
@@ -987,7 +988,7 @@ void NetworkDiagnosticController::startContinuousWiFiScan(int intervalMs) {
     m_continuousWiFiRequested = true;
     runOnThread([analyzer = m_wifi_analyzer] { analyzer->scan(); },
                 State::ScanningWiFi,
-                [this]() { beginContinuousWiFiRefresh(); });
+                [this] { beginContinuousWiFiRefresh(); });
 }
 
 void NetworkDiagnosticController::beginContinuousWiFiRefresh() {
@@ -1099,7 +1100,7 @@ void NetworkDiagnosticController::startLanTransferServer(uint16_t port,
                          .arg(bind_address.toString())
                          .arg(bound_port));
 
-    connect(m_lanTransferServer, &QTcpServer::newConnection, this, [this]() {
+    connect(m_lanTransferServer, &QTcpServer::newConnection, this, [this] {
         auto* socket = m_lanTransferServer->nextPendingConnection();
         if (!socket) {
             return;
@@ -1126,7 +1127,7 @@ void NetworkDiagnosticController::handleLanClientConnection(QTcpSocket* socket) 
     // it) aborts a socket that sends nothing for kLanIdleTimeoutMs; each read resets it.
     auto* idle_timer = new QTimer(socket);
     idle_timer->setSingleShot(true);
-    connect(idle_timer, &QTimer::timeout, this, [this, socket]() {
+    connect(idle_timer, &QTimer::timeout, this, [this, socket] {
         Q_EMIT logOutput(QStringLiteral("LAN transfer: closing idle peer %1")
                              .arg(socket->peerAddress().toString()));
         socket->abort();
@@ -1138,14 +1139,14 @@ void NetworkDiagnosticController::handleLanClientConnection(QTcpSocket* socket) 
     // past kLanReceiveMaxSessionMs. Parented to the socket, so it dies with it.
     auto* session_timer = new QTimer(socket);
     session_timer->setSingleShot(true);
-    connect(session_timer, &QTimer::timeout, this, [this, socket]() {
+    connect(session_timer, &QTimer::timeout, this, [this, socket] {
         Q_EMIT logOutput(QStringLiteral("LAN transfer: session limit reached, closing peer %1")
                              .arg(socket->peerAddress().toString()));
         socket->abort();
     });
     session_timer->start(kLanReceiveMaxSessionMs);
 
-    connect(socket, &QTcpSocket::readyRead, this, [this, socket, ctx, idle_timer]() {
+    connect(socket, &QTcpSocket::readyRead, this, [this, socket, ctx, idle_timer] {
         idle_timer->start(kLanIdleTimeoutMs);
         const qint64 bytes = socket->bytesAvailable();
         const QByteArray received_data = socket->read(bytes);
@@ -1172,7 +1173,7 @@ void NetworkDiagnosticController::handleLanClientConnection(QTcpSocket* socket) 
         }
     });
 
-    connect(socket, &QTcpSocket::disconnected, this, [this, socket, ctx]() {
+    connect(socket, &QTcpSocket::disconnected, this, [this, socket, ctx] {
         handleLanClientDisconnected(socket, ctx);
     });
 }
@@ -1203,7 +1204,7 @@ void NetworkDiagnosticController::handleLanClientDisconnected(QTcpSocket* socket
     Q_EMIT lanTransferComplete(result);
     Q_EMIT logOutput(QStringLiteral("LAN transfer receive complete: "
                                     "%1 in %2s (%3 Mbps avg)")
-                         .arg(sak::formatBytes(static_cast<qint64>(ctx->total_received)))
+                         .arg(sak::formatBytes(ctx->total_received))
                          .arg(elapsed_sec, 0, 'f', 1)
                          .arg(result.avgSpeedMbps, 0, 'f', 1));
 
@@ -1239,10 +1240,12 @@ bool NetworkDiagnosticController::isLanTransferServerRunning() const {
     return m_lanTransferServerRunning.load(std::memory_order_acquire);
 }
 
-static QByteArray createPatternBuffer(int blockSizeKB) {
-    const int blockSize = blockSizeKB * static_cast<int>(sak::kBytesPerKB);
-    QByteArray buffer(blockSize, '\0');
-    for (int idx = 0; idx < blockSize; ++idx) {
+namespace {
+
+QByteArray createPatternBuffer(int block_size_kb) {
+    const int block_size = block_size_kb * static_cast<int>(sak::kBytesPerKB);
+    QByteArray buffer(block_size, '\0');
+    for (int idx = 0; idx < block_size; ++idx) {
         buffer[idx] = static_cast<char>(idx & kBytePatternMask);
     }
     return buffer;
@@ -1371,18 +1374,18 @@ private:
     }
 
     void connectSignals() {
-        QObject::connect(m_connectTimer, &QTimer::timeout, this, [this]() {
+        QObject::connect(m_connectTimer, &QTimer::timeout, this, [this] {
             finish(false,
                    QStringLiteral("Failed to connect to %1:%2 -- connection timed out. Ensure the "
                                   "remote device is running the LAN Transfer server.")
                        .arg(m_request.target_addr)
                        .arg(m_request.port));
         });
-        QObject::connect(m_durationTimer, &QTimer::timeout, this, [this]() { finish(true); });
-        QObject::connect(m_pumpTimer, &QTimer::timeout, this, [this]() { pump(); });
+        QObject::connect(m_durationTimer, &QTimer::timeout, this, [this] { finish(true); });
+        QObject::connect(m_pumpTimer, &QTimer::timeout, this, [this] { pump(); });
         QObject::connect(m_socket, &QTcpSocket::bytesWritten, this, [this](qint64) { pump(); });
-        QObject::connect(m_socket, &QTcpSocket::connected, this, [this]() { onConnected(); });
-        QObject::connect(m_socket, &QTcpSocket::disconnected, this, [this]() {
+        QObject::connect(m_socket, &QTcpSocket::connected, this, [this] { onConnected(); });
+        QObject::connect(m_socket, &QTcpSocket::disconnected, this, [this] {
             // The peer closed before the duration elapsed (we close ourselves from finish()).
             // A premature close means the measured transfer never completed -- fail closed.
             finish(false,
@@ -1406,7 +1409,7 @@ private:
         pump();
     }
 
-    void onSocketError(QAbstractSocket::SocketError) {
+    void onSocketError(QAbstractSocket::SocketError /*unused*/) {
         // Every pre-finish socket error (including RemoteHostClosedError -- a peer that closed
         // early) is a real failure: the transfer never reached its measured duration. Once
         // finish() has run, m_finished short-circuits the errors our own disconnect emits.
@@ -1433,11 +1436,11 @@ private:
     bool m_finished{false};
 };
 
-static LanUploadOutcome runLanUpload(const QString& targetAddr,
-                                     uint16_t port,
-                                     int durationSec,
-                                     int blockSizeKB,
-                                     const std::function<void(double, double, qint64)>& progress) {
+LanUploadOutcome runLanUpload(const QString& target_addr,
+                              uint16_t port,
+                              int duration_sec,
+                              int block_size_kb,
+                              const std::function<void(double, double, qint64)>& progress) {
     // Clear any cancel request left from a prior transfer so this run starts uncanceled; only
     // one LAN upload runs at a time, so this cannot race a concurrent transfer.
     g_lanUploadCancelled.store(false, std::memory_order_release);
@@ -1447,10 +1450,10 @@ static LanUploadOutcome runLanUpload(const QString& targetAddr,
     // thread, so it needs no gate.
     const auto outcome = std::make_shared<LanUploadOutcome>();
     const LanUploadRequest request{
-        .target_addr = targetAddr,
+        .target_addr = target_addr,
         .port = port,
-        .duration_sec = durationSec,
-        .block_size_kb = blockSizeKB,
+        .duration_sec = duration_sec,
+        .block_size_kb = block_size_kb,
         .progress = progress,
     };
     const HostedJobEnd end = runHostedJob(
@@ -1461,12 +1464,12 @@ static LanUploadOutcome runLanUpload(const QString& targetAddr,
         },
         outcome,
         {
-            .budget_ms = (durationSec * static_cast<int>(kNetworkMillisecondsPerSecond)) +
+            .budget_ms = (duration_sec * static_cast<int>(kNetworkMillisecondsPerSecond)) +
                          kLanUploadConnectTimeoutMs + kLanUploadOverrunGraceMs,
             .should_cancel = [] { return g_lanUploadCancelled.load(std::memory_order_acquire); },
             .request_stop = nullptr,
             .stop_grace_ms = kLanUploadStopGraceMs,
-            .what = QStringLiteral("LAN upload to %1:%2").arg(targetAddr).arg(port),
+            .what = QStringLiteral("LAN upload to %1:%2").arg(target_addr).arg(port),
             .gate = nullptr,
         });
     if (end == HostedJobEnd::Finished) {
@@ -1478,6 +1481,8 @@ static LanUploadOutcome runLanUpload(const QString& targetAddr,
                           : QStringLiteral("LAN transfer test did not finish in time");
     return abandoned;
 }
+
+}  // namespace
 
 void NetworkDiagnosticController::finalizeLanTransfer(const LanTransferData& data) {
     // Both are guaranteed by the sole caller, runLanTransferTest(): it rejects an empty
@@ -1600,7 +1605,7 @@ NetworkDiagnosticController::attemptedReportSections() const {
         {State::BrowsingShares, S::NetworkShares},
     };
     QSet<S> sections;
-    for (auto op : m_attemptedOps) {
+    for (const auto op : m_attemptedOps) {
         const auto it = kOpToSection.constFind(op);
         if (it != kOpToSection.constEnd()) {
             sections.insert(it.value());
@@ -1824,8 +1829,8 @@ void NetworkDiagnosticController::cancel() {
 
     // Clear operations that have no worker thread (monitors, etc.)
     // Worker threads will removeOperation via QThread::finished.
-    auto ops = m_activeOps;
-    for (auto op : ops) {
+    const auto ops = m_activeOps;
+    for (const auto op : ops) {
         if (!m_worker_threads.contains(op) || !m_worker_threads.value(op)->isRunning()) {
             removeOperation(op);
         }

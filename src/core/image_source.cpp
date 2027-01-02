@@ -15,6 +15,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace {
@@ -186,10 +187,8 @@ sak::ImageMetadata FileImageSource::metadata() const {
 }
 
 QString FileImageSource::calculateChecksum() {
-    if (!isOpen()) {
-        if (!open()) {
-            return {};
-        }
+    if (!isOpen() && !open()) {
+        return {};
     }
 
     const qint64 old_pos = position();
@@ -261,7 +260,7 @@ sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
         const char* ext;
         sak::ImageFormat format;
     };
-    static constexpr FormatEntry kFormats[] = {
+    static constexpr auto kFormats = std::to_array<FormatEntry>({
         {.ext = "iso", .format = sak::ImageFormat::ISO},
         {.ext = "img", .format = sak::ImageFormat::IMG},
         {.ext = "wic", .format = sak::ImageFormat::WIC},
@@ -271,8 +270,8 @@ sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
         {.ext = "xz", .format = sak::ImageFormat::XZ},
         {.ext = "dmg", .format = sak::ImageFormat::DMG},
         {.ext = "dsk", .format = sak::ImageFormat::DSK},
-    };
-    const auto* const it = std::ranges::find_if(kFormats, [&ext](const auto& entry) {
+    });
+    const auto it = std::ranges::find_if(kFormats, [&ext](const auto& entry) {
         return ext == QLatin1String(entry.ext);
     });
     if (it != std::end(kFormats)) {
@@ -284,13 +283,13 @@ sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
         const char* suffix;
         sak::ImageFormat format;
     };
-    static constexpr CompoundEntry kCompound[] = {
+    static constexpr auto kCompound = std::to_array<CompoundEntry>({
         {.suffix = ".gz", .format = sak::ImageFormat::GZIP},
         {.suffix = ".bz2", .format = sak::ImageFormat::BZIP2},
         {.suffix = ".xz", .format = sak::ImageFormat::XZ},
-    };
+    });
     QString full_ext = QFileInfo(filePath).completeSuffix().toLower();
-    const auto* const cit = std::ranges::find_if(kCompound, [&full_ext](const auto& entry) {
+    const auto cit = std::ranges::find_if(kCompound, [&full_ext](const auto& entry) {
         return full_ext.endsWith(QLatin1String(entry.suffix));
     });
     if (cit != std::end(kCompound)) {
@@ -305,7 +304,7 @@ sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
 // ============================================================================
 
 CompressedImageSource::CompressedImageSource(const QString& filePath, QObject* parent)
-    : ImageSource(parent), m_file_path(filePath), m_decompressor(nullptr), m_totalDecompressed(0) {
+    : ImageSource(parent), m_file_path(filePath) {
     m_metadata.name = QFileInfo(filePath).fileName();
     m_metadata.path = filePath;
     m_metadata.format = FileImageSource::detectFormat(filePath);
@@ -393,7 +392,7 @@ void CompressedImageSource::close() {
     if (m_decompressor) {
         m_decompressor->close();
         m_decompressor.reset();
-        m_totalDecompressed = 0;
+        m_total_decompressed = 0;
     }
 }
 
@@ -427,7 +426,7 @@ qint64 CompressedImageSource::read(char* data, qint64 maxSize) {
         sak::logError(QString("Decompressor read error: %1").arg(err).toStdString());
         Q_EMIT readError(err.isEmpty() ? QStringLiteral("Decompressor read error") : err);
     } else if (bytes_read > 0) {
-        m_totalDecompressed += bytes_read;
+        m_total_decompressed += bytes_read;
     }
 
     return bytes_read;
@@ -444,7 +443,7 @@ qint64 CompressedImageSource::size() const {
 }
 
 qint64 CompressedImageSource::position() const {
-    return m_totalDecompressed;
+    return m_total_decompressed;
 }
 
 bool CompressedImageSource::seek(qint64 pos) {
@@ -454,15 +453,15 @@ bool CompressedImageSource::seek(qint64 pos) {
     if (pos < 0 || !isOpen()) {
         return false;
     }
-    if (pos < m_totalDecompressed) {
+    if (pos < m_total_decompressed) {
         close();
         if (!open()) {
             return false;
         }
     }
     std::vector<char> discard(static_cast<size_t>(kDiscardBufferBytes));
-    while (m_totalDecompressed < pos) {
-        const qint64 wanted = std::min(kDiscardBufferBytes, pos - m_totalDecompressed);
+    while (m_total_decompressed < pos) {
+        const qint64 wanted = std::min(kDiscardBufferBytes, pos - m_total_decompressed);
         if (read(discard.data(), wanted) <= 0) {
             return false;  // Past the end of the image, or the stream failed.
         }

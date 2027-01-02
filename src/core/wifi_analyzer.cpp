@@ -20,6 +20,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 
 #include <winsock2.h>
@@ -218,11 +219,11 @@ struct IeSpan {
     if (entryBase < listBase) {
         return {};
     }
-    const size_t entryStart = static_cast<size_t>(entryBase - listBase);
-    if (list_size < entryStart || list_size - entryStart < sizeof(WLAN_BSS_ENTRY)) {
+    const auto entry_start = static_cast<size_t>(entryBase - listBase);
+    if (list_size < entry_start || list_size - entry_start < sizeof(WLAN_BSS_ENTRY)) {
         return {};
     }
-    const size_t room = list_size - entryStart;  // bytes from this entry to the allocation end
+    const size_t room = list_size - entry_start;  // bytes from this entry to the allocation end
     if (bss.ulIeOffset < sizeof(WLAN_BSS_ENTRY) || bss.ulIeSize == 0 || bss.ulIeOffset > room ||
         bss.ulIeSize > room - bss.ulIeOffset) {
         return {};
@@ -274,14 +275,14 @@ struct AuthEntry {
     const char* label{};
 };
 
-static constexpr AuthEntry kAuthTable[] = {
+constexpr auto kAuthTable = std::to_array<AuthEntry>({
     {.algo = DOT11_AUTH_ALGO_80211_OPEN, .label = "Open"},
     {.algo = DOT11_AUTH_ALGO_80211_SHARED_KEY, .label = "Shared Key"},
     {.algo = DOT11_AUTH_ALGO_WPA, .label = "WPA-Enterprise"},
     {.algo = DOT11_AUTH_ALGO_WPA_PSK, .label = "WPA-Personal"},
     {.algo = DOT11_AUTH_ALGO_RSNA, .label = "WPA2-Enterprise"},
     {.algo = DOT11_AUTH_ALGO_RSNA_PSK, .label = "WPA2-Personal"},
-};
+});
 
 constexpr int kWpa3AuthThreshold = 9;
 
@@ -303,14 +304,14 @@ struct CipherEntry {
     bool secure{};
 };
 
-static constexpr CipherEntry kCipherTable[] = {
+constexpr auto kCipherTable = std::to_array<CipherEntry>({
     {.algo = DOT11_CIPHER_ALGO_NONE, .label = "None", .secure = false},
     {.algo = DOT11_CIPHER_ALGO_WEP40, .label = "WEP", .secure = true},
     {.algo = DOT11_CIPHER_ALGO_WEP104, .label = "WEP", .secure = true},
     {.algo = DOT11_CIPHER_ALGO_WEP, .label = "WEP", .secure = true},
     {.algo = DOT11_CIPHER_ALGO_TKIP, .label = "TKIP", .secure = true},
     {.algo = DOT11_CIPHER_ALGO_CCMP, .label = "AES-CCMP", .secure = true},
-};
+});
 
 void mapCipherAlgorithm(DOT11_CIPHER_ALGORITHM algo, QString& encryption, bool& is_secure) {
     for (const auto& entry : kCipherTable) {

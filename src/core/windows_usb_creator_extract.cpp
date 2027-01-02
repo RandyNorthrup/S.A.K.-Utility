@@ -171,7 +171,7 @@ bool WindowsUSBCreator::copyISO_planInstallImage(const QString& sevenZipPath,
     const auto listing = sak::runProcess(sevenZipPath,
                                          {QStringLiteral("l"), QStringLiteral("-slt"), sourcePath},
                                          sak::kTimeoutProcessVeryLongMs,
-                                         [this]() { return m_cancelled.load(); });
+                                         [this] { return m_cancelled.load(); });
     if (!listing.succeeded() || listing.output_truncated) {
         setError(QStringLiteral("Could not list the ISO to size its install image"));
         sak::logError(m_lastError.toStdString());
@@ -228,13 +228,15 @@ bool WindowsUSBCreator::copyISO_splitInstallImage(const QString& sevenZipPath,
     Q_EMIT statusChanged("Step 2/3: Taking install.wim out of the ISO to split it...");
     const auto extracted =
         sak::runProcess(sevenZipPath,
-                        {QStringLiteral("e"),
-                         QStringLiteral("-y"),
-                         sourcePath,
-                         QStringLiteral("sources\\install.wim"),
-                         QStringLiteral("-o%1").arg(QDir::toNativeSeparators(work.path()))},
+                        {
+                            QStringLiteral("e"),
+                            QStringLiteral("-y"),
+                            sourcePath,
+                            QStringLiteral("sources\\install.wim"),
+                            QStringLiteral("-o%1").arg(QDir::toNativeSeparators(work.path())),
+                        },
                         kSplitStepTimeoutMs,
-                        [this]() { return m_cancelled.load(); });
+                        [this] { return m_cancelled.load(); });
     const QString wim = QDir(work.path()).filePath(QStringLiteral("install.wim"));
     if (!extracted.succeeded() || !QFileInfo::exists(wim)) {
         setError(QStringLiteral("Could not take install.wim out of the ISO to split it"));
@@ -286,7 +288,7 @@ bool WindowsUSBCreator::splitInstallImageInto(const QString& dism,
         dism,
         splitImageArguments(wim, QDir(parts_dir).filePath(QStringLiteral("install.swm"))),
         kSplitStepTimeoutMs,
-        [this]() { return m_cancelled.load(); });
+        [this] { return m_cancelled.load(); });
     const QStringList parts = orderedSplitParts(parts_dir);
     if (!split.succeeded() || parts.isEmpty() || parts.first() != QStringLiteral("install.swm")) {
         setError(QStringLiteral("DISM could not split install.wim (exit code %1): %2")
@@ -340,7 +342,7 @@ bool WindowsUSBCreator::verifySplitParts(const QString& sources_dir) {
         // From the stick itself: a part just copied is still in Windows' file cache, and a read
         // the cache answers proves only what was written (testpc1: 17.5 s for 2.8 GB).
         if (QFileInfo(path).size() != part.bytes ||
-            sak::sha256FromMedia(path, [this]() { return m_cancelled.load(); }) != part.sha256) {
+            sak::sha256FromMedia(path, [this] { return m_cancelled.load(); }) != part.sha256) {
             setError(QStringLiteral("FINAL VERIFICATION FAILED: %1 on the drive does not match "
                                     "what was written")
                          .arg(part.name));
@@ -390,7 +392,7 @@ void WindowsUSBCreator::copyISO_extractVolumeLabel(const QString& sevenZipPath,
     labelArgs << "l" << "-slt" << sourcePath;  // List with technical info
 
     const auto label_result =
-        sak::runProcess(sevenZipPath, labelArgs, sak::kTimeoutProcessMediumMs, [this]() {
+        sak::runProcess(sevenZipPath, labelArgs, sak::kTimeoutProcessMediumMs, [this] {
             return m_cancelled.load();
         });
     if (!label_result.succeeded()) {
@@ -485,26 +487,27 @@ bool WindowsUSBCreator::copyISO_runExtraction(const QString& sevenZipPath,
     qint64 processedBytes = 0;
     bool started = false;
 
-    const auto result = sak::runProcessStreaming(
-        {.program = sevenZipPath,
-         .args = args,
-         .timeout_ms = 900'000,
-         .on_output =
-             [this, &totalBytes, &processedBytes, &lastProgressPercent](const QString& chunk,
-                                                                        bool is_stderr) {
-                 if (!is_stderr) {
-                     copyISO_parseExtractionProgress(
-                         chunk, totalBytes, processedBytes, lastProgressPercent);
-                 }
-             },
-         .on_started =
-             [this, &started](qint64) {
-                 started = true;
-                 sak::logInfo(
-                     "7z process started, extracting ISO (this may take several minutes)...");
-                 Q_EMIT statusChanged("Extracting Windows files...");
-             },
-         .should_cancel = [this]() { return m_cancelled.load(); }});
+    const auto result = sak::runProcessStreaming({
+        .program = sevenZipPath,
+        .args = args,
+        .timeout_ms = 900'000,
+        .on_output =
+            [this, &totalBytes, &processedBytes, &lastProgressPercent](const QString& chunk,
+                                                                       bool is_stderr) {
+                if (!is_stderr) {
+                    copyISO_parseExtractionProgress(
+                        chunk, totalBytes, processedBytes, lastProgressPercent);
+                }
+            },
+        .on_started =
+            [this, &started](qint64) {
+                started = true;
+                sak::logInfo(
+                    "7z process started, extracting ISO (this may take several minutes)...");
+                Q_EMIT statusChanged("Extracting Windows files...");
+            },
+        .should_cancel = [this] { return m_cancelled.load(); },
+    });
 
     if (!started) {
         QString err = QString("Failed to start 7z.exe at: %1").arg(sevenZipPath);
@@ -535,12 +538,14 @@ QStringList WindowsUSBCreator::extractionArguments(const QString& iso,
     // 7z x = extract with full paths, -aoa = overwrite all. -bsp1 sends the progress line to
     // stdout, which the build reads; -bsp2, used before, sends it to stderr, so on testpc1 the bar
     // sat at 13% for the whole extraction and the MB count never showed.
-    QStringList args{QStringLiteral("x"),
-                     QStringLiteral("-aoa"),
-                     QStringLiteral("-bsp1"),
-                     QStringLiteral("-y"),
-                     iso,
-                     QStringLiteral("-o%1").arg(dest)};
+    QStringList args{
+        QStringLiteral("x"),
+        QStringLiteral("-aoa"),
+        QStringLiteral("-bsp1"),
+        QStringLiteral("-y"),
+        iso,
+        QStringLiteral("-o%1").arg(dest),
+    };
     if (install_split) {
         args << QStringLiteral("-x!sources\\install.wim");  // too large for FAT32: split later
     }
@@ -784,10 +789,8 @@ void WindowsUSBCreator::copyISO_setVolumeLabel(const QString& cleanDest) {
     safeLabel.replace(QChar('\''), QStringLiteral("''"));
     const QString labelCmd =
         QString("Set-Volume -DriveLetter %1 -NewFileSystemLabel '%2'").arg(driveLetter, safeLabel);
-    const auto label_result =
-        sak::runPowerShell(labelCmd, sak::kTimeoutProcessMediumMs, true, false, [this]() {
-            return m_cancelled.load();
-        });
+    const auto label_result = sak::runPowerShell(
+        labelCmd, sak::kTimeoutProcessMediumMs, true, false, [this] { return m_cancelled.load(); });
     if (label_result.timed_out || label_result.cancelled) {
         sak::logWarning("Volume label command timed out");
         return;
@@ -874,10 +877,8 @@ bool WindowsUSBCreator::verifyBootableFlag(const QString& driveLetter) {
     cleanDrive = cleanDrive.toUpper();
 
     const QString diskCmd = QString("(Get-Partition -DriveLetter %1).DiskNumber").arg(cleanDrive);
-    const auto disk_result =
-        sak::runPowerShell(diskCmd, sak::kTimeoutProcessMediumMs, true, false, [this]() {
-            return m_cancelled.load();
-        });
+    const auto disk_result = sak::runPowerShell(
+        diskCmd, sak::kTimeoutProcessMediumMs, true, false, [this] { return m_cancelled.load(); });
 
     if (!disk_result.succeeded()) {
         setError("VERIFICATION FAILED: Could not query partition disk number");
@@ -936,7 +937,7 @@ bool WindowsUSBCreator::verifyExtractionIntegrity(const QString& isoPath,
     const auto list_result = sak::runProcess(sevenZipPath,
                                              listArgs,
                                              sak::kTimeoutProcessVeryLongMs,  // 1 minute timeout
-                                             [this]() { return m_cancelled.load(); });
+                                             [this] { return m_cancelled.load(); });
     if (!list_result.succeeded()) {
         setError("Verification failed: Could not list ISO contents");
         sak::logError(m_lastError.toStdString());
@@ -1134,7 +1135,11 @@ bool WindowsUSBCreator::verifyBootAndInstallFiles(const QString& cleanDrive) {
     }
     // Verification 1: Check that critical boot files exist, the UEFI loader among them
     const QStringList requiredFiles = {
-        "setup.exe", "sources/boot.wim", "bootmgr", "efi/boot/bootx64.efi"};
+        "setup.exe",
+        "sources/boot.wim",
+        "bootmgr",
+        "efi/boot/bootx64.efi",
+    };
 
     sak::logInfo("Checking required files:");
     for (const QString& file : requiredFiles) {
@@ -1225,12 +1230,14 @@ WindowsUSBCreator::InstallImageCheck WindowsUSBCreator::checkInstallImage(const 
 WindowsUSBCreator::InstallImageCheck WindowsUSBCreator::checkInstallImageWith(
     const QString& isoPath, const QString& sevenZipPath) {
     const sak::ProcessResult result = sak::runProcess(sevenZipPath,
-                                                      {QStringLiteral("l"),
-                                                       QStringLiteral("-ba"),
-                                                       QStringLiteral("-sccUTF-8"),
-                                                       QStringLiteral("--"),
-                                                       isoPath,
-                                                       QStringLiteral("sources\\install.*")},
+                                                      {
+                                                          QStringLiteral("l"),
+                                                          QStringLiteral("-ba"),
+                                                          QStringLiteral("-sccUTF-8"),
+                                                          QStringLiteral("--"),
+                                                          isoPath,
+                                                          QStringLiteral("sources\\install.*"),
+                                                      },
                                                       sak::kTimeoutProcessLongMs);
     // exit_code stays negative when the process never started. A real 7z exit is never negative.
     if (result.timed_out || result.exit_status != 0 || result.output_truncated ||

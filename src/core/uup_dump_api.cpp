@@ -142,10 +142,12 @@ void UupDumpApi::getFiles(const QString& updateId, const QString& lang, const QS
     }
     const bool same_request = m_filesRequest.update_id == updateId && m_filesRequest.lang == lang &&
                               m_filesRequest.edition == edition;
-    m_filesRequest = {.update_id = updateId,
-                      .lang = lang,
-                      .edition = edition,
-                      .retried = same_request && m_filesRequest.retried};
+    m_filesRequest = {
+        .update_id = updateId,
+        .lang = lang,
+        .edition = edition,
+        .retried = same_request && m_filesRequest.retried,
+    };
 
     const QNetworkReply* reply = sendApiRequest("/get.php", params);
     if (reply != nullptr) {
@@ -257,11 +259,13 @@ QList<UupDumpApi::BuildInfo> UupDumpApi::inReleaseOrder(QList<BuildInfo> builds)
 }
 
 QList<UupDumpApi::ReleaseChannel> UupDumpApi::allChannels() {
-    return {ReleaseChannel::Retail,
-            ReleaseChannel::ReleasePreview,
-            ReleaseChannel::Beta,
-            ReleaseChannel::Dev,
-            ReleaseChannel::Canary};
+    return {
+        ReleaseChannel::Retail,
+        ReleaseChannel::ReleasePreview,
+        ReleaseChannel::Beta,
+        ReleaseChannel::Dev,
+        ReleaseChannel::Canary,
+    };
 }
 
 // --- Reply Handlers ---------------------------------------------------------
@@ -294,7 +298,7 @@ std::optional<UupDumpApi::BuildInfo> UupDumpApi::parseBuildEntry(const QString& 
 }
 
 void UupDumpApi::onBuildsFetchReply() {
-    QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
+    auto* reply = qobject_cast<QNetworkReply*>(sender());
     if (reply == nullptr) {
         sak::logError("onBuildsFetchReply: sender is not a QNetworkReply -- signal/slot mismatch");
         return;
@@ -369,7 +373,7 @@ QMap<QString, QString> UupDumpApi::parseLangFancyNames(const QJsonObject& respon
 }
 
 void UupDumpApi::onLanguagesReply() {
-    QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
+    auto* reply = qobject_cast<QNetworkReply*>(sender());
     if (reply == nullptr) {
         sak::logError("onLanguagesReply: sender is not a QNetworkReply -- signal/slot mismatch");
         return;
@@ -410,7 +414,7 @@ void UupDumpApi::onLanguagesReply() {
     QStringList langCodes;
     const QJsonValue langListVal = response["langList"];
     if (langListVal.isArray()) {
-        for (const QJsonValue& val : langListVal.toArray()) {
+        for (const QJsonValue val : langListVal.toArray()) {
             langCodes.append(val.toString());
         }
     } else if (langListVal.isObject()) {
@@ -438,7 +442,7 @@ void UupDumpApi::onLanguagesReply() {
 }
 
 void UupDumpApi::onEditionsReply() {
-    QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
+    auto* reply = qobject_cast<QNetworkReply*>(sender());
     if (reply == nullptr) {
         sak::logError("onEditionsReply: sender is not a QNetworkReply -- signal/slot mismatch");
         return;
@@ -489,7 +493,7 @@ bool UupDumpApi::askFilesOnceMore(const sak::NetworkTransferResult& transfer) {
                     transfer.http_status);
     const FilesRequest again = m_filesRequest;
     const quint64 generation = m_cancelGeneration;
-    QTimer::singleShot(kFilesRetryDelayMs, this, [this, again, generation]() {
+    QTimer::singleShot(kFilesRetryDelayMs, this, [this, again, generation] {
         if (generation == m_cancelGeneration) {
             getFiles(again.update_id, again.lang, again.edition);
         }
@@ -498,7 +502,7 @@ bool UupDumpApi::askFilesOnceMore(const sak::NetworkTransferResult& transfer) {
 }
 
 void UupDumpApi::onFilesReply() {
-    QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
+    auto* reply = qobject_cast<QNetworkReply*>(sender());
     if (reply == nullptr) {
         sak::logError("onFilesReply: sender is not a QNetworkReply -- signal/slot mismatch");
         return;
@@ -639,7 +643,8 @@ bool isReservedDosDeviceName(const QString& fileName) {
         QStringLiteral("COM9"), QStringLiteral("LPT1"), QStringLiteral("LPT2"),
         QStringLiteral("LPT3"), QStringLiteral("LPT4"), QStringLiteral("LPT5"),
         QStringLiteral("LPT6"), QStringLiteral("LPT7"), QStringLiteral("LPT8"),
-        QStringLiteral("LPT9")};
+        QStringLiteral("LPT9"),
+    };
     return kReserved.contains(base);
 }
 
@@ -754,12 +759,17 @@ QNetworkReply* UupDumpApi::sendApiRequest(const QString& endpoint,
 
     QNetworkReply* reply = sak::startNetworkMetadataGet(
         *m_networkManager,
-        {.url = url,
-         .raw_headers = {{QByteArrayLiteral("Content-Type"), QByteArrayLiteral("application/json")},
-                         {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")},
-                         {QByteArrayLiteral("User-Agent"), QByteArrayLiteral("SAK-Utility/1.0")}},
-         .timeout_ms = sak::kHttpMetadataTransferTimeoutMs,
-         .max_response_bytes = kMaxApiResponseBytes});
+        {
+            .url = url,
+            .raw_headers =
+                {
+                    {QByteArrayLiteral("Content-Type"), QByteArrayLiteral("application/json")},
+                    {QByteArrayLiteral("Accept"), QByteArrayLiteral("application/json")},
+                    {QByteArrayLiteral("User-Agent"), QByteArrayLiteral("SAK-Utility/1.0")},
+                },
+            .timeout_ms = sak::kHttpMetadataTransferTimeoutMs,
+            .max_response_bytes = kMaxApiResponseBytes,
+        });
     m_pendingReplies.append(reply);
     return reply;
 }
@@ -785,7 +795,7 @@ bool UupDumpApi::parseApiResponse(const QByteArray& data,
 QStringList UupDumpApi::parseEditionList(const QJsonValue& edListVal) const {
     QStringList editions;
     if (edListVal.isArray()) {
-        for (const QJsonValue& val : edListVal.toArray()) {
+        for (const QJsonValue val : edListVal.toArray()) {
             editions.append(val.toString());
         }
     } else if (edListVal.isObject()) {

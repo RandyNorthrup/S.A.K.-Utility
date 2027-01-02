@@ -318,7 +318,7 @@ public:
     [[nodiscard]] static FileManagementHashResult hashFile(const FileManagementTarget& target,
                                                            const QString& path,
                                                            uint64_t max_bytes,
-                                                           std::stop_token stop_token = {});
+                                                           const std::stop_token& stop_token = {});
     /// Render @p data (already capped to a preview window by the caller) into a display-ready
     /// preview: decoded UTF-8/Latin-1 text when the bytes look textual, otherwise a hex+ASCII
     /// dump. @p truncated marks that the source file has more bytes past this window.

@@ -12,6 +12,8 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <array>
+#include <vector>
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -42,9 +44,9 @@ constexpr int kMaxHostnameLen = 256;
 [[nodiscard]] QString ipv4ToString(DWORD addr) {
     IN_ADDR in;
     in.S_un.S_addr = addr;
-    char buf[INET_ADDRSTRLEN] = {};
-    inet_ntop(AF_INET, &in, buf, sizeof(buf));
-    return QString::fromLatin1(buf);
+    std::array<char, INET_ADDRSTRLEN> buf{};
+    inet_ntop(AF_INET, &in, buf.data(), sizeof(buf));
+    return QString::fromLatin1(buf.data());
 }
 
 [[nodiscard]] QString tcpStateToString(DWORD state) {
@@ -52,7 +54,7 @@ constexpr int kMaxHostnameLen = 256;
         DWORD code{};
         const char* name{};
     };
-    static constexpr StateEntry kStates[] = {
+    static constexpr auto kStates = std::to_array<StateEntry>({
         {.code = MIB_TCP_STATE_CLOSED, .name = "CLOSED"},
         {.code = MIB_TCP_STATE_LISTEN, .name = "LISTEN"},
         {.code = MIB_TCP_STATE_SYN_SENT, .name = "SYN_SENT"},
@@ -65,7 +67,7 @@ constexpr int kMaxHostnameLen = 256;
         {.code = MIB_TCP_STATE_LAST_ACK, .name = "LAST_ACK"},
         {.code = MIB_TCP_STATE_TIME_WAIT, .name = "TIME_WAIT"},
         {.code = MIB_TCP_STATE_DELETE_TCB, .name = "DELETE_TCB"},
-    };
+    });
     const auto match = std::ranges::find_if(kStates, [state](const StateEntry& entry) {
         return entry.code == state;
     });
@@ -163,19 +165,19 @@ QVector<ConnectionInfo> ActiveConnectionsMonitor::getCurrentConnections() const 
 }
 
 QVector<ConnectionInfo> ActiveConnectionsMonitor::enumerateTcpConnections(
-    const QHash<uint32_t, QString>& process_names, quint32& read_error) {
+    const QHash<uint32_t, QString>& process_names, quint32& read_error) const {
     QVector<ConnectionInfo> connections;
 
     DWORD bufferSize = kInitialBufferSize;
-    auto buffer = std::make_unique<BYTE[]>(bufferSize);
+    std::vector<BYTE> buffer(bufferSize);
 
     DWORD result =
-        GetExtendedTcpTable(buffer.get(), &bufferSize, TRUE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+        GetExtendedTcpTable(buffer.data(), &bufferSize, TRUE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
 
     if (result == ERROR_INSUFFICIENT_BUFFER) {
-        buffer = std::make_unique<BYTE[]>(bufferSize);
+        buffer.assign(bufferSize, 0);
         result = GetExtendedTcpTable(
-            buffer.get(), &bufferSize, TRUE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+            buffer.data(), &bufferSize, TRUE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
     }
 
     if (result != NO_ERROR) {
@@ -183,7 +185,7 @@ QVector<ConnectionInfo> ActiveConnectionsMonitor::enumerateTcpConnections(
         return connections;
     }
 
-    const auto* table = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(buffer.get());
+    const auto* table = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(buffer.data());
 
     for (DWORD i = 0; i < table->dwNumEntries; ++i) {
         const auto& row = table->table[i];
@@ -214,19 +216,19 @@ QVector<ConnectionInfo> ActiveConnectionsMonitor::enumerateTcpConnections(
 }
 
 QVector<ConnectionInfo> ActiveConnectionsMonitor::enumerateUdpListeners(
-    const QHash<uint32_t, QString>& process_names, quint32& read_error) {
+    const QHash<uint32_t, QString>& process_names, quint32& read_error) const {
     QVector<ConnectionInfo> connections;
 
     DWORD bufferSize = kInitialBufferSize;
-    auto buffer = std::make_unique<BYTE[]>(bufferSize);
+    std::vector<BYTE> buffer(bufferSize);
 
     DWORD result =
-        GetExtendedUdpTable(buffer.get(), &bufferSize, TRUE, AF_INET, UDP_TABLE_OWNER_PID, 0);
+        GetExtendedUdpTable(buffer.data(), &bufferSize, TRUE, AF_INET, UDP_TABLE_OWNER_PID, 0);
 
     if (result == ERROR_INSUFFICIENT_BUFFER) {
-        buffer = std::make_unique<BYTE[]>(bufferSize);
+        buffer.assign(bufferSize, 0);
         result =
-            GetExtendedUdpTable(buffer.get(), &bufferSize, TRUE, AF_INET, UDP_TABLE_OWNER_PID, 0);
+            GetExtendedUdpTable(buffer.data(), &bufferSize, TRUE, AF_INET, UDP_TABLE_OWNER_PID, 0);
     }
 
     if (result != NO_ERROR) {
@@ -234,7 +236,7 @@ QVector<ConnectionInfo> ActiveConnectionsMonitor::enumerateUdpListeners(
         return connections;
     }
 
-    const auto* table = reinterpret_cast<MIB_UDPTABLE_OWNER_PID*>(buffer.get());
+    const auto* table = reinterpret_cast<MIB_UDPTABLE_OWNER_PID*>(buffer.data());
 
     for (DWORD i = 0; i < table->dwNumEntries; ++i) {
         const auto& row = table->table[i];
@@ -306,12 +308,12 @@ QString ActiveConnectionsMonitor::getProcessPath(uint32_t pid) {
     // long path resolves. A genuine failure (access denied, process exited) still leaves the
     // name empty, which the caller renders fail-closed as [PID N].
     constexpr DWORD kProcessPathBufferChars = MAX_PATH * 2;
-    wchar_t path[kProcessPathBufferChars] = {};
+    std::array<wchar_t, kProcessPathBufferChars> path{};
     DWORD path_len = kProcessPathBufferChars;
     QString result;
 
-    if (QueryFullProcessImageNameW(process, 0, path, &path_len) != 0) {
-        result = QString::fromWCharArray(path, static_cast<int>(path_len));
+    if (QueryFullProcessImageNameW(process, 0, path.data(), &path_len) != 0) {
+        result = QString::fromWCharArray(path.data(), static_cast<int>(path_len));
     }
 
     CloseHandle(process);
@@ -326,17 +328,17 @@ QString ActiveConnectionsMonitor::resolveHostname(const QString& ip) {
     addr.sin_family = AF_INET;
     inet_pton(AF_INET, ip.toLatin1().constData(), &addr.sin_addr);
 
-    char host[kMaxHostnameLen] = {};
+    std::array<char, kMaxHostnameLen> host{};
     const int result = getnameinfo(reinterpret_cast<sockaddr*>(&addr),
                                    sizeof(addr),
-                                   host,
+                                   host.data(),
                                    sizeof(host),
                                    nullptr,
                                    0,
                                    NI_NAMEREQD);
 
     if (result == 0) {
-        return QString::fromLatin1(host);
+        return QString::fromLatin1(host.data());
     }
     return {};
 }

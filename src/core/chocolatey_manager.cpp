@@ -62,14 +62,16 @@ void logStoppedPackageProcesses(const QStringList& args) {
 
 /// install / uninstall / upgrade wait for the package's whole process family, bounded.
 sak::ProcessRunOptions packageFamilyOptions() {
-    return {.child_policy = sak::ChildProcessPolicy::WaitForJobEmpty,
-            .job_wait_ms = kPackageFamilyWaitMs};
+    return {
+        .child_policy = sak::ChildProcessPolicy::WaitForJobEmpty,
+        .job_wait_ms = kPackageFamilyWaitMs,
+    };
 }
 
 // Official Chocolatey community feed. Pinned as the install --source for an
 // official (allow_unofficial=false) install so a rogue source entry in the
 // bundled choco config cannot silently redirect the download to an attacker feed.
-constexpr char kApprovedChocoSource[] = "https://community.chocolatey.org/api/v2/";
+constexpr const char* kApprovedChocoSource = "https://community.chocolatey.org/api/v2/";
 
 // True iff @p path carries a valid Authenticode signature chaining to a trusted
 // root. WinVerifyTrust is the OS's own signature/chain validation; a swapped or
@@ -124,7 +126,7 @@ QString subjectFromSignedMsg(HCERTSTORE store, HCRYPTMSG msg) {
     if (CryptMsgGetParam(msg, CMSG_SIGNER_CERT_INFO_PARAM, 0, info_buf.data(), &info_size) == 0) {
         return {};
     }
-    auto* info = reinterpret_cast<CERT_INFO*>(info_buf.data());
+    const auto* info = reinterpret_cast<CERT_INFO*>(info_buf.data());
     PCCERT_CONTEXT cert = CertFindCertificateInStore(
         store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT, info, nullptr);
     if (cert == nullptr) {
@@ -166,13 +168,15 @@ QString signerSubjectName(const std::wstring& path) {
     return subject;
 }
 
+/// The result of a call that ran nothing, or whose run was stopped: why, and no output.
+ChocolateyManager::Result refused(const QString& why) {
+    return {.success = false, .output = "", .error_message = why, .exit_code = -1};
+}
+
 }  // namespace
 
 ChocolateyManager::ChocolateyManager(QObject* parent)
-    : QObject(parent)
-    , m_initialized(false)
-    , m_default_timeout_seconds(kChocoTimeoutDefaultSec)
-    , m_auto_confirm(true) {}
+    : QObject(parent), m_default_timeout_seconds(kChocoTimeoutDefaultSec) {}
 
 ChocolateyManager::~ChocolateyManager() = default;
 
@@ -188,9 +192,11 @@ bool ChocolateyManager::initialize(const QString& choco_portable_path) {
     m_initialized = false;
 
     // Look for choco.exe in common locations within portable directory
-    const QStringList possible_paths = {QDir(m_choco_dir).filePath("choco.exe"),
-                                        QDir(m_choco_dir).filePath("bin/choco.exe"),
-                                        QDir(m_choco_dir).filePath("chocolatey/bin/choco.exe")};
+    const QStringList possible_paths = {
+        QDir(m_choco_dir).filePath("choco.exe"),
+        QDir(m_choco_dir).filePath("bin/choco.exe"),
+        QDir(m_choco_dir).filePath("chocolatey/bin/choco.exe"),
+    };
 
     const auto it = std::ranges::find_if(possible_paths,
 
@@ -279,7 +285,7 @@ QString ChocolateyManager::getChocoPath() const {
 
 QString ChocolateyManager::getChocoVersion() {
     if (!QFile::exists(m_choco_path)) {
-        return QString();
+        return {};
     }
 
     const Result result = executeChoco({"--version"}, kVersionProbeTimeoutMs);
@@ -292,7 +298,7 @@ QString ChocolateyManager::getChocoVersion() {
         }
     }
 
-    return QString();
+    return {};
 }
 
 QStringList ChocolateyManager::buildInstallArgs(const InstallConfig& config) const {
@@ -329,10 +335,12 @@ QString ChocolateyManager::approvedInstallSource(bool allow_unofficial) {
 bool ChocolateyManager::validateExtraArgs(const QStringList& extra_args) {
     // Checksum/integrity overrides would let a tampered or corrupt package install
     // silently. Refuse them outright rather than pass them through to choco.
-    static const QStringList kForbidden = {QStringLiteral("--ignore-checksum"),
-                                           QStringLiteral("--ignore-checksums"),
-                                           QStringLiteral("--allow-empty-checksums"),
-                                           QStringLiteral("--allow-empty-checksums-secure")};
+    static const QStringList kForbidden = {
+        QStringLiteral("--ignore-checksum"),
+        QStringLiteral("--ignore-checksums"),
+        QStringLiteral("--allow-empty-checksums"),
+        QStringLiteral("--allow-empty-checksums-secure"),
+    };
     return std::ranges::none_of(extra_args, [](const QString& arg) {
         const QString lower = arg.trimmed().toLower();
         return std::ranges::any_of(kForbidden, [&lower](const QString& bad) {
@@ -380,29 +388,20 @@ QString ChocolateyManager::versionLockError(const InstallConfig& config) {
 
 ChocolateyManager::Result ChocolateyManager::installPackage(const InstallConfig& config) {
     if (!m_initialized) {
-        return {.success = false,
-                .output = "",
-                .error_message = "ChocolateyManager not initialized",
-                .exit_code = -1};
+        return refused("ChocolateyManager not initialized");
     }
 
     if (!validatePackageName(config.package_name)) {
-        return {.success = false,
-                .output = "",
-                .error_message = "Invalid package name: " + config.package_name,
-                .exit_code = -1};
+        return refused("Invalid package name: " + config.package_name);
     }
 
     const QString version_error = versionLockError(config);
     if (!version_error.isEmpty()) {
-        return {.success = false, .output = "", .error_message = version_error, .exit_code = -1};
+        return refused(version_error);
     }
 
     if (!validateExtraArgs(config.extra_args)) {
-        return {.success = false,
-                .output = "",
-                .error_message = "extra_args contains a forbidden security override",
-                .exit_code = -1};
+        return refused("extra_args contains a forbidden security override");
     }
 
     Q_EMIT installStarted(config.package_name);
@@ -427,17 +426,11 @@ ChocolateyManager::Result ChocolateyManager::installPackage(const InstallConfig&
 ChocolateyManager::Result ChocolateyManager::uninstallPackage(const QString& package_name,
                                                               bool auto_confirm) {
     if (!m_initialized) {
-        return {.success = false,
-                .output = "",
-                .error_message = "ChocolateyManager not initialized",
-                .exit_code = -1};
+        return refused("ChocolateyManager not initialized");
     }
 
     if (!validatePackageName(package_name)) {
-        return {.success = false,
-                .output = "",
-                .error_message = "Invalid package name: " + package_name,
-                .exit_code = -1};
+        return refused("Invalid package name: " + package_name);
     }
 
     QStringList args = {"uninstall", package_name};
@@ -452,17 +445,11 @@ ChocolateyManager::Result ChocolateyManager::uninstallPackage(const QString& pac
 ChocolateyManager::Result ChocolateyManager::upgradePackage(const QString& package_name,
                                                             bool auto_confirm) {
     if (!m_initialized) {
-        return {.success = false,
-                .output = "",
-                .error_message = "ChocolateyManager not initialized",
-                .exit_code = -1};
+        return refused("ChocolateyManager not initialized");
     }
 
     if (!validatePackageName(package_name)) {
-        return {.success = false,
-                .output = "",
-                .error_message = "Invalid package name: " + package_name,
-                .exit_code = -1};
+        return refused("Invalid package name: " + package_name);
     }
 
     QStringList args = {"upgrade", package_name};
@@ -478,32 +465,20 @@ ChocolateyManager::Result ChocolateyManager::searchPackage(const QString& query,
                                                            int max_results,
                                                            const sak::CancelCheck& should_cancel) {
     if (query.isEmpty()) {
-        return {.success = false,
-                .output = "",
-                .error_message = "Search query is empty",
-                .exit_code = -1};
+        return refused("Search query is empty");
     }
     // Fail closed: a query beginning with '-' would be parsed by choco as an option
     // (e.g. "--source"), not a search term, since it becomes a bare argv element.
     if (query.trimmed().startsWith(QLatin1Char('-'))) {
-        return {.success = false,
-                .output = "",
-                .error_message = "Search query must not start with '-'",
-                .exit_code = -1};
+        return refused("Search query must not start with '-'");
     }
     // Fail closed: a negative limit previously coerced to 0, which drops the
     // --page-size flag and silently returns an UNBOUNDED result set.
     if (max_results < 0) {
-        return {.success = false,
-                .output = "",
-                .error_message = "max_results must not be negative",
-                .exit_code = -1};
+        return refused("max_results must not be negative");
     }
     if (!m_initialized) {
-        return {.success = false,
-                .output = "",
-                .error_message = "ChocolateyManager not initialized",
-                .exit_code = -1};
+        return refused("ChocolateyManager not initialized");
     }
 
     Q_EMIT searchStarted(query);
@@ -514,7 +489,7 @@ ChocolateyManager::Result ChocolateyManager::searchPackage(const QString& query,
                                  should_cancel);
 
     if (result.success) {
-        auto packages = parseSearchResults(result.output);
+        const auto packages = parseSearchResults(result.output);
         Q_EMIT searchComplete(static_cast<int>(packages.size()));
     }
 
@@ -575,14 +550,14 @@ QString ChocolateyManager::getInstalledVersion(const QString& package_name) {
         return {};
     }
     if (!m_initialized) {
-        return QString();
+        return {};
     }
 
     const QStringList args = {"list", "--local-only", package_name, "--exact", "--limit-output"};
     const Result result = executeChoco(args, kPackageQueryTimeoutMs);
 
     if (!result.success) {
-        return QString();
+        return {};
     }
 
     // Parse "package_name|version"
@@ -597,7 +572,7 @@ QString ChocolateyManager::getInstalledVersion(const QString& package_name) {
         }
     }
 
-    return QString();
+    return {};
 }
 
 QStringList ChocolateyManager::getOutdatedPackages() {
@@ -608,7 +583,7 @@ QStringList ChocolateyManager::getOutdatedPackages() {
         return outdated;
     }
 
-    auto result = executeChoco({"outdated", "-r"}, kSearchTimeoutMs);
+    const auto result = executeChoco({"outdated", "-r"}, kSearchTimeoutMs);
     if (!result.success) {
         return outdated;
     }
@@ -631,16 +606,10 @@ ChocolateyManager::Result ChocolateyManager::installWithRetry(const InstallConfi
     // otherwise return an empty-error failure, and a negative delay would convert to
     // a huge unsigned value in QThread::sleep and hang the operation indefinitely.
     if (max_attempts <= 0) {
-        return {.success = false,
-                .output = "",
-                .error_message = "installWithRetry: max_attempts must be positive",
-                .exit_code = -1};
+        return refused("installWithRetry: max_attempts must be positive");
     }
     if (delay_seconds < 0) {
-        return {.success = false,
-                .output = "",
-                .error_message = "installWithRetry: delay_seconds must not be negative",
-                .exit_code = -1};
+        return refused("installWithRetry: delay_seconds must not be negative");
     }
 
     Result last_result;
@@ -697,20 +666,14 @@ ChocolateyManager::Result ChocolateyManager::executeChoco(const QStringList& arg
                                                           const sak::ProcessRunOptions& options,
                                                           const sak::CancelCheck& should_cancel) {
     if (args.isEmpty()) {
-        return {.success = false,
-                .output = "",
-                .error_message = "No arguments provided to Chocolatey",
-                .exit_code = -1};
+        return refused("No arguments provided to Chocolatey");
     }
     timeout_ms = std::max(timeout_ms, 0);
     // Fail closed: never launch the bundled choco.exe unless it has been proven a
     // genuine, Chocolatey-signed binary. This is the single execution choke point,
     // so the authenticity gate covers every choco invocation, not just install.
     if (!ensureChocoAuthentic()) {
-        return {.success = false,
-                .output = "",
-                .error_message = "Bundled choco.exe failed authenticity verification",
-                .exit_code = -1};
+        return refused("Bundled choco.exe failed authenticity verification");
     }
     // Set up environment
     // A portable temp for this child only (the app itself keeps the normal %TEMP%).
@@ -721,14 +684,9 @@ ChocolateyManager::Result ChocolateyManager::executeChoco(const QStringList& arg
         sak::app_paths::dataRoot(),
         sak::app_paths::withSessionTemp(QProcessEnvironment::systemEnvironment()));
     if (!env) {
-        return {
-            .success = false,
-            .output = "",
-            .error_message = QStringLiteral("Chocolatey's install folder in the data folder "
-                                            "could not be prepared: %1")
-                                 .arg(env.error()),
-            .exit_code = -1,
-        };
+        return refused(QStringLiteral("Chocolatey's install folder in the data folder "
+                                      "could not be prepared: %1")
+                           .arg(env.error()));
     }
 
     // Build command
@@ -744,12 +702,7 @@ ChocolateyManager::Result ChocolateyManager::executeChoco(const QStringList& arg
     request.should_cancel = should_cancel;
     const auto process_result = sak::runProcessStreaming(request);
     if (process_result.cancelled || process_result.timed_out) {
-        return {
-            .success = false,
-            .output = "",
-            .error_message = process_result.cancelled ? "Canceled" : "Command timed out",
-            .exit_code = -1,
-        };
+        return refused(process_result.cancelled ? "Canceled" : "Command timed out");
     }
 
     // Get output
@@ -823,15 +776,17 @@ bool ChocolateyManager::isNetworkError(const QString& output) const {
     if (output.isEmpty()) {
         return false;
     }
-    const QStringList network_keywords = {"network",
-                                          "timeout",
-                                          "connection",
-                                          "unreachable",
-                                          "dns",
-                                          "proxy",
-                                          "ssl",
-                                          "certificate",
-                                          "tls"};
+    const QStringList network_keywords = {
+        "network",
+        "timeout",
+        "connection",
+        "unreachable",
+        "dns",
+        "proxy",
+        "ssl",
+        "certificate",
+        "tls",
+    };
 
     QString lower_output = output.toLower();
     return std::ranges::any_of(network_keywords,

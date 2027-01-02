@@ -274,7 +274,7 @@ QString resumeOverseerResultError(const WorkflowPhase& declared, const AiPhaseEx
 }
 
 QString resumePhaseResultError(const WorkflowPhase& declared, const AiPhaseExecution& prior) {
-    const QString delegate_error = resumeDelegateResultError(declared, prior);
+    QString delegate_error = resumeDelegateResultError(declared, prior);
     if (!delegate_error.isEmpty()) {
         return delegate_error;
     }
@@ -287,7 +287,7 @@ QString resumePhaseRecordError(const WorkflowPhase& declared,
                                int phase_index,
                                QSet<QString>* seen_ids,
                                const QSet<QString>& derived_flags) {
-    const QString identity_error = resumePhaseIdentityError(declared, prior, phase_index, seen_ids);
+    QString identity_error = resumePhaseIdentityError(declared, prior, phase_index, seen_ids);
     if (!identity_error.isEmpty()) {
         return identity_error;
     }
@@ -554,7 +554,7 @@ std::expected<QString, QString> completeWorkflowGuidanceText(const QByteArray& b
                 .arg(reference)
                 .arg(max_bytes));
     }
-    const QString text = QString::fromUtf8(bytes).trimmed();
+    QString text = QString::fromUtf8(bytes).trimmed();
     if (text.isEmpty()) {
         return std::unexpected(QStringLiteral("resource '%1' is empty").arg(reference));
     }
@@ -737,10 +737,9 @@ AiToolPolicy AiOrchestrator::policyForAgent(const WorkflowTemplate& workflow,
     // agent can never be more permissive than the session that launched it. Without this a
     // Chat/Research session could gain package/mutating capability through a catalog agent's
     // verbatim tool_policy. An unknown agent falls back to the most restrictive policy.
-    const auto matching_agent =
-        std::find_if(workflow.agents.cbegin(), workflow.agents.cend(), [&](const auto& agent) {
-            return agent.id == agent_id;
-        });
+    const auto matching_agent = std::ranges::find_if(workflow.agents, [&](const auto& agent) {
+        return agent.id == agent_id;
+    });
     const AiToolPolicy resolved = matching_agent == workflow.agents.cend()
                                       ? AiToolPolicy::NoLocalExecution
                                       : toolPolicyFromString(matching_agent->tool_policy);
@@ -898,10 +897,9 @@ std::expected<AiSubagentTask, QString> AiOrchestrator::buildDelegateTask(
             QStringLiteral("\n\nWorkflow guidance to follow (skills and instructions):\n%1")
                 .arg(context.workflow_guidance);
     }
-    const auto matching_agent =
-        std::find_if(workflow.agents.cbegin(), workflow.agents.cend(), [&](const auto& agent) {
-            return agent.id == phase.agent;
-        });
+    const auto matching_agent = std::ranges::find_if(workflow.agents, [&](const auto& agent) {
+        return agent.id == phase.agent;
+    });
     if (matching_agent == workflow.agents.cend()) {
         return std::unexpected(
             QStringLiteral("Delegate phase references unknown agent: %1").arg(phase.agent));
@@ -954,7 +952,7 @@ AiPhaseExecution AiOrchestrator::executeDelegatePhase(const WorkflowTemplate& wo
     metadata[QStringLiteral("findings")] = result.findings.size();
     metadata[QStringLiteral("tokens")] = static_cast<double>(result.usage.total_tokens);
     metadata[QStringLiteral("result")] = result.toJson();
-    execution.metadata = metadata;
+    execution.metadata = std::move(metadata);
     // Degraded is an honest, non-fatal outcome (a subagent that failed silently):
     // the phase continues on prior evidence exactly like Complete, but the status
     // recorded above stays truthfully "degraded" rather than a fake "complete".
@@ -978,7 +976,7 @@ void AiOrchestrator::initializeRunState(const WorkflowTemplate& workflow,
 QString AiOrchestrator::validateResumeState(const WorkflowTemplate& workflow,
                                             const QString& run_id,
                                             const AiOrchestrationOptions& options) {
-    const QString envelope_error = resumeIdentityAndLengthError(workflow, run_id, options);
+    QString envelope_error = resumeIdentityAndLengthError(workflow, run_id, options);
     if (!envelope_error.isEmpty()) {
         return envelope_error;
     }
@@ -1018,7 +1016,7 @@ void AiOrchestrator::seedDerivedResumeState(const AiPhaseExecution& prior,
 }
 
 QString AiOrchestrator::applyResumeState(const WorkflowTemplate& workflow, RunState* state) const {
-    const QString error = validateResumeState(workflow, state->result.run_id, m_options);
+    QString error = validateResumeState(workflow, state->result.run_id, m_options);
     if (!error.isEmpty()) {
         return error;
     }
@@ -1482,7 +1480,7 @@ QString AiOrchestrator::prepareRunState(const WorkflowTemplate& workflow, RunSta
             return QStringLiteral("Workflow resume refused: %1").arg(resume_error);
         }
     }
-    const QString software_error = requiredSoftwareError(workflow);
+    QString software_error = requiredSoftwareError(workflow);
     if (!software_error.isEmpty()) {
         return software_error;
     }

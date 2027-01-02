@@ -256,7 +256,7 @@ struct PortScanResult {
         Open,
         Closed,
         Filtered,
-        Error
+        Error,
     };
     State state = State::Error;
 
@@ -282,7 +282,7 @@ struct PortPreset {
 struct BandwidthTestResult {
     enum class TestMode {
         LanIperf3,
-        WanHttp
+        WanHttp,
     };
     TestMode mode = TestMode::LanIperf3;
 
@@ -379,7 +379,7 @@ struct WiFiChannelUtilization {
 struct ConnectionInfo {
     enum class Protocol {
         TCP,
-        UDP
+        UDP,
     };
     Protocol protocol = Protocol::TCP;
 
@@ -410,13 +410,13 @@ struct FirewallRule {
 
     enum class Direction {
         Inbound,
-        Outbound
+        Outbound,
     };
     Direction direction = Direction::Inbound;
 
     enum class Action {
         Allow,
-        Block
+        Block,
     };
     Action action = Action::Allow;
 
@@ -426,7 +426,7 @@ struct FirewallRule {
         ICMPv4,
         ICMPv6,
         Any,
-        Other
+        Other,
     };
     Protocol protocol = Protocol::Any;
 
@@ -441,7 +441,7 @@ struct FirewallRule {
     enum class Profile : int {
         Domain = 1,
         Private = 2,
-        Public = 4
+        Public = 4,
     };
     int profiles = 0;
 
@@ -463,7 +463,7 @@ struct FirewallConflict {
     enum class Severity {
         Info,
         Warning,
-        Critical
+        Critical,
     };
     Severity severity = Severity::Info;
 };
@@ -475,7 +475,7 @@ struct FirewallGap {
 
     enum class Severity {
         Info,
-        Warning
+        Warning,
     };
     Severity severity = Severity::Info;
 };
@@ -495,7 +495,7 @@ struct NetworkShareInfo {
         Printer,
         Device,
         IPC,
-        Special
+        Special,
     };
     ShareType type = ShareType::Disk;
 

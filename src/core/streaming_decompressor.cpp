@@ -156,7 +156,7 @@ bool StreamingDecompressor::isTruncatedStream(size_t output_before) {
     // input to give it: the stream ended before the decoder reached end-of-stream,
     // i.e. it is truncated. Fail closed rather than returning the partial output as a
     // clean EOF (which would, e.g., flash a truncated disk image with no warning).
-    if (!(m_input_exhausted && inputEmpty() && outputRemaining() == output_before)) {
+    if (!m_input_exhausted || !inputEmpty() || outputRemaining() != output_before) {
         return false;
     }
     m_last_error = QStringLiteral(
@@ -229,7 +229,8 @@ bool StreamingDecompressor::tryRefillInput() {
 }
 
 bool StreamingDecompressor::fillInputBuffer() {
-    const qint64 bytes_read = m_file.read(reinterpret_cast<char*>(m_inputBuffer), CHUNK_SIZE);
+    const qint64 bytes_read = m_file.read(reinterpret_cast<char*>(m_input_buffer.data()),
+                                          CHUNK_SIZE);
     if (bytes_read < 0) {
         m_last_error = QString("File read error: %1").arg(m_file.errorString());
         logError(m_last_error.toStdString());

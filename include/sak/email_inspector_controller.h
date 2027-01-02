@@ -282,7 +282,7 @@ private:
         None,
         Pst,
         Ost,
-        Mbox
+        Mbox,
     };
     FileType m_file_type = FileType::None;
 

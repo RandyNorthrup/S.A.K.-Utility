@@ -180,7 +180,7 @@ bool WindowsUSBCreator::waitForNewPartitionVolume(const QString& diskNumber) {
     QElapsedTimer waited;
     waited.start();
     const auto outcome = waitForVolume(
-        [this, &probeCmd, &waited]() {
+        [this, &probeCmd, &waited] {
             // The page said only "Waiting for Windows to recognize the new partition..." for the
             // whole wait, so a long one could not be told from a hang.
             Q_EMIT statusChanged(volumeWaitStatusText(waited.elapsed(), kVolumeAppearTimeoutMs));
@@ -188,10 +188,10 @@ bool WindowsUSBCreator::waitForNewPartitionVolume(const QString& diskNumber) {
                                       kVolumeProbeTimeoutMs,
                                       true,
                                       false,
-                                      [this]() { return m_cancelled.load(); })
+                                      [this] { return m_cancelled.load(); })
                 .succeeded();
         },
-        [this]() { return m_cancelled.load(); },
+        [this] { return m_cancelled.load(); },
         kVolumeAppearTimeoutMs,
         kVolumeAppearPollMs);
     if (outcome == VolumeWaitOutcome::Ready) {
@@ -227,11 +227,11 @@ QString WindowsUSBCreator::volumeNeverAppearedText(const QString& diskNumber, in
 QString WindowsUSBCreator::waitForFormattedDriveLetter(const QString& diskNumber) {
     QString driveLetter;
     const auto outcome = waitForVolume(
-        [this, &driveLetter]() {
+        [this, &driveLetter] {
             driveLetter = getDriveLetterFromDiskNumber();
             return !driveLetter.isEmpty();
         },
-        [this]() { return m_cancelled.load(); },
+        [this] { return m_cancelled.load(); },
         kVolumeAppearTimeoutMs,
         kVolumeAppearPollMs);
     if (outcome == VolumeWaitOutcome::Ready) {
@@ -299,7 +299,7 @@ bool WindowsUSBCreator::validateUSBInputs(const QString& isoPath, const QString&
     }
 
     // Engine-level safety gate: never DiskPart-clean the OS boot/system disk. This
-    // also captures the target capacity into m_targetDiskSizeBytes.
+    // also captures the target capacity into m_target_disk_size_bytes.
     if (!guardTargetDiskSafe(diskNumber)) {
         return false;
     }
@@ -311,11 +311,11 @@ bool WindowsUSBCreator::validateUSBInputs(const QString& isoPath, const QString&
     // capacity is unknown.
     const QFileInfo isoInfo(isoPath);
     const qint64 isoBytes = isoInfo.size();
-    if (m_targetDiskSizeBytes <= 0 || isoBytes <= 0 ||
-        isoBytes > m_targetDiskSizeBytes / kWorkspaceSizeMultiplier) {
+    if (m_target_disk_size_bytes <= 0 || isoBytes <= 0 ||
+        isoBytes > m_target_disk_size_bytes / kWorkspaceSizeMultiplier) {
         setError(QString("Target disk %1 (%2 bytes) is too small for the ISO (%3 bytes, needs %4x)")
                      .arg(diskNumber)
-                     .arg(m_targetDiskSizeBytes)
+                     .arg(m_target_disk_size_bytes)
                      .arg(isoBytes)
                      .arg(kWorkspaceSizeMultiplier));
         sak::logError(lastError().toStdString());
@@ -333,7 +333,7 @@ bool WindowsUSBCreator::validateUSBInputs(const QString& isoPath, const QString&
 
 bool WindowsUSBCreator::guardTargetDiskSafe(const QString& diskNumber) {
     // diskNumber is already validated as a pure integer by the caller.
-    m_targetDiskSizeBytes = -1;
+    m_target_disk_size_bytes = -1;
     m_targetDiskUniqueId.clear();
     const auto row = sak::target_disk::probe(diskNumber, [this] { return m_cancelled.load(); });
     if (!row) {
@@ -342,7 +342,7 @@ bool WindowsUSBCreator::guardTargetDiskSafe(const QString& diskNumber) {
         Q_EMIT failed(lastError());
         return false;
     }
-    m_targetDiskSizeBytes = row->size_bytes;
+    m_target_disk_size_bytes = row->size_bytes;
     m_targetDiskUniqueId = row->unique_id;
     return true;
 }
@@ -351,7 +351,7 @@ bool WindowsUSBCreator::reverifyTargetDiskIdentity(const QString& diskNumber) {
     // TOCTOU guard: a hot-plug between guardTargetDiskSafe() and this destructive clean can
     // reassign Windows disk numbers (sak::target_disk::stillTheSameDisk).
     sak::target_disk::SafetyRow vetted;
-    vetted.size_bytes = m_targetDiskSizeBytes;
+    vetted.size_bytes = m_target_disk_size_bytes;
     vetted.unique_id = m_targetDiskUniqueId;
     const auto same = sak::target_disk::stillTheSameDisk(diskNumber, vetted, [this] {
         return m_cancelled.load();
@@ -457,7 +457,7 @@ bool WindowsUSBCreator::runDiskpartScript(const QString& script,
         sak::runProcess(diskpartExe,
                         {QStringLiteral("/s"), QDir::toNativeSeparators(held->second)},
                         timeoutMs,
-                        [this]() { return m_cancelled.load(); });
+                        [this] { return m_cancelled.load(); });
     held->first.reset();
     QFile::remove(held->second);
     outputOut = result.std_out;
@@ -509,10 +509,8 @@ bool WindowsUSBCreator::verifyFat32Filesystem(const QString& driveLetter) {
     Q_ASSERT(driveLetter.length() == 1);
 
     const QString checkCmd = QString("(Get-Volume -DriveLetter %1).FileSystem").arg(driveLetter);
-    const auto check_result =
-        sak::runPowerShell(checkCmd, sak::kTimeoutProcessShortMs, true, false, [this]() {
-            return m_cancelled.load();
-        });
+    const auto check_result = sak::runPowerShell(
+        checkCmd, sak::kTimeoutProcessShortMs, true, false, [this] { return m_cancelled.load(); });
     if (check_result.timed_out || check_result.cancelled) {
         setError(QString("STEP 1 VERIFICATION FAILED: "
                          "Filesystem check timed out for drive %1")
@@ -555,8 +553,9 @@ bool WindowsUSBCreator::verifyDriveLetterMapsToTarget(const QString& driveLetter
     // interpolate. Re-map it to a disk number and require it to still be the pinned target;
     // fail closed otherwise so extraction never writes to a swapped/reassigned volume.
     const QString cmd = QString("(Get-Partition -DriveLetter %1).DiskNumber").arg(driveLetter);
-    const auto result = sak::runPowerShell(
-        cmd, sak::kTimeoutProcessMediumMs, true, false, [this]() { return m_cancelled.load(); });
+    const auto result = sak::runPowerShell(cmd, sak::kTimeoutProcessMediumMs, true, false, [this] {
+        return m_cancelled.load();
+    });
     if (!result.succeeded()) {
         setError(
             QString("Could not confirm drive %1 still maps to target disk %2 before extraction")
@@ -676,7 +675,7 @@ bool WindowsUSBCreator::cleanAndPartitionDisk(const QString& diskNumber) {
     // The one and only place the legacy-BIOS "active" flag is set; final verification
     // checks it. A second diskpart run to set it again after extraction did nothing new.
     const QString diskpartScript = partitionScript(diskNumber,
-                                                   fat32PartitionMb(m_targetDiskSizeBytes));
+                                                   fat32PartitionMb(m_target_disk_size_bytes));
 
     sak::logInfo(QString("Running diskpart script:\n%1").arg(diskpartScript).toStdString());
 
@@ -747,11 +746,13 @@ QString WindowsUSBCreator::formatFat32Script(const QString& disk, const QString&
 }
 
 QStringList WindowsUSBCreator::splitImageArguments(const QString& wim, const QString& swm) {
-    return {QStringLiteral("/Split-Image"),
-            QStringLiteral("/ImageFile:%1").arg(QDir::toNativeSeparators(wim)),
-            QStringLiteral("/SWMFile:%1").arg(QDir::toNativeSeparators(swm)),
-            QStringLiteral("/FileSize:%1").arg(kInstallSplitPartMb),
-            QStringLiteral("/CheckIntegrity")};
+    return {
+        QStringLiteral("/Split-Image"),
+        QStringLiteral("/ImageFile:%1").arg(QDir::toNativeSeparators(wim)),
+        QStringLiteral("/SWMFile:%1").arg(QDir::toNativeSeparators(swm)),
+        QStringLiteral("/FileSize:%1").arg(kInstallSplitPartMb),
+        QStringLiteral("/CheckIntegrity"),
+    };
 }
 
 QString WindowsUSBCreator::assignDriveLetterScript(const QString& diskNumber) {
@@ -766,11 +767,11 @@ QString WindowsUSBCreator::assignDriveLetterScript(const QString& diskNumber) {
 void WindowsUSBCreator::assignDriveLetterIfMissing(const QString& diskNumber) {
     QString automatic;
     const auto outcome = waitForVolume(
-        [this, &automatic]() {
+        [this, &automatic] {
             automatic = getDriveLetterFromDiskNumber();
             return !automatic.isEmpty();
         },
-        [this]() { return m_cancelled.load(); },
+        [this] { return m_cancelled.load(); },
         kAutomaticLetterGraceMs,
         kVolumeAppearPollMs);
     if (outcome != VolumeWaitOutcome::TimedOut) {
@@ -828,7 +829,7 @@ QString WindowsUSBCreator::getDriveLetterFromDiskNumber() {
     if (m_diskNumber.isEmpty()) {
         setError("Cannot query drive letter: No disk number set");
         sak::logError(lastError().toStdString());
-        return QString();
+        return {};
     }
 
     // Validate disk number is numeric
@@ -837,7 +838,7 @@ QString WindowsUSBCreator::getDriveLetterFromDiskNumber() {
     if (!ok || diskNum < 0) {
         setError(QString("Invalid disk number format: '%1'").arg(m_diskNumber));
         sak::logError(lastError().toStdString());
-        return QString();
+        return {};
     }
 
     sak::logInfo(QString("Querying drive letter for disk %1").arg(m_diskNumber).toStdString());
@@ -847,18 +848,18 @@ QString WindowsUSBCreator::getDriveLetterFromDiskNumber() {
                             "{$_.DriveLetter -ne $null} | Select-Object -First 1).DriveLetter")
                             .arg(m_diskNumber);
     const auto drive_result = sak::runPowerShell(
-        cmd, sak::kTimeoutProcessMediumMs, true, false, [this]() { return m_cancelled.load(); });
+        cmd, sak::kTimeoutProcessMediumMs, true, false, [this] { return m_cancelled.load(); });
 
     if (drive_result.timed_out || drive_result.cancelled) {
         setError(QString("Timeout querying drive letter for disk %1").arg(m_diskNumber));
         sak::logError(lastError().toStdString());
-        return QString();
+        return {};
     }
 
     if (drive_result.exit_code != 0) {
         setError(driveLetterQueryFailure(m_diskNumber, drive_result));
         sak::logError(lastError().toStdString());
-        return QString();
+        return {};
     }
 
     QString driveLetter = validateDriveLetter(drive_result.std_out.trimmed());

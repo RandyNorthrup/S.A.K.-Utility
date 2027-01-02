@@ -236,7 +236,7 @@ void QuickActionController::retainOrDestroyThread(QThread* thread,
     }
     // Overran: never terminated and never waited on without bound -- reported, and retained
     // with everything it uses until it finishes.
-    auto retained = std::make_shared<RetainedActionRun>();
+    const auto retained = std::make_shared<RetainedActionRun>();
     thread->setParent(nullptr);
     retained->thread.reset(thread);
     const auto owned = std::ranges::find_if(m_actions, [action](const auto& candidate) {
@@ -259,9 +259,9 @@ void QuickActionController::retainOrDestroyThread(QThread* thread,
 
 QString QuickActionController::registerAction(std::unique_ptr<QuickAction> action) {
     if (!action) {
-        return QString();
+        return {};
     }
-    const QString action_name = action->name();
+    QString action_name = action->name();
 
     // Fail closed: refuse a duplicate name instead of shadowing it. m_action_map.insert would
     // overwrite the key so getAction()/routing resolves only the newest object, while
@@ -269,7 +269,7 @@ QString QuickActionController::registerAction(std::unique_ptr<QuickAction> actio
     if (m_action_map.contains(action_name)) {
         sak::logWarning("Rejected duplicate quick-action registration: {}",
                         action_name.toStdString());
-        return QString();
+        return {};
     }
 
     QuickAction* action_ptr = action.get();
@@ -421,7 +421,7 @@ void QuickActionController::startInProcess(QuickAction* action) {
                     finishCurrent(result, terminalStatus(result, action->status()));
                 }
             });
-    connect(m_thread, &QThread::finished, action, [action]() {
+    connect(m_thread, &QThread::finished, action, [action] {
         auto* app_thread = QCoreApplication::instance()->thread();
         if (action->thread() != app_thread) {
             action->moveToThread(app_thread);
@@ -493,12 +493,12 @@ void QuickActionController::startElevated(QuickAction* action) {
     // controller torn down mid-task can then retain the broker and thread in custody without
     // leaving the thread a dangling `this`. The outcome comes back through the thread's own
     // finished(), whose connection to this controller dies with it.
-    auto outcome = std::make_shared<ElevatedExecutionOutcome>();
+    const auto outcome = std::make_shared<ElevatedExecutionOutcome>();
     const QString action_name = action->name();
     connect(thread,
             &QThread::started,
             context,
-            [broker, outcome, thread, context, action_name, task_id, payload]() {
+            [broker, outcome, thread, context, action_name, task_id, payload] {
                 // Timed here, from the request to the helper's answer: the helper's result carries
                 // no duration, so every elevated run used to log "(0s)" -- a 13-minute Verify
                 // System Files among them (VM smoke, 2026-11-09).
@@ -510,7 +510,7 @@ void QuickActionController::startElevated(QuickAction* action) {
                 context->deleteLater();
                 thread->quit();
             });
-    connect(thread, &QThread::finished, this, [this, action, outcome]() {
+    connect(thread, &QThread::finished, this, [this, action, outcome] {
         if (m_current_action == action) {
             action->applyExecutionResult(outcome->result, outcome->status);
             finishCurrent(outcome->result, outcome->status);
@@ -720,7 +720,7 @@ void connectOwnRuns(QuickActionController& controller,
 void connectRunsOf(QuickActionController& controller,
                    const QString& owner,
                    QObject* receiver,
-                   QuickActionRunHandlers handlers) {
+                   const QuickActionRunHandlers& handlers) {
     connectOwnRuns(controller, &QuickActionController::runQueued, receiver, owner, handlers.queued);
     connectOwnRuns(
         controller, &QuickActionController::runStarted, receiver, owner, handlers.started);

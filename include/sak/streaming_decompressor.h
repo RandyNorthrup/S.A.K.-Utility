@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QString>
 
+#include <array>
 #include <cstdint>
 
 namespace sak {
@@ -103,7 +104,7 @@ protected:
     /// @brief Free the library stream resources
     virtual void cleanupStream() = 0;
 
-    /// @brief Point the stream's input at m_inputBuffer[0..bytes)
+    /// @brief Point the stream's input at m_input_buffer[0..bytes)
     virtual void setInputFromBuffer(size_t bytes) = 0;
 
     /// @brief Point the stream's output at the caller's buffer
@@ -128,7 +129,7 @@ protected:
     // ---- Common state (available to derived classes) ----
 
     static constexpr int CHUNK_SIZE = 128 * 1024;  ///< 128 KB input buffer
-    uint8_t m_inputBuffer[CHUNK_SIZE]{};
+    std::array<uint8_t, CHUNK_SIZE> m_input_buffer{};
     QString m_last_error;
 
 private:
@@ -161,7 +162,7 @@ private:
     /// @return true if input available or file exhausted, false on read error
     bool tryRefillInput();
 
-    /// @brief Fill m_inputBuffer from m_file and call setInputFromBuffer()
+    /// @brief Fill m_input_buffer from m_file and call setInputFromBuffer()
     bool fillInputBuffer();
 
     QFile m_file;

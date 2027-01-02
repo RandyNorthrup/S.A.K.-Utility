@@ -69,7 +69,7 @@ bool resultSucceeded(const QJsonObject& result) {
 }
 
 QString resultErrorMessage(const QJsonObject& result) {
-    const QString error = result.value(QStringLiteral("error_message")).toString().trimmed();
+    QString error = result.value(QStringLiteral("error_message")).toString().trimmed();
     if (!error.isEmpty()) {
         return error;
     }
@@ -447,7 +447,7 @@ bool AiToolDispatcher::acquireLeaseForDispatch(DispatchOutcome* outcome,
             request, QStringLiteral("Mutating lease required but no lease manager is configured"));
         return false;
     }
-    const auto acquire = m_lease_manager->acquire(agent_id);
+    const auto acquire = sak::ai::AiLeaseManager::acquire(agent_id);
     if (acquire.granted) {
         *lease_id = acquire.lease.lease_id;
         outcome->lease_id = *lease_id;
@@ -464,7 +464,7 @@ void AiToolDispatcher::releaseLeaseForDispatch(DispatchOutcome* outcome,
     if (lease_id.isEmpty() || (m_lease_manager == nullptr)) {
         return;
     }
-    if (m_lease_manager->release(lease_id)) {
+    if (sak::ai::AiLeaseManager::release(lease_id)) {
         // Normal path: the lease this dispatch acquired was still held and is now released.
         return;
     }

@@ -25,7 +25,7 @@ inline constexpr int kDefaultNetworkTransferTimeoutMs = kTimeoutProcessLongMs;
 enum class NetworkTransferMethod {
     Get,
     Post,
-    Head
+    Head,
 };
 
 /// Receives a streamed response body one chunk at a time. Return false to abort the transfer

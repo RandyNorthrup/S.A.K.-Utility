@@ -188,7 +188,7 @@ private:
         RefusedRecoverable,  ///< Recoverable-only + could not recycle -> leave in place (failed)
         RefusedRedirected,   ///< Delete-time by-handle re-verify caught a redirect -> refuse
                              ///< (failed)
-        FallThrough          ///< Proceed to permanent deletion
+        FallThrough,         ///< Proceed to permanent deletion
     };
 
     /// Lazy I/O probes for the recycle decision. Each is invoked at most once and only if the
@@ -242,7 +242,7 @@ private:
     enum class VerifiedDeleteKind {
         RegularFile,
         Directory,
-        ReparsePoint
+        ReparsePoint,
     };
     /// @brief Open @p path without following a leaf reparse point, verify final path and object
     ///        class from that handle, then delete through that SAME handle using the Windows 10+

@@ -61,9 +61,13 @@ struct HttpWorkerSinks {
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
         {QStringLiteral("id"), kJsonRpcRequestId},
         {QStringLiteral("method"), QStringLiteral("tools/call")},
-        {QStringLiteral("params"),
-         QJsonObject{{QStringLiteral("name"), tool_name},
-                     {QStringLiteral("arguments"), arguments}}},
+        {
+            QStringLiteral("params"),
+            QJsonObject{
+                {QStringLiteral("name"), tool_name},
+                {QStringLiteral("arguments"), arguments},
+            },
+        },
     };
 }
 
@@ -107,7 +111,7 @@ struct HttpWorkerSinks {
         return {};
     }
     QString ignored_error;
-    const QJsonObject object = parseJsonObject(event_data, &ignored_error);
+    QJsonObject object = parseJsonObject(event_data, &ignored_error);
     if (object.isEmpty()) {
         last_unparsed = event_data;
     } else if (isJsonRpcResponse(object)) {
@@ -166,7 +170,7 @@ struct HttpWorkerSinks {
     }
 
     // Flush a trailing event that had no terminating blank line.
-    const QJsonObject response = flushSseEvent(event_data, last_unparsed, error_message);
+    QJsonObject response = flushSseEvent(event_data, last_unparsed, error_message);
     if (!response.isEmpty()) {
         return response;
     }
@@ -177,7 +181,7 @@ struct HttpWorkerSinks {
                                                 QString* error_message) {
     const QByteArray trimmed = response_body.trimmed();
     if (trimmed.startsWith('{')) {
-        const QJsonObject object = parseJsonObject(trimmed, error_message);
+        QJsonObject object = parseJsonObject(trimmed, error_message);
         if (object.isEmpty()) {
             return {};
         }
@@ -226,8 +230,8 @@ public:
         m_reply->setReadBufferSize(static_cast<qint64>(kMaxResponseBytes) + 1);
         m_timer = new QTimer(this);
         m_timer->setSingleShot(true);
-        QObject::connect(m_reply, &QNetworkReply::finished, this, [this]() { finish(false); });
-        QObject::connect(m_reply, &QNetworkReply::readyRead, this, [this]() { onReadyRead(); });
+        QObject::connect(m_reply, &QNetworkReply::finished, this, [this] { finish(false); });
+        QObject::connect(m_reply, &QNetworkReply::readyRead, this, [this] { onReadyRead(); });
         QObject::connect(
             m_reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
                 if (received > kMaxResponseBytes || total > kMaxResponseBytes) {
@@ -236,7 +240,7 @@ public:
                     finish(false);
                 }
             });
-        QObject::connect(m_timer, &QTimer::timeout, this, [this]() {
+        QObject::connect(m_timer, &QTimer::timeout, this, [this] {
             m_reply->abort();
             finish(true);
         });

@@ -13,6 +13,7 @@
 #include <QLocale>
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <optional>
 
@@ -66,13 +67,13 @@ struct SizeBucket {
 // The thresholds are decimal (SI) byte counts, so the range labels use decimal
 // units (GB/MB/KB) to match -- previously they read GiB/MiB/KiB, which name the
 // binary (1024-based) sizes and so misdescribed every bucket boundary (B8-24).
-constexpr SizeBucket kSizeBuckets[] = {
+constexpr auto kSizeBuckets = std::to_array<SizeBucket>({
     {.threshold = 5'000'000'000ULL, .name = "Huge", .range = "5 GB +"},
     {.threshold = 1'000'000'000ULL, .name = "Very large", .range = "1 GB - 5 GB"},
     {.threshold = 128'000'000ULL, .name = "Large", .range = "128 MB - 1 GB"},
     {.threshold = 1'000'000ULL, .name = "Medium", .range = "1 MB - 128 MB"},
     {.threshold = 16'000ULL, .name = "Small", .range = "16 KB - 1 MB"},
-};
+});
 
 FileExplorerGroupInfo sizeGroupInfo(const FileExplorerGroupSource& source) {
     if (source.directory) {

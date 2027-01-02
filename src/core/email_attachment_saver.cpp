@@ -102,17 +102,21 @@ AttachmentSaveResult saveAttachmentToDirectory(const QString& dir,
     if (dir.isEmpty()) {
         // An empty dir would produce a root-relative "/<name>" target. Refuse rather than
         // write to a guessed location.
-        return {.success = false,
-                .saved_path = {},
-                .error_message = QStringLiteral("No attachment directory specified")};
+        return {
+            .success = false,
+            .saved_path = {},
+            .error_message = QStringLiteral("No attachment directory specified"),
+        };
     }
     if (data.isNull()) {
         // A null (absent) payload means the content was never delivered. Saving a zero-byte
         // file and reporting success would hide that failure. A genuinely empty attachment
         // arrives as a non-null zero-length QByteArray and is still saved.
-        return {.success = false,
-                .saved_path = {},
-                .error_message = QStringLiteral("No attachment content to save")};
+        return {
+            .success = false,
+            .saved_path = {},
+            .error_message = QStringLiteral("No attachment content to save"),
+        };
     }
     const QString safe_name = sanitizeAttachmentFilename(filename);
     QString file_path = dir + QStringLiteral("/") + safe_name;
@@ -179,12 +183,14 @@ AttachmentSaveResult AttachmentBatchSave::recordOne(const AttachmentRef& ref,
     // outright. Writing it would put the wrong payload in one of the batch's
     // slots and let the batch report a full count it never actually filled.
     if (!expects(ref)) {
-        return {.success = false,
-                .saved_path = {},
-                .error_message =
-                    QStringLiteral("Attachment %1 of message %2 is not outstanding in this batch")
-                        .arg(ref.index)
-                        .arg(ref.message_id)};
+        return {
+            .success = false,
+            .saved_path = {},
+            .error_message =
+                QStringLiteral("Attachment %1 of message %2 is not outstanding in this batch")
+                    .arg(ref.index)
+                    .arg(ref.message_id),
+        };
     }
     m_outstanding.remove(ref);
     auto result = saveAttachmentToDirectory(m_dir, filename, data);

@@ -88,10 +88,10 @@ public:
     QString registerAction(std::unique_ptr<QuickAction> action);
 
     /// @brief The registered action called @p action_name, or nullptr.
-    QuickAction* getAction(const QString& action_name) const;
+    [[nodiscard]] QuickAction* getAction(const QString& action_name) const;
 
     /// @brief Every registered action, in registration order.
-    std::vector<QuickAction*> getAllActions() const;
+    [[nodiscard]] std::vector<QuickAction*> getAllActions() const;
 
     /**
      * @brief Run an action for a caller: now, or after the run in progress.
@@ -222,7 +222,7 @@ struct QuickActionRunHandlers {
 void connectRunsOf(QuickActionController& controller,
                    const QString& owner,
                    QObject* receiver,
-                   QuickActionRunHandlers handlers);
+                   const QuickActionRunHandlers& handlers);
 
 /// "Completed: <action>", "Cancelled: <action>" or "Failed: <action> - <message>", followed by
 /// " - saved to <path>" whenever the run left a file or folder behind (even a failed one), and by

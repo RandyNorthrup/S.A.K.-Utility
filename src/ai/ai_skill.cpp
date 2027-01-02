@@ -51,7 +51,7 @@ void setParseError(Skill* skill, const QString& detail) {
 
 bool applyFrontMatterLines(const QStringList& lines, int close_index, Skill* skill) {
     for (int i = 1; i < close_index; ++i) {
-        const QString line = lines.at(i);
+        const QString& line = lines.at(i);
         if (line.trimmed().isEmpty()) {
             continue;
         }

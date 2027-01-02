@@ -16,6 +16,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cwchar>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -34,22 +35,26 @@ namespace {
 
 // Native server version. Independent of the app version so the two can move apart;
 // bump when the tool surface changes.
-constexpr char kServerName[] = "sak-win32-mcp";
-constexpr char kServerVersion[] = "1.0.0";
+constexpr const char* kServerName = "sak-win32-mcp";
+constexpr const char* kServerVersion = "1.0.0";
 
 ToolResult jsonResult(const QJsonObject& object) {
-    return {.text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
-            .is_error = false,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)),
+        .is_error = false,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 ToolResult errorResult(const QString& message) {
-    return {.text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
-                        .toJson(QJsonDocument::Compact),
-            .is_error = true,
-            .image_base64 = {},
-            .image_mime = {}};
+    return {
+        .text = QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
+                    .toJson(QJsonDocument::Compact),
+        .is_error = true,
+        .image_base64 = {},
+        .image_mime = {},
+    };
 }
 
 QString wideToQString(const wchar_t* text, int length) {
@@ -71,9 +76,9 @@ QString windowTitle(HWND hwnd) {
 
 QString windowClassName(HWND hwnd) {
     constexpr int kWindowClassNameBufferChars = 256;
-    wchar_t buffer[kWindowClassNameBufferChars] = {0};
-    const int copied = GetClassNameW(hwnd, buffer, kWindowClassNameBufferChars);
-    return wideToQString(buffer, copied);
+    std::array<wchar_t, kWindowClassNameBufferChars> buffer{};
+    const int copied = GetClassNameW(hwnd, buffer.data(), kWindowClassNameBufferChars);
+    return wideToQString(buffer.data(), copied);
 }
 
 qint64 windowProcessId(HWND hwnd) {
@@ -83,23 +88,27 @@ qint64 windowProcessId(HWND hwnd) {
 }
 
 QJsonObject rectObject(const RECT& rect) {
-    return QJsonObject{{QStringLiteral("x"), static_cast<int>(rect.left)},
-                       {QStringLiteral("y"), static_cast<int>(rect.top)},
-                       {QStringLiteral("width"), static_cast<int>(rect.right - rect.left)},
-                       {QStringLiteral("height"), static_cast<int>(rect.bottom - rect.top)}};
+    return QJsonObject{
+        {QStringLiteral("x"), static_cast<int>(rect.left)},
+        {QStringLiteral("y"), static_cast<int>(rect.top)},
+        {QStringLiteral("width"), static_cast<int>(rect.right - rect.left)},
+        {QStringLiteral("height"), static_cast<int>(rect.bottom - rect.top)},
+    };
 }
 
 QJsonObject describeWindow(HWND hwnd) {
     RECT rect = {.left = 0, .top = 0, .right = 0, .bottom = 0};
     GetWindowRect(hwnd, &rect);
-    return QJsonObject{{QStringLiteral("title"), windowTitle(hwnd)},
-                       {QStringLiteral("class"), windowClassName(hwnd)},
-                       {QStringLiteral("hwnd"), QString::number(reinterpret_cast<quintptr>(hwnd))},
-                       {QStringLiteral("pid"), windowProcessId(hwnd)},
-                       {QStringLiteral("visible"), IsWindowVisible(hwnd) != FALSE},
-                       {QStringLiteral("minimized"), IsIconic(hwnd) != FALSE},
-                       {QStringLiteral("maximized"), IsZoomed(hwnd) != FALSE},
-                       {QStringLiteral("bounds"), rectObject(rect)}};
+    return QJsonObject{
+        {QStringLiteral("title"), windowTitle(hwnd)},
+        {QStringLiteral("class"), windowClassName(hwnd)},
+        {QStringLiteral("hwnd"), QString::number(reinterpret_cast<quintptr>(hwnd))},
+        {QStringLiteral("pid"), windowProcessId(hwnd)},
+        {QStringLiteral("visible"), IsWindowVisible(hwnd) != FALSE},
+        {QStringLiteral("minimized"), IsIconic(hwnd) != FALSE},
+        {QStringLiteral("maximized"), IsZoomed(hwnd) != FALSE},
+        {QStringLiteral("bounds"), rectObject(rect)},
+    };
 }
 
 struct WindowCollectState {
@@ -183,22 +192,25 @@ HWND findWindowByTitle(const QString& needle_lower, QString& err) {
     return pickUniqueWindow(state.m_matches, needle_lower, err);
 }
 
-ToolResult toolHealthCheck(const QJsonObject&) {
-    return jsonResult(
-        QJsonObject{{QStringLiteral("status"), QStringLiteral("ok")},
-                    {QStringLiteral("server"), QString::fromLatin1(kServerName)},
-                    {QStringLiteral("version"), QString::fromLatin1(kServerVersion)},
-                    {QStringLiteral("os"), QStringLiteral("Windows")},
-                    {QStringLiteral("pid"), static_cast<qint64>(GetCurrentProcessId())},
-                    {QStringLiteral("native"), true}});
+ToolResult toolHealthCheck(const QJsonObject& /*unused*/) {
+    return jsonResult(QJsonObject{
+        {QStringLiteral("status"), QStringLiteral("ok")},
+        {QStringLiteral("server"), QString::fromLatin1(kServerName)},
+        {QStringLiteral("version"), QString::fromLatin1(kServerVersion)},
+        {QStringLiteral("os"), QStringLiteral("Windows")},
+        {QStringLiteral("pid"), static_cast<qint64>(GetCurrentProcessId())},
+        {QStringLiteral("native"), true},
+    });
 }
 
 ToolResult toolListWindows(const QJsonObject& args) {
     WindowCollectState state;
     state.m_filter_lower = args.value(QStringLiteral("filter")).toString().trimmed().toLower();
     EnumWindows(collectWindowProc, reinterpret_cast<LPARAM>(&state));
-    return jsonResult(QJsonObject{{QStringLiteral("count"), state.m_windows.size()},
-                                  {QStringLiteral("windows"), state.m_windows}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("count"), state.m_windows.size()},
+        {QStringLiteral("windows"), state.m_windows},
+    });
 }
 
 ToolResult toolGetWindowInfo(const QJsonObject& args) {
@@ -232,14 +244,20 @@ ToolResult toolCloseWindow(const QJsonObject& args) {
     if (!posted) {
         return errorResult(QStringLiteral("Could not deliver the close request to the window."));
     }
-    return jsonResult(
-        QJsonObject{{QStringLiteral("ok"), true},
-                    {QStringLiteral("window"), actual},
-                    {QStringLiteral("note"),
-                     QStringLiteral("Sent WM_CLOSE; the app may still prompt to save.")}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("window"), actual},
+        {
+            QStringLiteral("note"),
+            QStringLiteral("Sent WM_CLOSE; the app may still prompt to save."),
+        },
+    });
 }
 
-BOOL CALLBACK collectMonitorProc(HMONITOR monitor, HDC, LPRECT, LPARAM param) {
+BOOL CALLBACK collectMonitorProc(HMONITOR monitor,
+                                 HDC /*unused*/,
+                                 LPRECT /*unused*/,
+                                 LPARAM param) {
     auto* monitors = reinterpret_cast<QJsonArray*>(param);
     MONITORINFO info{};
     info.cbSize = sizeof(info);
@@ -252,16 +270,17 @@ BOOL CALLBACK collectMonitorProc(HMONITOR monitor, HDC, LPRECT, LPARAM param) {
     UINT dpi_x = kDefaultDpi;
     UINT dpi_y = kDefaultDpi;
     GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y);
-    monitors->append(
-        QJsonObject{{QStringLiteral("index"), monitors->size()},
-                    {QStringLiteral("primary"), (info.dwFlags & MONITORINFOF_PRIMARY) != 0},
-                    {QStringLiteral("dpi"), static_cast<int>(dpi_x)},
-                    {QStringLiteral("bounds"), rectObject(info.rcMonitor)},
-                    {QStringLiteral("work_area"), rectObject(info.rcWork)}});
+    monitors->append(QJsonObject{
+        {QStringLiteral("index"), monitors->size()},
+        {QStringLiteral("primary"), (info.dwFlags & MONITORINFOF_PRIMARY) != 0},
+        {QStringLiteral("dpi"), static_cast<int>(dpi_x)},
+        {QStringLiteral("bounds"), rectObject(info.rcMonitor)},
+        {QStringLiteral("work_area"), rectObject(info.rcWork)},
+    });
     return TRUE;
 }
 
-ToolResult toolListMonitors(const QJsonObject&) {
+ToolResult toolListMonitors(const QJsonObject& /*unused*/) {
     QJsonArray monitors;
     // EnumDisplayMonitors returns FALSE on a genuine enumeration failure OR when collectMonitorProc
     // aborted on a GetMonitorInfo failure; either way we cannot vouch for a complete list, so fail
@@ -270,17 +289,21 @@ ToolResult toolListMonitors(const QJsonObject&) {
             nullptr, nullptr, collectMonitorProc, reinterpret_cast<LPARAM>(&monitors)) == FALSE) {
         return errorResult(QStringLiteral("Could not enumerate the monitors."));
     }
-    return jsonResult(QJsonObject{{QStringLiteral("count"), monitors.size()},
-                                  {QStringLiteral("monitors"), monitors}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("count"), monitors.size()},
+        {QStringLiteral("monitors"), monitors},
+    });
 }
 
-ToolResult toolMousePosition(const QJsonObject&) {
+ToolResult toolMousePosition(const QJsonObject& /*unused*/) {
     POINT point = {.x = 0, .y = 0};
     if (GetCursorPos(&point) == FALSE) {
         return errorResult(QStringLiteral("GetCursorPos failed"));
     }
-    return jsonResult(QJsonObject{{QStringLiteral("x"), static_cast<int>(point.x)},
-                                  {QStringLiteral("y"), static_cast<int>(point.y)}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("x"), static_cast<int>(point.x)},
+        {QStringLiteral("y"), static_cast<int>(point.y)},
+    });
 }
 
 // Bound clipboard text both ways: never dump an unbounded clipboard into the model, and
@@ -301,20 +324,22 @@ bool openClipboardWithRetry() {
     return false;
 }
 
-ToolResult toolClipboardRead(const QJsonObject&) {
+ToolResult toolClipboardRead(const QJsonObject& /*unused*/) {
     if (!openClipboardWithRetry()) {
         return errorResult(
             QStringLiteral("Could not open the clipboard (held by another process)."));
     }
-    const HANDLE handle = GetClipboardData(CF_UNICODETEXT);
+    auto* const handle = GetClipboardData(CF_UNICODETEXT);
     if (handle == nullptr) {
         // No Unicode text on the clipboard (empty, or an image/other format). Report an
         // honest empty-with-no-text rather than an error, so the model can tell "nothing to
         // paste" from "the read failed".
         CloseClipboard();
-        return jsonResult(QJsonObject{{QStringLiteral("text"), QString()},
-                                      {QStringLiteral("has_text"), false},
-                                      {QStringLiteral("truncated"), false}});
+        return jsonResult(QJsonObject{
+            {QStringLiteral("text"), QString()},
+            {QStringLiteral("has_text"), false},
+            {QStringLiteral("truncated"), false},
+        });
     }
     const auto* data = static_cast<const wchar_t*>(GlobalLock(handle));
     if (data == nullptr) {
@@ -328,9 +353,11 @@ ToolResult toolClipboardRead(const QJsonObject&) {
     const QString text = QString::fromWCharArray(data, static_cast<int>(capped));
     GlobalUnlock(handle);
     CloseClipboard();
-    return jsonResult(QJsonObject{{QStringLiteral("text"), text},
-                                  {QStringLiteral("has_text"), true},
-                                  {QStringLiteral("truncated"), capped < length}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("text"), text},
+        {QStringLiteral("has_text"), true},
+        {QStringLiteral("truncated"), capped < length},
+    });
 }
 
 // Copy the model's text into a moveable global the clipboard can own. Returns nullptr on
@@ -386,8 +413,10 @@ ToolResult toolClipboardWrite(const QJsonObject& arguments) {
         return errorResult(QStringLiteral("SetClipboardData failed."));
     }
     CloseClipboard();  // on success the system owns `mem`; do not free it
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("written"), static_cast<int>(text.size())}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("written"), static_cast<int>(text.size())},
+    });
 }
 
 // Combine the installer's summary + detail into one error string.
@@ -399,52 +428,62 @@ QString installerError(const ExtensionInstallResult& r) {
     return text;
 }
 
-ToolResult toolBrowserExtensionInstall(const QJsonObject&) {
+ToolResult toolBrowserExtensionInstall(const QJsonObject& /*unused*/) {
     BrowserExtensionInstaller installer;
     const ExtensionInstallResult r = installer.install();
     if (!r.ok) {
         return errorResult(installerError(r));
     }
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("summary"), r.summary},
-                                  {QStringLiteral("detail"), r.detail},
-                                  {QStringLiteral("next_step"), r.next_step},
-                                  {QStringLiteral("state"), installer.stateString()}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("summary"), r.summary},
+        {QStringLiteral("detail"), r.detail},
+        {QStringLiteral("next_step"), r.next_step},
+        {QStringLiteral("state"), installer.stateString()},
+    });
 }
 
-ToolResult toolBrowserExtensionUninstall(const QJsonObject&) {
-    BrowserExtensionInstaller installer;
+ToolResult toolBrowserExtensionUninstall(const QJsonObject& /*unused*/) {
+    const BrowserExtensionInstaller installer;
     const ExtensionInstallResult r = installer.uninstall();
     if (!r.ok) {
         return errorResult(installerError(r));
     }
-    return jsonResult(QJsonObject{{QStringLiteral("ok"), true},
-                                  {QStringLiteral("summary"), r.summary},
-                                  {QStringLiteral("detail"), r.detail},
-                                  {QStringLiteral("next_step"), r.next_step},
-                                  {QStringLiteral("state"), installer.stateString()}});
+    return jsonResult(QJsonObject{
+        {QStringLiteral("ok"), true},
+        {QStringLiteral("summary"), r.summary},
+        {QStringLiteral("detail"), r.detail},
+        {QStringLiteral("next_step"), r.next_step},
+        {QStringLiteral("state"), installer.stateString()},
+    });
 }
 
-ToolResult toolBrowserExtensionStatus(const QJsonObject&) {
+ToolResult toolBrowserExtensionStatus(const QJsonObject& /*unused*/) {
     return browserExtensionStatus({});
 }
 
 QJsonObject stringProperty(const QString& description) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-                       {QStringLiteral("description"), description}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("string")},
+        {QStringLiteral("description"), description},
+    };
 }
 
 QJsonObject toolSchema(const QJsonObject& properties, const QJsonArray& required) {
-    return QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
-                       {QStringLiteral("properties"), properties},
-                       {QStringLiteral("required"), required},
-                       {QStringLiteral("additionalProperties"), false}};
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("object")},
+        {QStringLiteral("properties"), properties},
+        {QStringLiteral("required"), required},
+        {QStringLiteral("additionalProperties"), false},
+    };
 }
 
 QJsonObject toolEntry(const QString& name, const QString& description, const QJsonObject& schema) {
-    return QJsonObject{{QStringLiteral("name"), name},
-                       {QStringLiteral("description"), description},
-                       {QStringLiteral("inputSchema"), schema}};
+    return QJsonObject{
+        {QStringLiteral("name"), name},
+        {QStringLiteral("description"), description},
+        {QStringLiteral("inputSchema"), schema},
+    };
 }
 
 // Desktop-control tools (capture + UIA read, and -- later -- input) and OCR tools live in their
@@ -483,16 +522,16 @@ void appendBrowserExtensionCatalog(QJsonArray& tools) {
 }
 
 void appendModuleCatalogs(QJsonArray& tools) {
-    for (const QJsonValue& entry : desktopToolCatalog()) {
+    for (const QJsonValue entry : desktopToolCatalog()) {
         tools.append(entry);
     }
-    for (const QJsonValue& entry : ocrToolCatalog()) {
+    for (const QJsonValue entry : ocrToolCatalog()) {
         tools.append(entry);
     }
-    for (const QJsonValue& entry : watchToolCatalog()) {
+    for (const QJsonValue entry : watchToolCatalog()) {
         tools.append(entry);
     }
-    for (const QJsonValue& entry : inputToolCatalog()) {
+    for (const QJsonValue entry : inputToolCatalog()) {
         tools.append(entry);
     }
 }
@@ -510,23 +549,37 @@ QJsonArray toolCatalog() {
         QStringLiteral("List visible top-level windows (title, class, pid, bounds, state). "
                        "Optional case-insensitive title substring filter."),
         toolSchema(
-            QJsonObject{{QStringLiteral("filter"),
-                         stringProperty(QStringLiteral("Case-insensitive title substring."))}},
+            QJsonObject{
+                {
+                    QStringLiteral("filter"),
+                    stringProperty(QStringLiteral("Case-insensitive title substring.")),
+                },
+            },
             {})));
     tools.append(toolEntry(
         QStringLiteral("get_window_info"),
         QStringLiteral("Get details for the first visible window whose title contains the query."),
-        toolSchema(QJsonObject{{QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Title substring to match."))}},
-                   QJsonArray{QStringLiteral("window_title")})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring to match.")),
+                },
+            },
+            QJsonArray{QStringLiteral("window_title")})));
     tools.append(toolEntry(
         QStringLiteral("close_window"),
         QStringLiteral("Ask the first visible window matching the title to close (sends WM_CLOSE, "
                        "like clicking its X -- the app may prompt to save). High-risk: confirms in "
                        "Assisted and offers a restore point in Unattended."),
-        toolSchema(QJsonObject{{QStringLiteral("window_title"),
-                                stringProperty(QStringLiteral("Title substring to match."))}},
-                   QJsonArray{QStringLiteral("window_title")})));
+        toolSchema(
+            QJsonObject{
+                {
+                    QStringLiteral("window_title"),
+                    stringProperty(QStringLiteral("Title substring to match.")),
+                },
+            },
+            QJsonArray{QStringLiteral("window_title")})));
     tools.append(toolEntry(QStringLiteral("list_monitors"),
                            QStringLiteral("List monitors with bounds, work area, DPI, and which "
                                           "is primary."),
@@ -540,12 +593,17 @@ QJsonArray toolCatalog() {
         QStringLiteral("Read the system clipboard's text. May expose data the user copied from "
                        "other applications, so it requires confirmation."),
         toolSchema({}, {})));
-    tools.append(toolEntry(
-        QStringLiteral("clipboard_write"),
-        QStringLiteral("Replace the system clipboard's text with the given string."),
-        toolSchema(QJsonObject{{QStringLiteral("text"),
-                                stringProperty(QStringLiteral("Text to place on the clipboard."))}},
-                   QJsonArray{QStringLiteral("text")})));
+    tools.append(
+        toolEntry(QStringLiteral("clipboard_write"),
+                  QStringLiteral("Replace the system clipboard's text with the given string."),
+                  toolSchema(
+                      QJsonObject{
+                          {
+                              QStringLiteral("text"),
+                              stringProperty(QStringLiteral("Text to place on the clipboard.")),
+                          },
+                      },
+                      QJsonArray{QStringLiteral("text")})));
     appendBrowserExtensionCatalog(tools);
     appendModuleCatalogs(tools);
     return tools;
@@ -586,7 +644,7 @@ ToolResult invokeTool(const QString& name, const QJsonObject& arguments) {
         QLatin1String m_name;
         Handler m_fn{};
     };
-    static const Entry kHandlers[] = {
+    static const auto kHandlers = std::to_array<Entry>({
         {.m_name = QLatin1String("health_check"), .m_fn = toolHealthCheck},
         {.m_name = QLatin1String("list_windows"), .m_fn = toolListWindows},
         {.m_name = QLatin1String("get_window_info"), .m_fn = toolGetWindowInfo},
@@ -596,10 +654,12 @@ ToolResult invokeTool(const QString& name, const QJsonObject& arguments) {
         {.m_name = QLatin1String("clipboard_read"), .m_fn = toolClipboardRead},
         {.m_name = QLatin1String("clipboard_write"), .m_fn = toolClipboardWrite},
         {.m_name = QLatin1String("browser_extension_install"), .m_fn = toolBrowserExtensionInstall},
-        {.m_name = QLatin1String("browser_extension_uninstall"),
-         .m_fn = toolBrowserExtensionUninstall},
+        {
+            .m_name = QLatin1String("browser_extension_uninstall"),
+            .m_fn = toolBrowserExtensionUninstall,
+        },
         {.m_name = QLatin1String("browser_extension_status"), .m_fn = toolBrowserExtensionStatus},
-    };
+    });
     for (const auto& entry : kHandlers) {
         if (name == entry.m_name) {
             return entry.m_fn(arguments);

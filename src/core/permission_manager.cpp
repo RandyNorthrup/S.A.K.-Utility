@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <array>
 #include <vector>
 
 #include <sddl.h>
@@ -32,28 +33,31 @@ constexpr int kAclTrusteeCount = 3;
 // administrator -- which can render the file unmanageable. On success the caller
 // owns *outAcl and must LocalFree it.
 DWORD buildStandardUserDacl(PSID userSid, PACL* outAcl) {
-    BYTE systemSid[SECURITY_MAX_SID_SIZE];
-    DWORD systemSize = sizeof(systemSid);
-    BYTE adminSid[SECURITY_MAX_SID_SIZE];
-    DWORD adminSize = sizeof(adminSid);
-    if ((CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid, &systemSize) == 0) ||
-        (CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminSid, &adminSize) == 0)) {
+    std::array<BYTE, SECURITY_MAX_SID_SIZE> system_sid{};
+    DWORD system_size = sizeof(system_sid);
+    std::array<BYTE, SECURITY_MAX_SID_SIZE> admin_sid{};
+    DWORD admin_size = sizeof(admin_sid);
+    if ((CreateWellKnownSid(WinLocalSystemSid, nullptr, system_sid.data(), &system_size) == 0) ||
+        (CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admin_sid.data(), &admin_size) ==
+         0)) {
         return GetLastError();
     }
 
-    const PSID sids[kAclTrusteeCount] = {userSid,
-                                         reinterpret_cast<PSID>(systemSid),
-                                         reinterpret_cast<PSID>(adminSid)};
-    EXPLICIT_ACCESSW ea[kAclTrusteeCount];
-    ZeroMemory(ea, sizeof(ea));
+    const std::array<PSID, kAclTrusteeCount> sids{
+        userSid,
+        reinterpret_cast<PSID>(system_sid.data()),
+        reinterpret_cast<PSID>(admin_sid.data()),
+    };
+    std::array<EXPLICIT_ACCESSW, kAclTrusteeCount> ea{};
     for (int i = 0; i < kAclTrusteeCount; ++i) {
-        ea[i].grfAccessPermissions = GENERIC_ALL;
-        ea[i].grfAccessMode = SET_ACCESS;
-        ea[i].grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-        ea[i].Trustee.TrusteeForm = TRUSTEE_IS_SID;
-        ea[i].Trustee.ptstrName = reinterpret_cast<LPWSTR>(sids[i]);
+        EXPLICIT_ACCESSW& entry = ea.at(i);
+        entry.grfAccessPermissions = GENERIC_ALL;
+        entry.grfAccessMode = SET_ACCESS;
+        entry.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+        entry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        entry.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sids.at(i));
     }
-    return SetEntriesInAclW(kAclTrusteeCount, ea, nullptr, outAcl);
+    return SetEntriesInAclW(kAclTrusteeCount, ea.data(), nullptr, outAcl);
 }
 
 // Local sentinel (NOT a Win32 error; carries the customer bit 0x20000000) meaning
@@ -124,7 +128,7 @@ DWORD applySecurityNoFollow(const QString& path,
         // directory; an elevated change must never target a CWD-dependent path.
         return ERROR_INVALID_NAME;
     }
-    HANDLE h = CreateFileW(const_cast<LPWSTR>(path.toStdWString().c_str()),
+    HANDLE h = CreateFileW(path.toStdWString().c_str(),
                            access,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr,
@@ -322,7 +326,7 @@ QString sddlApplyFailureMessage(DWORD result) {
     if (result != ERROR_SUCCESS) {
         return QString("Failed to apply SDDL: %1").arg(result);
     }
-    return QString();
+    return {};
 }
 }  // namespace
 
@@ -345,7 +349,7 @@ PermissionManager::PermissionManager() {
     }
 }
 
-PermissionManager::~PermissionManager() {}
+PermissionManager::~PermissionManager() = default;
 
 // The bool overloads are thin wrappers over the std::expected try* variants so
 // each security-sensitive operation has a SINGLE implementation (no duplicated
@@ -376,12 +380,12 @@ bool PermissionManager::setStandardUserPermissions(const QString& path, const QS
 
 QString PermissionManager::getOwner(const QString& path) {
     if (hasEmbeddedNul(path)) {
-        return QString();
+        return {};
     }
     PSID p_owner_sid = nullptr;
     PSECURITY_DESCRIPTOR p_sd = nullptr;
 
-    DWORD const result = GetNamedSecurityInfoW(const_cast<LPWSTR>(path.toStdWString().c_str()),
+    DWORD const result = GetNamedSecurityInfoW(path.toStdWString().c_str(),
                                                SE_FILE_OBJECT,
                                                OWNER_SECURITY_INFORMATION,
                                                &p_owner_sid,
@@ -391,7 +395,7 @@ QString PermissionManager::getOwner(const QString& path) {
                                                &p_sd);
 
     if (result != ERROR_SUCCESS) {
-        return QString();
+        return {};
     }
 
     LPWSTR sidString = nullptr;
@@ -408,11 +412,11 @@ QString PermissionManager::getOwner(const QString& path) {
 QString PermissionManager::getSecurityDescriptorSddl(const QString& path) {
     if (hasEmbeddedNul(path)) {
         m_lastError = "Refused: path contains an embedded NUL";
-        return QString();
+        return {};
     }
     PSECURITY_DESCRIPTOR p_sd = nullptr;
     DWORD const result = GetNamedSecurityInfoW(
-        const_cast<LPWSTR>(path.toStdWString().c_str()),
+        path.toStdWString().c_str(),
         SE_FILE_OBJECT,
         OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         nullptr,
@@ -423,7 +427,7 @@ QString PermissionManager::getSecurityDescriptorSddl(const QString& path) {
 
     if (result != ERROR_SUCCESS) {
         m_lastError = QString("Failed to get security descriptor: %1").arg(result);
-        return QString();
+        return {};
     }
 
     LPWSTR sddl_string = nullptr;
@@ -435,7 +439,7 @@ QString PermissionManager::getSecurityDescriptorSddl(const QString& path) {
             nullptr) == 0) {
         m_lastError = QString("Failed to convert security descriptor: %1").arg(GetLastError());
         LocalFree(p_sd);
-        return QString();
+        return {};
     }
 
     QString sddl = QString::fromWCharArray(sddl_string);
@@ -482,11 +486,8 @@ bool PermissionManager::sddlAppliesPrimaryGroupForTesting(const QString& sddl) {
         return false;
     }
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(const_cast<LPWSTR>(
-                                                                 sddl.toStdWString().c_str()),
-                                                             SDDL_REVISION_1,
-                                                             &descriptor,
-                                                             nullptr) == 0) {
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.toStdWString().c_str(), SDDL_REVISION_1, &descriptor, nullptr) == 0) {
         return false;
     }
     SECURITY_INFORMATION security_information = 0;
@@ -643,11 +644,12 @@ std::expected<void, QString> restrictFileToCurrentUser(const QString& path) {
     if (built != ERROR_SUCCESS) {
         return std::unexpected(QStringLiteral("Failed to create ACL: %1").arg(built));
     }
-    const SecurityChange change{.si = DACL_SECURITY_INFORMATION |
-                                      PROTECTED_DACL_SECURITY_INFORMATION,
-                                .owner = nullptr,
-                                .group = nullptr,
-                                .dacl = dacl};
+    const SecurityChange change{
+        .si = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        .owner = nullptr,
+        .group = nullptr,
+        .dacl = dacl,
+    };
     // No resolved-path comparison: the caller just created this file in its own folder, and a
     // mapped drive, SUBST drive or junctioned ancestor is another spelling of that same file.
     // Whoever could swap an ancestor of it can already read it, so the comparison would only

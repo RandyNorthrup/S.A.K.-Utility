@@ -12,6 +12,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -440,13 +441,13 @@ struct WatchHandler {
     ToolResult (*m_fn)(const QJsonObject&) = nullptr;
 };
 
-const WatchHandler kWatchHandlers[] = {
+constexpr auto kWatchHandlers = std::to_array<WatchHandler>({
     {.m_name = QLatin1String("get_pixel_color"), .m_fn = toolGetPixelColor},
     {.m_name = QLatin1String("get_window_snapshot"), .m_fn = toolGetWindowSnapshot},
     {.m_name = QLatin1String("compare_screenshots"), .m_fn = toolCompareScreenshots},
     {.m_name = QLatin1String("wait_for_window"), .m_fn = toolWaitForWindow},
     {.m_name = QLatin1String("wait_for_idle"), .m_fn = toolWaitForIdle},
-};
+});
 
 }  // namespace
 

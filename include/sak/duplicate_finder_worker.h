@@ -70,7 +70,7 @@ public:
      * @param config Scan configuration
      * @param parent Parent QObject
      */
-    explicit DuplicateFinderWorker(const Config& config, QObject* parent = nullptr);
+    explicit DuplicateFinderWorker(Config config, QObject* parent = nullptr);
 
     /**
      * @brief Join the worker thread BEFORE the derived members are destroyed.

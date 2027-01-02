@@ -35,19 +35,20 @@ namespace {
 constexpr uint64_t kProjectedPartitionAlignmentBytes = 1024ULL * 1024ULL;
 
 std::shared_ptr<PartitionExecutor> makeAsyncExecutor() {
-    return std::shared_ptr<PartitionExecutor>(
-        new PartitionExecutor(), [](PartitionExecutor* executor) {
-            if (!executor) {
-                return;
-            }
-            auto* target_thread = executor->thread();
-            if (target_thread && target_thread != QThread::currentThread() &&
-                target_thread->isRunning()) {
-                QMetaObject::invokeMethod(executor, &QObject::deleteLater, Qt::QueuedConnection);
-                return;
-            }
-            delete executor;
-        });
+    return {new PartitionExecutor(), [](PartitionExecutor* executor) {
+                if (!executor) {
+                    return;
+                }
+                auto* target_thread = executor->thread();
+                if (target_thread && target_thread != QThread::currentThread() &&
+                    target_thread->isRunning()) {
+                    QMetaObject::invokeMethod(executor,
+                                              &QObject::deleteLater,
+                                              Qt::QueuedConnection);
+                    return;
+                }
+                delete executor;
+            }};
 }
 
 QString runtimeFilesystemManifestPath() {
@@ -144,14 +145,18 @@ bool projectCreateOperation(PartitionDiskInfo* disk, const PartitionOperation& o
     const uint64_t region_start = region_it->offset_bytes;
     disk->unallocated_regions.erase(region_it);
     if (create_start > region_start) {
-        disk->unallocated_regions.append({.disk_number = disk_number,
-                                          .offset_bytes = region_start,
-                                          .size_bytes = create_start - region_start});
+        disk->unallocated_regions.append({
+            .disk_number = disk_number,
+            .offset_bytes = region_start,
+            .size_bytes = create_start - region_start,
+        });
     }
     if (create_end < region_end) {
-        disk->unallocated_regions.append({.disk_number = disk_number,
-                                          .offset_bytes = create_end,
-                                          .size_bytes = region_end - create_end});
+        disk->unallocated_regions.append({
+            .disk_number = disk_number,
+            .offset_bytes = create_end,
+            .size_bytes = region_end - create_end,
+        });
     }
     return true;
 }
@@ -188,9 +193,9 @@ PartitionExecutionResult executeElevated(const PartitionOperation& operation,
     std::mutex mutex;
     std::condition_variable wake;
     bool done = false;
-    std::thread relay([&]() {
+    std::thread relay([&] {
         std::unique_lock lock(mutex);
-        while (!wake.wait_for(lock, kReadOnlyCheckCancelPoll, [&done]() { return done; })) {
+        while (!wake.wait_for(lock, kReadOnlyCheckCancelPoll, [&done] { return done; })) {
             if (should_cancel && should_cancel()) {
                 executor.cancel();
                 return;
@@ -299,9 +304,11 @@ void PartitionManagerController::setWindowsPhase(
 }
 
 PartitionQueueReviewToken PartitionManagerController::queueReviewToken() const {
-    return {.revision = m_queue.revision(),
-            .fingerprint = m_queue.fingerprint(),
-            .layout_hash = m_queue.baseLayoutHash()};
+    return {
+        .revision = m_queue.revision(),
+        .fingerprint = m_queue.fingerprint(),
+        .layout_hash = m_queue.baseLayoutHash(),
+    };
 }
 
 PartitionManagerState PartitionManagerController::inventoryReadyState(
@@ -423,7 +430,7 @@ bool PartitionManagerController::queueOperations(
             const QStringList reasons =
                 batch.blockers.isEmpty()
                     ? QStringList{QStringLiteral("The operation does not fit the disk layout left "
-                                                 "by the operations queued before it")}
+                                                 "by the operations queued before it"),}
                     : batch.blockers;
             Q_EMIT statusMessage(QStringLiteral("Not added to the queue: %1")
                                      .arg(reasons.join(QStringLiteral("; "))),
@@ -494,9 +501,11 @@ bool PartitionManagerController::applyQueue(const PartitionQueueReviewToken& rev
                              sak::kTimerStatusDefaultMs);
         return false;
     }
-    m_pending_apply_request = PendingApplyRequest{.dry_run = dry_run,
-                                                  .use_elevation = use_elevation,
-                                                  .reviewed = reviewed};
+    m_pending_apply_request = PendingApplyRequest{
+        .dry_run = dry_run,
+        .use_elevation = use_elevation,
+        .reviewed = reviewed,
+    };
     // This scan is the job's one prompt, if it needs one: a press of Apply is what asks for it, the
     // helper it starts does the writing, and what it reads is what the writing is checked against.
     startInventoryScan(InventoryScanPurpose::ApplyPreflight, use_elevation && !dry_run);
@@ -534,10 +543,12 @@ bool PartitionManagerController::runReadOnlyOperation(PartitionOperationType typ
     }
     m_apply_before_inventory = m_inventory;
     startApplyExecution(preview.operations,
-                        PendingApplyRequest{.dry_run = false,
-                                            .use_elevation = true,
-                                            .reviewed = {},
-                                            .read_only_immediate = true});
+                        PendingApplyRequest{
+                            .dry_run = false,
+                            .use_elevation = true,
+                            .reviewed = {},
+                            .read_only_immediate = true,
+                        });
     return true;
 }
 
@@ -681,9 +692,12 @@ bool PartitionManagerController::projectQueuedOperation(PartitionInventory* inve
         }
         disk_it->partitions.clear();
         disk_it->unallocated_regions = {
-            {.disk_number = disk_it->disk_number,
-             .offset_bytes = kProjectedPartitionAlignmentBytes,
-             .size_bytes = disk_it->size_bytes - kProjectedPartitionAlignmentBytes}};
+            {
+                .disk_number = disk_it->disk_number,
+                .offset_bytes = kProjectedPartitionAlignmentBytes,
+                .size_bytes = disk_it->size_bytes - kProjectedPartitionAlignmentBytes,
+            },
+        };
         return true;
     }
     if (operation.type != PartitionOperationType::Create) {
@@ -759,10 +773,9 @@ void PartitionManagerController::startInventoryScan(InventoryScanPurpose purpose
     m_inventory_cancel = cancel_requested;
     m_inventory_scan_purpose = purpose;
     m_inventory_watcher = watcher;
-    connect(watcher,
-            &QFutureWatcher<StorageInventoryScanResult>::finished,
-            this,
-            [this, watcher]() { finishInventoryScan(watcher); });
+    connect(watcher, &QFutureWatcher<StorageInventoryScanResult>::finished, this, [this, watcher] {
+        finishInventoryScan(watcher);
+    });
     // The scan's progress reaches this thread through the future, which the watcher owns: nothing
     // posts to this object from the scan's thread.
     connect(watcher,
@@ -775,7 +788,7 @@ void PartitionManagerController::startInventoryScan(InventoryScanPurpose purpose
             });
     watcher->setFuture(QtConcurrent::run(
         [scanner, cancel_requested](QPromise<StorageInventoryScanResult>& promise) {
-            const CancelCheck should_cancel = [cancel_requested]() {
+            const CancelCheck should_cancel = [cancel_requested] {
                 return cancel_requested->load();
             };
             const InventoryScanProgressCallback on_progress =
@@ -938,7 +951,7 @@ void PartitionManagerController::startApplyExecution(const QVector<PartitionOper
                 &PartitionExecutor::windowsPhaseProgressed,
                 this,
                 [this](const WindowsContinuedPhase& phase) { setWindowsPhase(phase); });
-        connect(executor.get(), &PartitionExecutor::windowsPhaseEnded, this, [this]() {
+        connect(executor.get(), &PartitionExecutor::windowsPhaseEnded, this, [this] {
             setWindowsPhase(std::nullopt);
         });
     }
@@ -949,12 +962,12 @@ void PartitionManagerController::startApplyExecution(const QVector<PartitionOper
     m_apply_executor = executor;
     m_active_apply_request = request;
     m_apply_watcher = watcher;
-    connect(watcher, &QFutureWatcher<PartitionExecutionResult>::finished, this, [this, watcher]() {
+    connect(watcher, &QFutureWatcher<PartitionExecutionResult>::finished, this, [this, watcher] {
         finishApplyExecution(watcher);
     });
     watcher->setFuture(QtConcurrent::run(
-        [executor, test_executor, operations, request, use_elevation, cancel_requested]() {
-            const CancelCheck should_cancel = [cancel_requested]() {
+        [executor, test_executor, operations, request, use_elevation, cancel_requested] {
+            const CancelCheck should_cancel = [cancel_requested] {
                 return cancel_requested->load();
             };
             return test_executor
@@ -1035,7 +1048,7 @@ bool PartitionManagerController::retryVerificationScan(const StorageInventorySca
     logWarning("{}", note.toStdString());
     Q_EMIT logOutput(note);
     Q_EMIT statusMessage(note, sak::kTimerStatusDefaultMs);
-    QTimer::singleShot(m_verification_backoff_ms * m_verification_attempt, this, [this]() {
+    QTimer::singleShot(m_verification_backoff_ms * m_verification_attempt, this, [this] {
         startInventoryScan(InventoryScanPurpose::ApplyVerification, m_verification_elevated);
     });
     return true;
@@ -1208,8 +1221,8 @@ void PartitionManagerController::runReadOnlyFileSystemCheck(const QString& file_
                 watcher->deleteLater();
                 setState(terminal_state);
             });
-    watcher->setFuture(QtConcurrent::run([request, runner, cancel_requested]() {
-        const CancelCheck should_cancel = [cancel_requested]() {
+    watcher->setFuture(QtConcurrent::run([request, runner, cancel_requested] {
+        const CancelCheck should_cancel = [cancel_requested] {
             return cancel_requested->load();
         };
         return runner(request, should_cancel);

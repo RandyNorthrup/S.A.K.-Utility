@@ -58,7 +58,7 @@ public:
     };
 
     AppScanner();
-    ~AppScanner();
+    ~AppScanner() = default;
 
     /**
      * @brief Scan installed applications from all sources

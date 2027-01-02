@@ -24,6 +24,7 @@
 #include <QSet>
 #include <QTimer>
 
+#include <array>
 #include <limits>
 
 #include <shellapi.h>
@@ -166,7 +167,7 @@ void ProgramEnumerator::enumerateAll(int generation) {
 
     try {
         // Phase 1: Win32 registry programs
-        auto registry_programs = scanRegistryPrograms();
+        const auto registry_programs = scanRegistryPrograms();
         if (m_cancelRequested.load(std::memory_order_acquire)) {
             Q_EMIT enumerationFailed(m_generation, "Enumeration canceled.");
             return;
@@ -176,7 +177,7 @@ void ProgramEnumerator::enumerateAll(int generation) {
 
         // Phase 2: UWP packages
         bool uwpOk = true;
-        auto uwp_programs = scanUwpPackages(uwpOk);
+        const auto uwp_programs = scanUwpPackages(uwpOk);
         if (m_cancelRequested.load(std::memory_order_acquire)) {
             Q_EMIT enumerationFailed(m_generation, "Enumeration canceled.");
             return;
@@ -186,7 +187,7 @@ void ProgramEnumerator::enumerateAll(int generation) {
 
         // Phase 3: Provisioned UWP packages
         bool provisionedOk = true;
-        auto provisioned = scanProvisionedPackages(provisionedOk);
+        const auto provisioned = scanProvisionedPackages(provisionedOk);
         if (m_cancelRequested.load(std::memory_order_acquire)) {
             Q_EMIT enumerationFailed(m_generation, "Enumeration canceled.");
             return;
@@ -285,12 +286,11 @@ bool ProgramEnumerator::enrichWithIconsAndSizes(QVector<ProgramInfo>& programs) 
     // An empty program list is a legitimate enumeration result (locked-down
     // machine, or all scans returned nothing); the loop below handles it. Do NOT
     // assert non-empty -- that aborts a debug build on a valid empty scan.
-    for (int i = 0; i < programs.size(); ++i) {
+    for (auto& prog : programs) {
         if (m_cancelRequested.load(std::memory_order_acquire)) {
             Q_EMIT enumerationFailed(m_generation, "Enumeration canceled.");
             return false;
         }
-        auto& prog = programs[i];
 
         // A remote/device installLocation must never be scanned or stat-ed (SMB auth / remote I/O
         // from an attacker-writable value); fall back to the estimated size instead.
@@ -351,43 +351,45 @@ void ProgramEnumerator::detectOrphaned(QVector<ProgramInfo>& programs) {
 void ProgramEnumerator::markBloatware(QVector<ProgramInfo>& programs) const {
     // Empty is valid (see enrichWithIconsAndSizes) -- no non-empty assert.
     // Bloatware patterns from CheckBloatwareAction database
-    static const QStringList kBloatwarePatterns = {"CandyCrush",
-                                                   "FarmVille",
-                                                   "BubbleWitch",
-                                                   "MarchofEmpires",
-                                                   "Minecraft",
-                                                   "Solitaire",
-                                                   "Xbox",
-                                                   "Zune",
-                                                   "BingNews",
-                                                   "BingWeather",
-                                                   "BingSports",
-                                                   "BingFinance",
-                                                   "SkypeApp",
-                                                   "YourPhone",
-                                                   "PhoneLink",
-                                                   "Messaging",
-                                                   "GetHelp",
-                                                   "Getstarted",
-                                                   "MicrosoftOfficeHub",
-                                                   "WindowsMaps",
-                                                   "WindowsAlarms",
-                                                   "WindowsSoundRecorder",
-                                                   "WindowsFeedbackHub",
-                                                   "Wallet",
-                                                   "Microsoft3DViewer",
-                                                   "Print3D",
-                                                   "MixedReality",
-                                                   "People",
-                                                   "OneConnect",
-                                                   "ActiproSoftware",
-                                                   "king.com",
-                                                   "Facebook",
-                                                   "Twitter",
-                                                   "LinkedIn",
-                                                   "Netflix",
-                                                   "Spotify",
-                                                   "Disney"};
+    static const QStringList kBloatwarePatterns = {
+        "CandyCrush",
+        "FarmVille",
+        "BubbleWitch",
+        "MarchofEmpires",
+        "Minecraft",
+        "Solitaire",
+        "Xbox",
+        "Zune",
+        "BingNews",
+        "BingWeather",
+        "BingSports",
+        "BingFinance",
+        "SkypeApp",
+        "YourPhone",
+        "PhoneLink",
+        "Messaging",
+        "GetHelp",
+        "Getstarted",
+        "MicrosoftOfficeHub",
+        "WindowsMaps",
+        "WindowsAlarms",
+        "WindowsSoundRecorder",
+        "WindowsFeedbackHub",
+        "Wallet",
+        "Microsoft3DViewer",
+        "Print3D",
+        "MixedReality",
+        "People",
+        "OneConnect",
+        "ActiproSoftware",
+        "king.com",
+        "Facebook",
+        "Twitter",
+        "LinkedIn",
+        "Netflix",
+        "Spotify",
+        "Disney",
+    };
 
     for (auto& prog : programs) {
         const QString name_lower = prog.displayName.toLower();
@@ -446,18 +448,18 @@ QVector<ProgramInfo> ProgramEnumerator::scanRegistryPrograms() {
     QVector<ProgramInfo> all;
 
     // HKLM 64-bit
-    auto hklm64 =
+    const auto hklm64 =
         scanRegistryHive(HKEY_LOCAL_MACHINE, kUninstallKey64, ProgramInfo::Source::RegistryHKLM);
     all.append(hklm64);
 
     // HKLM WOW64 (32-bit apps on 64-bit Windows)
-    auto wow64 = scanRegistryHive(HKEY_LOCAL_MACHINE,
-                                  kUninstallKeyWow64,
-                                  ProgramInfo::Source::RegistryHKLM_WOW64);
+    const auto wow64 = scanRegistryHive(HKEY_LOCAL_MACHINE,
+                                        kUninstallKeyWow64,
+                                        ProgramInfo::Source::RegistryHKLM_WOW64);
     all.append(wow64);
 
     // HKCU
-    auto hkcu =
+    const auto hkcu =
         scanRegistryHive(HKEY_CURRENT_USER, kUninstallKeyHKCU, ProgramInfo::Source::RegistryHKCU);
     all.append(hkcu);
 
@@ -598,19 +600,19 @@ QVector<ProgramInfo> ProgramEnumerator::scanRegistryHive(HKEY hive,
 
     const QString hive_name = hivePrefix(hive);
     constexpr DWORD kMaxSubkeyName = 256;
-    wchar_t subkey_name[kMaxSubkeyName];
+    std::array<wchar_t, kMaxSubkeyName> subkey_name{};
 
     for (DWORD i = 0; i < subkey_count; ++i) {
         DWORD name_len = kMaxSubkeyName;
         rc = RegEnumKeyExW(
-            uninstall_key, i, subkey_name, &name_len, nullptr, nullptr, nullptr, nullptr);
+            uninstall_key, i, subkey_name.data(), &name_len, nullptr, nullptr, nullptr, nullptr);
         if (rc != ERROR_SUCCESS) {
             complete = false;  // a subkey name could not be read -> an entry was missed
             continue;
         }
 
         HKEY app_key = nullptr;
-        rc = RegOpenKeyExW(uninstall_key, subkey_name, 0, KEY_READ, &app_key);
+        rc = RegOpenKeyExW(uninstall_key, subkey_name.data(), 0, KEY_READ, &app_key);
         if (rc != ERROR_SUCCESS) {
             complete = false;  // this program's subkey could not be opened -> inventory incomplete
             continue;
@@ -619,7 +621,7 @@ QVector<ProgramInfo> ProgramEnumerator::scanRegistryHive(HKEY hive,
         const QString reg_path = QString("%1\\%2\\%3")
                                      .arg(hive_name,
                                           QString::fromWCharArray(subkey),
-                                          QString::fromWCharArray(subkey_name));
+                                          QString::fromWCharArray(subkey_name.data()));
 
         parseRegistryEntry(app_key, source, reg_path, results);
         RegCloseKey(app_key);
@@ -811,10 +813,10 @@ QString ProgramEnumerator::publisherFromSubject(const QString& subject) {
 }
 
 QString ProgramEnumerator::packagePublisher(const QString& subject, const QString& display_name) {
-    const QString shown = publisherFromSubject(subject);
+    QString shown = publisherFromSubject(subject);
     // The subject names no one (a Store ID) when it comes back as it is. A manifest's display name
     // that is a resource reference ("ms-resource:PublisherDisplayName") names no one either.
-    const QString name = display_name.trimmed();
+    QString name = display_name.trimmed();
     if (shown == subject && !name.isEmpty() &&
         !name.startsWith(QStringLiteral("ms-resource:"), Qt::CaseInsensitive)) {
         return name;
@@ -823,7 +825,7 @@ QString ProgramEnumerator::packagePublisher(const QString& subject, const QStrin
 }
 
 QString ProgramEnumerator::packageDisplayName(const QString& name, const QString& display_name) {
-    const QString shown = display_name.trimmed();
+    QString shown = display_name.trimmed();
     if (shown.isEmpty() || shown.startsWith(QStringLiteral("ms-resource:"), Qt::CaseInsensitive)) {
         return name;
     }
@@ -852,10 +854,12 @@ QVector<ProgramInfo> ProgramEnumerator::scanUwpPackages(bool& scanOk) {
     }
 
     const auto result = sak::runProcess(powershell,
-                                        {QStringLiteral("-NoProfile"),
-                                         QStringLiteral("-NonInteractive"),
-                                         QStringLiteral("-Command"),
-                                         kUwpPackagesCommand},
+                                        {
+                                            QStringLiteral("-NoProfile"),
+                                            QStringLiteral("-NonInteractive"),
+                                            QStringLiteral("-Command"),
+                                            kUwpPackagesCommand,
+                                        },
                                         kPackageScanTimeoutMs);
     scanOk = appxScanSucceeded(result);
     if (!scanOk) {
@@ -885,12 +889,14 @@ QVector<ProgramInfo> ProgramEnumerator::scanProvisionedPackages(bool& scanOk) {
 
     const auto result =
         sak::runProcess(powershell,
-                        {QStringLiteral("-NoProfile"),
-                         QStringLiteral("-NonInteractive"),
-                         QStringLiteral("-Command"),
-                         QStringLiteral("Get-AppxProvisionedPackage -Online -ErrorAction Stop | "
-                                        "Select-Object DisplayName, PackageName, Version | "
-                                        "ConvertTo-Json -Compress")},
+                        {
+                            QStringLiteral("-NoProfile"),
+                            QStringLiteral("-NonInteractive"),
+                            QStringLiteral("-Command"),
+                            QStringLiteral("Get-AppxProvisionedPackage -Online -ErrorAction Stop | "
+                                           "Select-Object DisplayName, PackageName, Version | "
+                                           "ConvertTo-Json -Compress"),
+                        },
                         kPackageScanTimeoutMs);
     scanOk = appxScanSucceeded(result);
     if (!scanOk) {

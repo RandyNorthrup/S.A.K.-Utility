@@ -49,13 +49,13 @@ namespace sak {
 /// segment are refused: the first is an untrusted remote origin, the second lets a
 /// traversal move the target out of the directory the string names. A leading separator
 /// yields an empty first segment ("\\dir\\x" is relative to the CURRENT drive), so it is
-/// refused here too. @p slashPath must already be in screeningPathForm.
+/// refused here too. @p slash_path must already be in screeningPathForm.
 [[nodiscard]] inline bool pathSegmentsAreLiteral(const QString& slash_path) {
     if (slash_path.contains(QLatin1String("//"))) {
         return false;
     }
     const QStringList segments = slash_path.split(QLatin1Char('/'));
-    return std::none_of(segments.cbegin(), segments.cend(), [](const QString& segment) {
+    return std::ranges::none_of(segments, [](const QString& segment) {
         return segment.isEmpty() || segment == QLatin1String(".") || segment == QLatin1String("..");
     });
 }
@@ -66,7 +66,7 @@ namespace sak {
 /// Rejects the drive-relative "C:name" (resolved against that drive's CURRENT directory),
 /// the bare volume root "C:/" (nothing on a whole volume may become a target), and an
 /// alternate-data-stream suffix ("C:/dir/f.txt:payload.exe", which would otherwise satisfy
-/// an extension check). @p slashPath must already be in screeningPathForm.
+/// an extension check). @p slash_path must already be in screeningPathForm.
 [[nodiscard]] inline bool driveQualifiedPath(const QString& slash_path) {
     constexpr int kDriveRootLength = 3;      // "X:/"
     constexpr int kDriveSeparatorIndex = 2;  // '/' at index 2 of "X:/"
@@ -129,7 +129,7 @@ namespace sak {
     if (trimmed.isEmpty() || trimmed == QLatin1String(".") || trimmed == QLatin1String("..")) {
         return false;
     }
-    return std::none_of(trimmed.cbegin(), trimmed.cend(), [](const QChar ch) {
+    return std::ranges::none_of(trimmed, [](const QChar ch) {
         return ch == QLatin1Char('/') || ch == QLatin1Char('\\') || ch == QLatin1Char(':');
     });
 }

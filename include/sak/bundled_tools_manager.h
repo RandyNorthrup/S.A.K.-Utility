@@ -22,39 +22,42 @@ public:
      */
     static BundledToolsManager& instance();
 
+    BundledToolsManager(const BundledToolsManager&) = delete;
+    BundledToolsManager& operator=(const BundledToolsManager&) = delete;
+
     /**
      * @brief Get path to bundled tools directory
      */
-    QString toolsPath() const;
+    [[nodiscard]] QString toolsPath() const;
 
     /**
      * @brief Get path to bundled scripts directory
      */
-    QString scriptsPath() const;
+    [[nodiscard]] QString scriptsPath() const;
 
     /**
      * @brief Get path to a specific PowerShell module
-     * @param moduleName Name of the module (e.g., "PSWindowsUpdate")
+     * @param module_name Name of the module (e.g., "PSWindowsUpdate")
      */
-    QString psModulePath(const QString& moduleName) const;
+    [[nodiscard]] QString psModulePath(const QString& module_name) const;
 
     /**
      * @brief Get path to a specific script
-     * @param scriptName Name of the script (e.g., "browser_cache_clear.ps1")
+     * @param script_name Name of the script (e.g., "browser_cache_clear.ps1")
      */
-    QString scriptPath(const QString& scriptName) const;
+    [[nodiscard]] QString scriptPath(const QString& script_name) const;
 
     /**
      * @brief Get path to a specific tool executable
      * @param category Tool category (e.g., "sysinternals")
-     * @param exeName Executable name (e.g., "PsExec.exe")
+     * @param exe_name Executable name (e.g., "PsExec.exe")
      */
-    QString toolPath(const QString& category, const QString& exeName) const;
+    [[nodiscard]] QString toolPath(const QString& category, const QString& exe_name) const;
 
     /**
      * @brief Check if a bundled tool exists
      */
-    bool toolExists(const QString& category, const QString& exeName) const;
+    [[nodiscard]] bool toolExists(const QString& category, const QString& exe_name) const;
 
     /**
      * @brief True when @p path may be run as a bundled tool: a real regular file, not a link
@@ -70,26 +73,23 @@ public:
     /**
      * @brief Check if a bundled script exists
      */
-    bool scriptExists(const QString& scriptName) const;
+    [[nodiscard]] bool scriptExists(const QString& script_name) const;
 
     /**
      * @brief Check if a bundled PowerShell module exists
      */
-    bool moduleExists(const QString& moduleName) const;
+    [[nodiscard]] bool moduleExists(const QString& module_name) const;
 
     /**
      * @brief Get PowerShell command to import a bundled module
-     * @param moduleName Name of the module
+     * @param module_name Name of the module
      * @return PowerShell command string
      */
-    QString getModuleImportCommand(const QString& moduleName) const;
+    [[nodiscard]] QString getModuleImportCommand(const QString& module_name) const;
 
 private:
     BundledToolsManager();
     ~BundledToolsManager() = default;
-
-    BundledToolsManager(const BundledToolsManager&) = delete;
-    BundledToolsManager& operator=(const BundledToolsManager&) = delete;
 
     QString m_base_path;
 };

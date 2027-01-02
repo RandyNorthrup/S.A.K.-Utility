@@ -58,7 +58,7 @@ struct CodeDescriptionEntry {
     const char* m_description;
 };
 
-static constexpr std::array<CodeDescriptionEntry, 8> kEncryptionMethods = {{
+constexpr auto kEncryptionMethods = std::to_array<CodeDescriptionEntry>({
     {.m_code = 0, .m_description = "None"},
     {.m_code = 1, .m_description = "AES-128 with Diffuser"},
     {.m_code = 2, .m_description = "AES-256 with Diffuser"},
@@ -67,9 +67,9 @@ static constexpr std::array<CodeDescriptionEntry, 8> kEncryptionMethods = {{
     {.m_code = 5, .m_description = "Hardware Encryption"},
     {.m_code = 6, .m_description = "XTS-AES-128"},
     {.m_code = 7, .m_description = "XTS-AES-256"},
-}};
+});
 
-static constexpr std::array<CodeDescriptionEntry, 11> kProtectorTypes = {{
+constexpr auto kProtectorTypes = std::to_array<CodeDescriptionEntry>({
     {.m_code = 0, .m_description = "Unknown or Other"},
     {.m_code = 1, .m_description = "TPM"},
     {.m_code = 2, .m_description = "External Key (USB)"},
@@ -81,7 +81,7 @@ static constexpr std::array<CodeDescriptionEntry, 11> kProtectorTypes = {{
     {.m_code = 8, .m_description = "Passphrase"},
     {.m_code = 9, .m_description = "TPM + Certificate"},
     {.m_code = 10, .m_description = "Clear Key (Unprotected)"},
-}};
+});
 
 constexpr int kVolumeTypeOperatingSystem = 0;
 constexpr int kVolumeTypeFixedData = 1;
@@ -113,7 +113,7 @@ struct RootFileSystem {
         return {};
     }
     constexpr DWORD kFileSystemNameChars = 64;
-    wchar_t name[kFileSystemNameChars] = {};
+    std::array<wchar_t, kFileSystemNameChars> name{};
     DWORD flags = 0;
     if (GetVolumeInformationW(root.toStdWString().c_str(),
                               nullptr,
@@ -121,14 +121,17 @@ struct RootFileSystem {
                               nullptr,
                               nullptr,
                               &flags,
-                              name,
+                              name.data(),
                               kFileSystemNameChars) == 0) {
         return {};
     }
-    return {QString::fromWCharArray(name), (flags & FILE_PERSISTENT_ACLS) != 0};
+    return {
+        .name = QString::fromWCharArray(name.data()),
+        .keeps_permissions = (flags & FILE_PERSISTENT_ACLS) != 0,
+    };
 }
 
-static constexpr auto kDetectEncryptedVolumesScript = R"PS(
+constexpr auto kDetectEncryptedVolumesScript = R"PS(
 try {
     $vols = Get-WmiObject -Namespace "Root\CIMv2\Security\MicrosoftVolumeEncryption" `
         -Class Win32_EncryptableVolume -ErrorAction Stop
@@ -167,7 +170,7 @@ try {
 }
 )PS";
 
-static constexpr auto kRestrictPermissionsScriptTemplate = R"PS(
+constexpr auto kRestrictPermissionsScriptTemplate = R"PS(
 try {
     # Fail closed on ANY non-terminating error too: without this, a failed Set-Acl /
     # Get-ChildItem / Get-Acl would leave a permissive ACL in place yet still fall through
@@ -221,7 +224,7 @@ try {
 }
 )PS";
 
-static constexpr auto kKeyProtectorScriptTemplate = R"PS(
+constexpr auto kKeyProtectorScriptTemplate = R"PS(
 try {
     $vol = Get-WmiObject -Namespace "Root\CIMv2\Security\MicrosoftVolumeEncryption" `
         -Class Win32_EncryptableVolume -Filter "DriveLetter='%1'" -ErrorAction Stop
@@ -291,7 +294,7 @@ try {
 
 template <std::size_t N>
 QString lookupCodeDescription(const std::array<CodeDescriptionEntry, N>& table, int code) {
-    auto it = std::find_if(std::begin(table), std::end(table), [code](const auto& e) {
+    const auto it = std::find_if(std::begin(table), std::end(table), [code](const auto& e) {
         return e.m_code == code;
     });
     if (it != std::end(table)) {
@@ -413,7 +416,7 @@ QVector<BackupBitlockerKeysAction::VolumeInfo> BackupBitlockerKeysAction::parseD
         volume_array.append(doc.object());
     }
 
-    for (const QJsonValue& val : volume_array) {
+    for (const QJsonValue val : volume_array) {
         if (!val.isObject()) {
             // A non-object entry must not be coerced to an empty volume record (blank drive
             // letter, zeroed fields); fail closed exactly like parseKeyProtectorResponse so a
@@ -544,7 +547,7 @@ BackupBitlockerKeysAction::parseKeyProtectorResponse(const QString& output, bool
         protector_array.append(doc.object());
     }
 
-    for (const QJsonValue& val : protector_array) {
+    for (const QJsonValue val : protector_array) {
         if (!val.isObject()) {
             // A malformed (non-object) entry must not be silently dropped -- that
             // could omit a real recovery protector. Reject the whole response.
@@ -601,7 +604,7 @@ void BackupBitlockerKeysAction::execute() {
     BitlockerReportData report_data;
     report_data.total_keys_found = total_keys_found;
     report_data.total_recovery_passwords = total_recovery_passwords;
-    report_data.backup_dir_path = backup_dir_path;
+    report_data.backup_dir_path = std::move(backup_dir_path);
     report_data.key_files_written = key_files_written;
     report_data.permissions_set = permissions_set;
 
@@ -908,7 +911,7 @@ QString BackupBitlockerKeysAction::screenBackupLocation(const QString& raw_locat
         refusal = QStringLiteral("Backup location must be an absolute path: ") + raw_location;
         return {};
     }
-    const QString canonical = QDir::cleanPath(QFileInfo(raw_location).absoluteFilePath());
+    QString canonical = QDir::cleanPath(QFileInfo(raw_location).absoluteFilePath());
     if (isNetworkOrDevicePath(canonical)) {
         refusal = QStringLiteral("Refused a network/device backup location: ") + canonical;
         return {};

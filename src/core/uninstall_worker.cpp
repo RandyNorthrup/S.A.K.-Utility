@@ -23,6 +23,8 @@
 #include <QRegularExpression>
 #include <QThread>
 
+#include <utility>
+
 #include <windows.h>
 
 namespace sak {
@@ -47,7 +49,7 @@ constexpr int kMsiRebootRequiredCode = 3010;
 constexpr int kQuotedCaptureGroup = 1;
 constexpr int kUnquotedCaptureGroup = 2;
 constexpr int kExecutableExtensionLength = 4;
-constexpr auto kQuotedArgumentPattern = "\\\"([^\\\"]*)\\\"|(\\S+)";
+constexpr auto kQuotedArgumentPattern = R"(\"([^\"]*)\"|(\S+))";
 
 struct ParsedCommand {
     QString exe;
@@ -200,16 +202,16 @@ struct ParsedCommand {
 
 }  // namespace
 
-UninstallWorker::UninstallWorker(const ProgramInfo& program,
+UninstallWorker::UninstallWorker(ProgramInfo program,
                                  Mode mode,
-                                 ScanLevel scanLevel,
-                                 bool createRestorePoint,
+                                 ScanLevel scan_level,
+                                 bool create_restore_point,
                                  QObject* parent)
     : WorkerBase(parent)
-    , m_program(program)
+    , m_program(std::move(program))
     , m_mode(mode)
-    , m_scanLevel(scanLevel)
-    , m_createRestorePoint(createRestorePoint) {}
+    , m_scanLevel(scan_level)
+    , m_createRestorePoint(create_restore_point) {}
 
 auto UninstallWorker::executeStandardMode(UninstallReport& report)
     -> std::expected<void, sak::error_code> {
@@ -316,7 +318,7 @@ auto UninstallWorker::runLeftoverPhase(UninstallReport& report)
     Q_EMIT leftoverScanStarted(m_scanLevel);
 
     LeftoverScanReliability reliability;
-    auto leftovers = scanLeftovers(reliability);
+    const auto leftovers = scanLeftovers(reliability);
     report.foundLeftovers = leftovers;
 
     // A cancel during the (possibly long) scan must not be reported as a completed uninstall:
@@ -468,7 +470,7 @@ void UninstallWorker::captureInstallFootprint(UninstallReport& report) {
     }
 }
 
-RestorePointManager::Outcome UninstallWorker::createRestorePoint() {
+RestorePointManager::Outcome UninstallWorker::createRestorePoint() const {
     RestorePointManager mgr;
     const QString desc = QString("SAK: Before uninstall %1")
                              .arg(m_program.displayName.left(kRestorePointProgramNameMaxChars));
@@ -557,12 +559,13 @@ bool UninstallWorker::runNativeUninstaller(int& exitCode) {
     // uninstaller copies itself to %TEMP%, relaunches from there and exits at once, so its real
     // work -- and, interactively, its whole UI -- runs in a descendant. The wait is bounded and
     // cancellable; running out of it is reported, never a silent kill-and-fail.
-    const sak::ProcessRunOptions family{.child_policy = sak::ChildProcessPolicy::WaitForJobEmpty,
-                                        .job_wait_ms = m_headlessSilent
-                                                           ? kHeadlessUninstallTimeoutMs
-                                                           : kInteractiveUninstallFamilyWaitMs};
+    const sak::ProcessRunOptions family{
+        .child_policy = sak::ChildProcessPolicy::WaitForJobEmpty,
+        .job_wait_ms = m_headlessSilent ? kHeadlessUninstallTimeoutMs
+                                        : kInteractiveUninstallFamilyWaitMs,
+    };
     const auto result = sak::runProcess(
-        program, parsed.args, timeout_ms, [this]() { return stopRequested(); }, family);
+        program, parsed.args, timeout_ms, [this] { return stopRequested(); }, family);
 
     exitCode = result.exit_code;
     if (result.descendants_stopped) {
@@ -586,7 +589,7 @@ QVector<LeftoverItem> UninstallWorker::scanLeftovers(LeftoverScanReliability& re
 
     m_scanStopFlag.store(stopRequested());
 
-    auto progress_cb = [this](const QString& path, int found) {
+    const auto progress_cb = [this](const QString& path, int found) {
         m_scanStopFlag.store(stopRequested());
         Q_EMIT leftoverScanProgress(path, found);
     };
@@ -618,7 +621,7 @@ bool UninstallWorker::removeUwpPackage() {
         script = QString("Remove-AppxPackage -Package '%1' -ErrorAction Stop").arg(safeFullName);
     }
 
-    const auto result = sak::runPowerShell(script, kUwpRemovalTimeoutMs, true, false, [this]() {
+    const auto result = sak::runPowerShell(script, kUwpRemovalTimeoutMs, true, false, [this] {
         return stopRequested();
     });
     if (!result.succeeded()) {
@@ -631,7 +634,7 @@ bool UninstallWorker::removeUwpPackage() {
     return result.succeeded();
 }
 
-bool UninstallWorker::removeRegistryEntry() {
+bool UninstallWorker::removeRegistryEntry() const {
     if (m_program.registryKeyPath.isEmpty()) {
         return false;
     }
@@ -705,7 +708,7 @@ QString UninstallWorker::buildMsiUninstallCommand() const {
 QString UninstallWorker::extractGuidFromUninstallString() const {
     // Look for {GUID} pattern in uninstall string
     static const QRegularExpression guid_re(R"(\{[0-9A-Fa-f\-]{36}\})");
-    auto match = guid_re.match(m_program.uninstallString);
+    const auto match = guid_re.match(m_program.uninstallString);
 
     if (match.hasMatch()) {
         return match.captured(0);

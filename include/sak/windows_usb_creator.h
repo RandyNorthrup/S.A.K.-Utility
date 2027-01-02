@@ -510,8 +510,8 @@ private:
     QString m_volumeLabel;                      // Volume label extracted from ISO
     QString m_diskNumber;          // Hardware disk number (e.g., "1" for PhysicalDrive1)
     QString m_targetDiskUniqueId;  ///< Get-Disk UniqueId pinned by guardTargetDiskSafe()
-    qint64 m_targetDiskSizeBytes{
-        -1};                      ///< Target disk capacity from guardTargetDiskSafe(); -1 = unknown
+    /// Target disk capacity from guardTargetDiskSafe(); -1 = unknown
+    qint64 m_target_disk_size_bytes{-1};
     qint64 m_isoSizeBytes{-1};    ///< ISO size pinned at validation for TOCTOU immutability check
     qint64 m_isoModifiedMs{-1};   ///< ISO mtime (ms since epoch) pinned for immutability check
     bool m_install_split{false};  ///< install.wim is too large for FAT32 and was split

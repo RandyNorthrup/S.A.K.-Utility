@@ -14,7 +14,6 @@
 #include "sak/install_script_parser.h"
 #include "sak/network_transfer_runner.h"
 #include "sak/nuget_dependency_resolver.h"
-#include "sak/script_rewriter.h"
 
 #include <QByteArray>
 #include <QCryptographicHash>
@@ -43,7 +42,7 @@ enum class InternalizationStatus {
     Checksumming,
     Complete,
     Failed,
-    Cancelled
+    Cancelled,
 };
 
 /// @brief Progress info for a single package being internalized
@@ -296,7 +295,7 @@ public:
         TransportError,         ///< HTTP or network failure
         MalformedBody,          ///< a non-empty page that is not a well-formed Atom feed
         OffOriginContinuation,  ///< a rel="next" link leaving the feed's scheme/host/port
-        TooManyPages            ///< more pages than kMaxFeedPages: truncated, not authoritative
+        TooManyPages,           ///< more pages than kMaxFeedPages: truncated, not authoritative
     };
 
     /// @brief Every version the feed lists for one package id, across all of its pages.
@@ -457,7 +456,6 @@ private:
     void emitProgress(InternalizationStatus status, const QString& message);
 
     InstallScriptParser m_parser;
-    ScriptRewriter m_rewriter;
 
     InternalizationProgress m_current_progress;
     std::atomic<bool> m_cancelled{false};

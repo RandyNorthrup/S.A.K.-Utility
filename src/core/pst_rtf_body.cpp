@@ -11,6 +11,7 @@
 #include <QStringDecoder>
 #include <QtEndian>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <string_view>
@@ -68,7 +69,7 @@ uint32_t rtfCrc(const QByteArray& data, int offset) {
 /// Run the LZ77 stream. Returns false on a stream that ends early or runs past @p raw_size.
 bool inflateStream(const QByteArray& input, uint32_t raw_size, QByteArray& out) {
     std::array<char, kDictionaryBytes> dictionary{};
-    std::copy(kPrebuiltDictionary.begin(), kPrebuiltDictionary.end(), dictionary.begin());
+    std::ranges::copy(kPrebuiltDictionary, dictionary.begin());
     int write_pos = static_cast<int>(kPrebuiltDictionary.size());
 
     qsizetype pos = kHeaderBytes;

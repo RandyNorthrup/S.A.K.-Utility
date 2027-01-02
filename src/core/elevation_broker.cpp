@@ -17,6 +17,7 @@
 #include <QScopeGuard>
 #include <QThread>
 
+#include <array>
 #include <chrono>
 #include <utility>
 
@@ -71,15 +72,15 @@ QString processImagePath(DWORD pid) {
         sak::logWarning("ElevationBroker: OpenProcess({}) failed: {}", pid, GetLastError());
         return {};
     }
-    wchar_t buffer[MAX_PATH];
+    std::array<wchar_t, MAX_PATH> buffer{};
     DWORD size = MAX_PATH;
-    const BOOL ok = QueryFullProcessImageNameW(proc, 0, buffer, &size);
+    const BOOL ok = QueryFullProcessImageNameW(proc, 0, buffer.data(), &size);
     CloseHandle(proc);
     if (ok == 0) {
         sak::logWarning("ElevationBroker: QueryFullProcessImageNameW failed: {}", GetLastError());
         return {};
     }
-    return QString::fromWCharArray(buffer, static_cast<int>(size));
+    return QString::fromWCharArray(buffer.data(), static_cast<int>(size));
 }
 
 // Every kPipeConnectProgressMs of the wait for the helper's pipe, say so: a slow USB drive or a
@@ -417,13 +418,13 @@ auto ElevationBroker::connectPipe() -> std::expected<void, sak::error_code> {
     int elapsed = 0;
 
     while (elapsed < kPipeConnectTimeoutMs) {
-        const HANDLE handle = CreateFileW(wide_name.c_str(),
-                                          GENERIC_READ | GENERIC_WRITE,
-                                          0,
-                                          nullptr,
-                                          OPEN_EXISTING,
-                                          SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-                                          nullptr);
+        auto* const handle = CreateFileW(wide_name.c_str(),
+                                         GENERIC_READ | GENERIC_WRITE,
+                                         0,
+                                         nullptr,
+                                         OPEN_EXISTING,
+                                         SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                                         nullptr);
 
         if (handle != INVALID_HANDLE_VALUE) {
             // Before trusting the pipe, prove its server IS the helper we launched.
@@ -525,7 +526,7 @@ bool ElevationBroker::sendRaw(const QByteArray& data) {
     // the GUI thread may send a cancel frame; interleaved WriteFile calls on a
     // byte-mode pipe would corrupt the framing.
     const std::scoped_lock lock(m_send_mutex);
-    const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
+    auto* const handle = m_pipe_handle.load(std::memory_order_acquire);
     if (handle == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -545,12 +546,12 @@ auto ElevationBroker::readMessage() -> std::expected<PipeMessage, sak::error_cod
     // Read header: 4 bytes length + 1 byte type
     // The first byte may take the read limit; once a frame has started, all of it must arrive
     // within one kPipeIoTimeoutMs (security brief item 5).
-    char header[kPipeHeaderSize];
-    if (!readExact(header, 1, QDeadlineTimer(kPipeIoTimeoutMs))) {
+    std::array<char, kPipeHeaderSize> header{};
+    if (!readExact(header.data(), 1, QDeadlineTimer(kPipeIoTimeoutMs))) {
         return std::unexpected(sak::error_code::helper_connection_failed);
     }
     const QDeadlineTimer frame_deadline(kPipeIoTimeoutMs);
-    if (!readExact(header + 1, kPipeHeaderSize - 1, frame_deadline)) {
+    if (!readExact(header.data() + 1, kPipeHeaderSize - 1, frame_deadline)) {
         return std::unexpected(sak::error_code::helper_connection_failed);
     }
 
@@ -558,16 +559,16 @@ auto ElevationBroker::readMessage() -> std::expected<PipeMessage, sak::error_cod
     // and shifting the high byte left by 24 would be signed and (pre-C++20) UB. Unsigned
     // 32-bit shifts are always well-defined here.
     const uint32_t payload_len =
-        static_cast<uint32_t>(static_cast<uint8_t>(header[kPipeFrameLengthByte0])) |
-        (static_cast<uint32_t>(static_cast<uint8_t>(header[kPipeFrameLengthByte1]))
+        static_cast<uint32_t>(static_cast<uint8_t>(header.at(kPipeFrameLengthByte0))) |
+        (static_cast<uint32_t>(static_cast<uint8_t>(header.at(kPipeFrameLengthByte1)))
          << kPipeFrameByteShift1) |
-        (static_cast<uint32_t>(static_cast<uint8_t>(header[kPipeFrameLengthByte2]))
+        (static_cast<uint32_t>(static_cast<uint8_t>(header.at(kPipeFrameLengthByte2)))
          << kPipeFrameByteShift2) |
-        (static_cast<uint32_t>(static_cast<uint8_t>(header[kPipeFrameLengthByte3]))
+        (static_cast<uint32_t>(static_cast<uint8_t>(header.at(kPipeFrameLengthByte3)))
          << kPipeFrameByteShift3);
 
     const auto type =
-        static_cast<PipeMessageType>(static_cast<uint8_t>(header[kPipeFrameTypeByte]));
+        static_cast<PipeMessageType>(static_cast<uint8_t>(header.at(kPipeFrameTypeByte)));
 
     if (payload_len > kPipeMaxPayload) {
         sak::logError("ElevationBroker: message too large: {} bytes", payload_len);
@@ -603,7 +604,7 @@ bool ElevationBroker::readExact(char* buffer, int size, const QDeadlineTimer& de
             // and the ReadFile. peekAvailable() already reported data, so this read does not
             // block long enough to starve a concurrent cancel (which sends between polls).
             const std::scoped_lock lock(m_send_mutex);
-            const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
+            auto* const handle = m_pipe_handle.load(std::memory_order_acquire);
             if (handle == INVALID_HANDLE_VALUE ||
                 ReadFile(handle, into, to_read, &bytes_read, nullptr) == 0) {
                 return -1;
@@ -617,7 +618,7 @@ DWORD ElevationBroker::peekAvailable() const {
     // Pin the handle across PeekNamedPipe under m_send_mutex so a concurrent
     // cleanup() close (which holds the same lock) cannot tear it mid-peek.
     const std::scoped_lock lock(m_send_mutex);
-    const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
+    auto* const handle = m_pipe_handle.load(std::memory_order_acquire);
     if (handle == INVALID_HANDLE_VALUE ||
         (PeekNamedPipe(handle, nullptr, 0, nullptr, &available, nullptr) == 0)) {
         return 0;
@@ -632,11 +633,8 @@ bool ElevationBroker::isHelperAlive() const {
     // acquisition never recurses.
     const std::scoped_lock lock(m_send_mutex);
     DWORD exit_code = 0;
-    if ((m_helper_process != nullptr) && (GetExitCodeProcess(m_helper_process, &exit_code) != 0) &&
-        exit_code != STILL_ACTIVE) {
-        return false;
-    }
-    return true;
+    return m_helper_process == nullptr || GetExitCodeProcess(m_helper_process, &exit_code) == 0 ||
+           exit_code == STILL_ACTIVE;
 }
 
 // ======================================================================
@@ -653,7 +651,7 @@ void ElevationBroker::cleanup() {
         // WriteFile, writing to a closed (possibly reused) handle -- a data race on a
         // non-atomic HANDLE. Holding m_send_mutex serializes the close against any write.
         const std::scoped_lock lock(m_send_mutex);
-        const HANDLE handle = m_pipe_handle.load(std::memory_order_acquire);
+        auto* const handle = m_pipe_handle.load(std::memory_order_acquire);
         if (handle != INVALID_HANDLE_VALUE) {
             // Invalidate BEFORE closing so a concurrent lock-free reader
             // (readExact/peek) loads INVALID and bails rather than racing the

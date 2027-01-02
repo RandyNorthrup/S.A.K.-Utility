@@ -201,9 +201,8 @@ private:
     QSet<QString> m_logged_sensor_statuses;            ///< Statuses already logged once
     QuietDisks m_quiet_disks;                          ///< Disks not asked again, and why
     bool m_query_failure_logged{false};                ///< Logged until a query succeeds
-    bool m_active{
-        false,
-    };  ///< true between start() and stop(); gates timer re-arm in onPollComplete
+    /// true between start() and stop(); gates timer re-arm in onPollComplete
+    bool m_active{false};
 
     /// Warning thresholds (Celsius)
     static constexpr double kCpuWarningThreshold = 85.0;

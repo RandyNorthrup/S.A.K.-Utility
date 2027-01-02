@@ -545,6 +545,7 @@ scripts/sign-config.ps1
 build-tidy/
 build-tidy-fp/
 build-tidy-ratchet/
+build-tidy-wave/
 build-tidy-core/
 # clang-cl tree for source-based BRANCH coverage (R5-G14-16b). OpenCppCoverage
 # measures line coverage only, so an untaken arm that shares a line with a taken

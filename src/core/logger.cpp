@@ -45,7 +45,7 @@ void appendEscapedControl(std::string& out, unsigned char byte) {
     default:
         break;
     }
-    static constexpr char kHexDigits[] = "0123456789abcdef";
+    static constexpr const char* kHexDigits = "0123456789abcdef";
     constexpr unsigned kNibbleBits = 4;
     constexpr unsigned kNibbleMask = 0x0FU;
     out += "\\x";

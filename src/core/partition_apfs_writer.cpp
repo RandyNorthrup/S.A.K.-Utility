@@ -454,7 +454,7 @@ constexpr uint16_t mainFreeQueueNodeLimit(uint64_t blocks) {
 // internal-pool free-queue B-tree node limit as a function of chunk count
 // (mirrors apfsprogs lib/parameters.c ip_fq_node_limit).
 constexpr uint16_t ipFreeQueueNodeLimit(uint64_t chunks) {
-    const uint16_t ret = static_cast<uint16_t>((3 * (chunks + 751) / 1127) - 1);
+    const auto ret = static_cast<uint16_t>((3 * (chunks + 751) / 1127) - 1);
     return ret == 2 ? 3 : ret;
 }
 
@@ -1064,10 +1064,12 @@ qsizetype physicalBtreeNodeTotal(qsizetype count, const ApfsPhysBtreeCaps& caps)
 // Mirrors buildObjectMapTreeNodes so the reservation can size the omap-tree block run.
 qsizetype omapTreeBlockCount(qsizetype mappingCount, uint32_t blockSize) {
     return physicalBtreeNodeTotal(mappingCount,
-                                  {omapLeafCapacity(blockSize),
-                                   omapRootLeafCapacity(blockSize),
-                                   omapIndexCapacity(blockSize),
-                                   omapRootIndexCapacity(blockSize)});
+                                  {
+                                      .leaf = omapLeafCapacity(blockSize),
+                                      .rootLeaf = omapRootLeafCapacity(blockSize),
+                                      .index = omapIndexCapacity(blockSize),
+                                      .rootIndex = omapRootIndexCapacity(blockSize),
+                                  });
 }
 
 // Extent-ref tree (a variable-KV physical B-tree) node fanout. A record is an 8-byte
@@ -1098,10 +1100,12 @@ qsizetype extentRefNodeCapacity(uint32_t blockSize, qsizetype valueBytes, bool i
 }
 
 ApfsPhysBtreeCaps extentRefCaps(uint32_t blockSize) {
-    return {extentRefNodeCapacity(blockSize, kApfsExtentRefLeafValueBytes, false),
-            extentRefNodeCapacity(blockSize, kApfsExtentRefLeafValueBytes, true),
-            extentRefNodeCapacity(blockSize, kApfsExtentRefIndexValueBytes, false),
-            extentRefNodeCapacity(blockSize, kApfsExtentRefIndexValueBytes, true)};
+    return {
+        .leaf = extentRefNodeCapacity(blockSize, kApfsExtentRefLeafValueBytes, false),
+        .rootLeaf = extentRefNodeCapacity(blockSize, kApfsExtentRefLeafValueBytes, true),
+        .index = extentRefNodeCapacity(blockSize, kApfsExtentRefIndexValueBytes, false),
+        .rootIndex = extentRefNodeCapacity(blockSize, kApfsExtentRefIndexValueBytes, true),
+    };
 }
 
 // Node count a bulk-loaded extent-ref tree over `recordCount` j_phys_ext records occupies.
@@ -1130,9 +1134,9 @@ struct ApfsOmapChainLayout {
 // node); C = 1 for the container omap (a few volume mappings always fit one node).
 ApfsOmapChainLayout omapChainLayout(uint64_t nodeCountBase,
                                     qsizetype volMappingCount,
-                                    uint32_t blockSize) {
+                                    uint32_t block_size) {
     ApfsOmapChainLayout layout;
-    layout.volOmapTreeBlocks = omapTreeBlockCount(volMappingCount, blockSize);
+    layout.volOmapTreeBlocks = omapTreeBlockCount(volMappingCount, block_size);
     layout.ctrOmapTreeBlocks = 1;
     layout.volOmapTreeBase = nodeCountBase;
     layout.volOmapHdr = layout.volOmapTreeBase + static_cast<uint64_t>(layout.volOmapTreeBlocks);
@@ -1449,13 +1453,15 @@ QVector<QByteArray> buildObjectMapTreeNodes(const ApfsOmapTreeParams& params,
     QVector<uint64_t> paddrOfPlan(plans.size(), 0);
     const QVector<qsizetype> emitOrder =
         omapEmitOrder(plans.size(), rootIndex, nodeBlocks, &paddrOfPlan);
-    const ApfsOmapEmitContext ctx{params.blockSize,
-                                  params.rootOid,
-                                  params.xid,
-                                  static_cast<uint64_t>(sorted.size()),
-                                  static_cast<uint64_t>(plans.size()),
-                                  rootIndex,
-                                  &paddrOfPlan};
+    const ApfsOmapEmitContext ctx{
+        .blockSize = params.blockSize,
+        .rootOid = params.rootOid,
+        .xid = params.xid,
+        .mappingCount = static_cast<uint64_t>(sorted.size()),
+        .totalNodes = static_cast<uint64_t>(plans.size()),
+        .rootIndex = rootIndex,
+        .paddrOfPlan = &paddrOfPlan,
+    };
     QVector<QByteArray> blocks;
     blocks.reserve(plans.size());
     for (const qsizetype planIndex : emitOrder) {
@@ -1483,8 +1489,16 @@ QByteArray buildObjectMapTreeBlock(uint32_t blockSize,
                 .arg(omapRootLeafCapacity(blockSize)));
         return newApfsObjectBlock(blockSize, oid, xid, kApfsObjectTypeBtreePhysical);
     }
-    const QVector<QByteArray> nodes =
-        buildObjectMapTreeNodes({blockSize, oid, xid, oid, {}}, mappings, blockers);
+    const QVector<QByteArray> nodes = buildObjectMapTreeNodes(
+        {
+            .blockSize = blockSize,
+            .rootOid = oid,
+            .xid = xid,
+            .treeBasePaddr = oid,
+            .nodeBlocks = {},
+        },
+        mappings,
+        blockers);
     return nodes.isEmpty() ? QByteArray() : nodes.first();
 }
 
@@ -1650,7 +1664,7 @@ QVector<ApfsDataExtent> groupContiguousRuns(const QVector<uint64_t>& blocks) {
         if (!extents.isEmpty() && extents.last().paddr + extents.last().blockCount == block) {
             extents.last().blockCount += 1;
         } else {
-            extents.append({logical, block, 1});
+            extents.append({.logicalBlock = logical, .paddr = block, .blockCount = 1});
         }
         logical += 1;
     }
@@ -2045,15 +2059,17 @@ QByteArray inodeValue(const ApfsInodeParams& params) {
     stampCompressedInodeFields(&value, compressed, uncompressedSize);
     applyRecoveredInodeMetadata(&value, recovered);
     writeInodeXfields(&value,
-                      {.hasDstream = hasDstream,
-                       .sparse = sparse,
-                       .nameBytes = nameBytes,
-                       .namePadded = namePadded,
-                       .tocBytes = tocBytes,
-                       .sizeBytes = sizeBytes,
-                       .allocedSizeBytes = allocedSizeBytes,
-                       .cryptoId = cryptoId,
-                       .rdev = rdev});
+                      {
+                          .hasDstream = hasDstream,
+                          .sparse = sparse,
+                          .nameBytes = nameBytes,
+                          .namePadded = namePadded,
+                          .tocBytes = tocBytes,
+                          .sizeBytes = sizeBytes,
+                          .allocedSizeBytes = allocedSizeBytes,
+                          .cryptoId = cryptoId,
+                          .rdev = rdev,
+                      });
     return value;
 }
 
@@ -2221,7 +2237,7 @@ ApfsBtreeKeyValue perFileCryptoStateRecord(uint64_t cryptoId,
     writeLe16(&value, 20, kApfsCryptoKeyRevision);                    // key_revision
     writeLe16(&value, 22, static_cast<uint16_t>(wrappedKey.size()));  // key_len
     std::ranges::copy(wrappedKey, value.begin() + 24);                // persistent_key
-    return {key, value};
+    return {.key = key, .value = value};
 }
 
 // The data extents a file's records describe: an explicit multi-run list when
@@ -2241,7 +2257,13 @@ QVector<ApfsDataExtent> fileDataExtents(const ApfsRootFilePayload& file, uint32_
     if (bytes == 0 || blockSize == 0) {
         return {};
     }
-    return {{0, file.dataStartBlock, (bytes + blockSize - 1) / blockSize}};
+    return {
+        {
+            .logicalBlock = 0,
+            .paddr = file.dataStartBlock,
+            .blockCount = (bytes + blockSize - 1) / blockSize,
+        },
+    };
 }
 
 uint64_t roundedBlockCount(uint64_t bytes, uint32_t blockSize) {
@@ -2302,11 +2324,14 @@ uint64_t fileAllocedBytes(const ApfsRootFilePayload& file, uint32_t blockSize) {
 // com.apple.fs.symlink).
 void appendInodeXattrs(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFilePayload& file) {
     for (const auto& [name, value] : file.xattrs) {
-        records->append(
-            {xattrKey(file.fileId, name), xattrEmbeddedValue(kApfsXattrDataEmbedded, value)});
+        records->append({
+            .key = xattrKey(file.fileId, name),
+            .value = xattrEmbeddedValue(kApfsXattrDataEmbedded, value),
+        });
     }
     for (const ApfsRecoveredXattr& x : file.preservedXattrs) {
-        records->append({xattrKey(file.fileId, x.name), xattrEmbeddedValue(x.flags, x.xdata)});
+        records->append(
+            {.key = xattrKey(file.fileId, x.name), .value = xattrEmbeddedValue(x.flags, x.xdata)});
     }
 }
 
@@ -2320,13 +2345,17 @@ void appendResourceForkRecords(QVector<ApfsBtreeKeyValue>* records,
                                const ApfsRootFilePayload& file) {
     const uint64_t blobBytes = fileLogicalSize(file);
     const uint64_t allocedBytes = fileAllocedBytes(file, kSupportedApfsBlockSizeBytes);
-    records->append({xattrKey(file.fileId, QByteArray(kApfsXattrNameResourceFork)),
-                     resourceForkXattrValue(file.resourceForkXattrObjId, blobBytes, allocedBytes)});
+    records->append({
+        .key = xattrKey(file.fileId, QByteArray(kApfsXattrNameResourceFork)),
+        .value = resourceForkXattrValue(file.resourceForkXattrObjId, blobBytes, allocedBytes),
+    });
     for (const ApfsDataExtent& extent : fileDataExtents(file, kSupportedApfsBlockSizeBytes)) {
-        records->append(
-            {fileExtentKey(file.resourceForkXattrObjId,
-                           extent.logicalBlock * kSupportedApfsBlockSizeBytes),
-             fileExtentValue(extent.blockCount * kSupportedApfsBlockSizeBytes, extent.paddr)});
+        records->append({
+            .key = fileExtentKey(file.resourceForkXattrObjId,
+                                 extent.logicalBlock * kSupportedApfsBlockSizeBytes),
+            .value = fileExtentValue(extent.blockCount * kSupportedApfsBlockSizeBytes,
+                                     extent.paddr),
+        });
     }
 }
 
@@ -2335,12 +2364,16 @@ void appendResourceForkRecords(QVector<ApfsBtreeKeyValue>* records,
 // fork). Used to preserve a real Apple file's large (> embedded-limit) xattr across a mutation.
 void appendDataStreamXattrs(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFilePayload& file) {
     for (const ApfsDataStreamXattr& sx : file.streamXattrs) {
-        records->append({xattrKey(file.fileId, sx.name),
-                         resourceForkXattrValue(sx.objId, sx.size, sx.allocedSize)});
+        records->append({
+            .key = xattrKey(file.fileId, sx.name),
+            .value = resourceForkXattrValue(sx.objId, sx.size, sx.allocedSize),
+        });
         for (const ApfsDataExtent& extent : sx.extents) {
-            records->append(
-                {fileExtentKey(sx.objId, extent.logicalBlock * kSupportedApfsBlockSizeBytes),
-                 fileExtentValue(extent.blockCount * kSupportedApfsBlockSizeBytes, extent.paddr)});
+            records->append({
+                .key = fileExtentKey(sx.objId, extent.logicalBlock * kSupportedApfsBlockSizeBytes),
+                .value = fileExtentValue(extent.blockCount * kSupportedApfsBlockSizeBytes,
+                                         extent.paddr),
+            });
         }
     }
 }
@@ -2353,18 +2386,24 @@ void appendHardLinkRecords(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFi
     if (file.additionalLinks.isEmpty()) {
         return;
     }
-    records->append({siblingLinkKey(file.fileId, file.primarySiblingId),
-                     siblingLinkValue(file.parentDirectoryId, file.fileName)});
-    records->append({siblingMapKey(file.primarySiblingId), siblingMapValue(file.fileId)});
+    records->append({
+        .key = siblingLinkKey(file.fileId, file.primarySiblingId),
+        .value = siblingLinkValue(file.parentDirectoryId, file.fileName),
+    });
+    records->append(
+        {.key = siblingMapKey(file.primarySiblingId), .value = siblingMapValue(file.fileId)});
     for (const ApfsHardLinkName& link : file.additionalLinks) {
         records->append({
             .key = directoryEntryKey(link.parentId, link.name),
             .value = directoryEntryValueWithSibling(
                 file.fileId, kApfsDirTypeRegularFile, link.siblingId, link.date_added),
         });
-        records->append({siblingLinkKey(file.fileId, link.siblingId),
-                         siblingLinkValue(link.parentId, link.name)});
-        records->append({siblingMapKey(link.siblingId), siblingMapValue(file.fileId)});
+        records->append({
+            .key = siblingLinkKey(file.fileId, link.siblingId),
+            .value = siblingLinkValue(link.parentId, link.name),
+        });
+        records->append(
+            {.key = siblingMapKey(link.siblingId), .value = siblingMapValue(file.fileId)});
     }
 }
 
@@ -2374,7 +2413,8 @@ void appendHardLinkRecords(QVector<ApfsBtreeKeyValue>* records, const ApfsRootFi
 // Byte-identical to the inline tail of appendRootFileRecords it was extracted from.
 void appendFileDataStreamRecords(QVector<ApfsBtreeKeyValue>* records,
                                  const ApfsRootFilePayload& file) {
-    records->append({fsKey(file.privateId, kApfsRecordDstreamId), dstreamIdValue()});
+    records->append(
+        {.key = fsKey(file.privateId, kApfsRecordDstreamId), .value = dstreamIdValue()});
     // A zero-length file has a size-0 data stream and no allocated blocks, so it
     // carries no file-extent record; emitting one produces a zero-length extent
     // at logical address 0, which fsck_apfs rejects ("invalid zero-length
@@ -2382,10 +2422,12 @@ void appendFileDataStreamRecords(QVector<ApfsBtreeKeyValue>* records,
     // its file-logical byte offset.
     const QVector<ApfsDataExtent> dataExtents = fileDataExtents(file, kSupportedApfsBlockSizeBytes);
     for (const ApfsDataExtent& extent : dataExtents) {
-        records->append(
-            {fileExtentKey(file.privateId, extent.logicalBlock * kSupportedApfsBlockSizeBytes),
-             fileExtentValue(
-                 extent.blockCount * kSupportedApfsBlockSizeBytes, extent.paddr, file.cryptoId)});
+        records->append({
+            .key = fileExtentKey(file.privateId,
+                                 extent.logicalBlock * kSupportedApfsBlockSizeBytes),
+            .value = fileExtentValue(
+                extent.blockCount * kSupportedApfsBlockSizeBytes, extent.paddr, file.cryptoId),
+        });
     }
     if (file.cryptoId != 0) {
         // A6 per-file encryption: the file's crypto-state record. apfsck reconstructs
@@ -2413,8 +2455,10 @@ void appendFileDataStreamRecords(QVector<ApfsBtreeKeyValue>* records,
                                                           kSupportedApfsBlockSizeBytes) *
                                         kSupportedApfsBlockSizeBytes;
         if (roundedLogical > coverageEnd) {
-            records->append({fileExtentKey(file.privateId, coverageEnd),
-                             fileExtentValue(roundedLogical - coverageEnd, 0)});
+            records->append({
+                .key = fileExtentKey(file.privateId, coverageEnd),
+                .value = fileExtentValue(roundedLogical - coverageEnd, 0),
+            });
         }
     }
 }
@@ -2642,7 +2686,7 @@ ApfsBtreeKeyValue defaultVolumeCryptoStateRecord() {
                   kApfsCryptoSwId);
     QByteArray value(24, '\0');
     writeLe32(&value, 0, 1);  // refcnt = 1; remaining wrapped_crypto_state all zero
-    return {key, value};
+    return {.key = key, .value = value};
 }
 
 QVector<ApfsBtreeKeyValue> buildFsTreeRecords(const QVector<ApfsRootFilePayload>& files,
@@ -2650,10 +2694,14 @@ QVector<ApfsBtreeKeyValue> buildFsTreeRecords(const QVector<ApfsRootFilePayload>
                                               bool include_crypto_state = false,
                                               const ApfsPreservedTreeRoots& roots = {}) {
     QVector<ApfsBtreeKeyValue> records{
-        {directoryEntryKey(kApfsTreeRootEntityId, QStringLiteral("root")),
-         directoryEntryValue(kApfsRootDirectoryId, kApfsDirTypeDirectory)},
-        {directoryEntryKey(kApfsTreeRootEntityId, QStringLiteral("private-dir")),
-         directoryEntryValue(kApfsPrivateDirectoryId, kApfsDirTypeDirectory)},
+        {
+            .key = directoryEntryKey(kApfsTreeRootEntityId, QStringLiteral("root")),
+            .value = directoryEntryValue(kApfsRootDirectoryId, kApfsDirTypeDirectory),
+        },
+        {
+            .key = directoryEntryKey(kApfsTreeRootEntityId, QStringLiteral("private-dir")),
+            .value = directoryEntryValue(kApfsPrivateDirectoryId, kApfsDirTypeDirectory),
+        },
         {
             .key = fsKey(kApfsRootDirectoryId, kApfsRecordInode),
             .value = inodeValue({
@@ -2892,7 +2940,7 @@ QVector<QVector<ApfsBtreeKeyValue>> distributeIndexRecordsIntoNodes(
 ApfsBtreeKeyValue indexRecordForChild(const QByteArray& childFirstKey, uint64_t childOid) {
     QByteArray value(8, '\0');
     writeLe64(&value, 0, childOid);
-    return {childFirstKey, value};
+    return {.key = childFirstKey, .value = value};
 }
 
 // Mutable state threaded through the multi-level fs-tree build: the next oid to hand out
@@ -2921,7 +2969,7 @@ bool buildFsLeafNodes(const ApfsFsTreeBuildInput& in,
             return false;
         }
         stampApfsObjectBlock(&leaf, blockers);
-        state->builtNonRoot.append({leafOid, leaf});
+        state->builtNonRoot.append({.oid = leafOid, .block = leaf});
         state->childPointers.append(indexRecordForChild(leafRecords.first().key, leafOid));
     }
     return true;
@@ -2958,7 +3006,7 @@ bool buildFsInteriorLevels(const ApfsFsTreeBuildInput& in,
                 return false;
             }
             stampApfsObjectBlock(&node, blockers);
-            state->builtNonRoot.append({nodeOid, node});
+            state->builtNonRoot.append({.oid = nodeOid, .block = node});
             nextPointers.append(indexRecordForChild(group.first().key, nodeOid));
         }
         state->childPointers = nextPointers;
@@ -2995,7 +3043,7 @@ bool buildFsTreeNodes(const ApfsFsTreeBuildInput& in,
     if (writeFsTreeNodeBody(&single, records, rootValueEnd, &probe)) {
         writeFsTreeInfoTrailer(&single, records, in.blockSize, records.size(), 1);
         stampApfsObjectBlock(&single, blockers);
-        nodes->append({in.rootTreeOid, single});
+        nodes->append({.oid = in.rootTreeOid, .block = single});
         return true;
     }
     ApfsFsTreeBuildState state;
@@ -3022,7 +3070,7 @@ bool buildFsTreeNodes(const ApfsFsTreeBuildInput& in,
                            records.size(),
                            1 + static_cast<uint64_t>(state.builtNonRoot.size()));
     stampApfsObjectBlock(&root, blockers);
-    nodes->append({in.rootTreeOid, root});
+    nodes->append({.oid = in.rootTreeOid, .block = root});
     for (const auto& node : state.builtNonRoot) {
         nodes->append(node);
     }
@@ -3292,7 +3340,11 @@ QByteArray buildFreeQueueLeaf(uint32_t blockSize,
                               QStringList* blockers) {
     // The lone root-leaf free-queue node (whole tree == 1 node). Byte-identical to the
     // historical single-node builder.
-    return buildFreeQueueLeafNode({blockSize, oid, xid, 1}, entries, true, blockers);
+    return buildFreeQueueLeafNode(
+        {.blockSize = blockSize, .oid = oid, .xid = xid, .treeNodeCount = 1},
+        entries,
+        true,
+        blockers);
 }
 
 // Emit the ROOT INDEX node (level 1) of a multi-node ephemeral free-queue tree: one 16-byte
@@ -3421,15 +3473,19 @@ ApfsMainFqNodeSet buildMainFreeQueueNodes(const ApfsMainFqBuild& build,
         const uint64_t leafOid = leafBaseOid + static_cast<uint64_t>(set.leafOids.size());
         set.leafOids.append(leafOid);
         childFirstKeys.append(chunk.first());
-        leafBlocks.append(
-            buildFreeQueueLeafNode({blockSize, leafOid, xid, 0}, chunk, false, blockers));
+        leafBlocks.append(buildFreeQueueLeafNode(
+            {.blockSize = blockSize, .oid = leafOid, .xid = xid, .treeNodeCount = 0},
+            chunk,
+            false,
+            blockers));
     }
     set.leafCount = set.leafOids.size();
-    set.blocks.append(buildFreeQueueIndexRoot({blockSize, rootOid, xid, treeNodeCount},
-                                              childFirstKeys,
-                                              set.leafOids,
-                                              static_cast<uint64_t>(entries.size()),
-                                              blockers));
+    set.blocks.append(buildFreeQueueIndexRoot(
+        {.blockSize = blockSize, .oid = rootOid, .xid = xid, .treeNodeCount = treeNodeCount},
+        childFirstKeys,
+        set.leafOids,
+        static_cast<uint64_t>(entries.size()),
+        blockers));
     set.blocks += leafBlocks;
     return set;
 }
@@ -3439,11 +3495,12 @@ QByteArray buildFreeQueueTreeBlock(uint32_t blockSize,
                                    uint64_t pendingFreePaddr,
                                    uint64_t pendingFreeCount,
                                    QStringList* blockers) {
-    return buildFreeQueueLeaf(blockSize,
-                              oid,
-                              kApfsFormatXid,
-                              {{kApfsFormatXid, pendingFreePaddr, pendingFreeCount}},
-                              blockers);
+    return buildFreeQueueLeaf(
+        blockSize,
+        oid,
+        kApfsFormatXid,
+        {{.xid = kApfsFormatXid, .paddr = pendingFreePaddr, .length = pendingFreeCount}},
+        blockers);
 }
 
 // Physical-extent-reference tree carrying one j_phys_ext record per file so
@@ -3479,7 +3536,8 @@ void mergeExtentRefRecord(QVector<ExtentRefPhysRecord>* records,
             return;
         }
     }
-    records->append({extent.paddr, extent.blockCount, owner, 1});
+    records->append(
+        {.paddr = extent.paddr, .blockCount = extent.blockCount, .owner = owner, .refcnt = 1});
 }
 
 // Collects one merged j_phys_ext record per distinct physical block across all
@@ -3619,7 +3677,7 @@ QByteArray buildExtentRefTreeBlock(uint32_t blockSize,
             QStringLiteral("APFS extent-ref tree overflows its single node (%1 extent records); "
                            "the fixed-block extent-ref layout needs a multi-node tree")
                 .arg(records.size()));
-        return QByteArray();
+        return {};
     }
     writeLe32(&block, kApfsBtreeNodeCountOffset, static_cast<uint32_t>(records.size()));
     writeLe16(&block, kApfsBtreeNodeTableOffsetOffset, 0);
@@ -3832,12 +3890,14 @@ QVector<QByteArray> buildExtentRefTreeNodesFromRecords(const ApfsExtentRefTreePa
     QVector<uint64_t> paddrOfPlan(plans.size(), 0);
     const QVector<qsizetype> emitOrder =
         omapEmitOrder(plans.size(), rootIndex, params.nodeBlocks, &paddrOfPlan);
-    const ApfsExtentRefEmit ctx{params.blockSize,
-                                params.xid,
-                                static_cast<uint64_t>(records.size()),
-                                static_cast<uint64_t>(plans.size()),
-                                rootIndex,
-                                &paddrOfPlan};
+    const ApfsExtentRefEmit ctx{
+        .blockSize = params.blockSize,
+        .xid = params.xid,
+        .recordCount = static_cast<uint64_t>(records.size()),
+        .totalNodes = static_cast<uint64_t>(plans.size()),
+        .rootIndex = rootIndex,
+        .paddrOfPlan = &paddrOfPlan,
+    };
     QVector<QByteArray> blocks;
     blocks.reserve(plans.size());
     for (const qsizetype planIndex : emitOrder) {
@@ -4176,9 +4236,9 @@ void planVariableKvIndexLevels(uint32_t blockSize, QVector<ApfsVarKvNodePlan>* p
 // stays a single plan (the certified single-node shape); otherwise greedy-packed
 // non-root leaves under index levels up to a root, root plan LAST.
 QVector<ApfsVarKvNodePlan> planVariableKvTree(const QVector<ApfsBtreeKeyValue>& records,
-                                              uint32_t blockSize) {
+                                              uint32_t block_size) {
     QVector<ApfsVarKvNodePlan> plans;
-    if (variableKvRecordsFitBody(records, blockSize, true)) {
+    if (variableKvRecordsFitBody(records, block_size, true)) {
         ApfsVarKvNodePlan single;
         single.leafRecords = records;
         single.firstKey = records.isEmpty() ? QByteArray() : records.first().key;
@@ -4186,14 +4246,14 @@ QVector<ApfsVarKvNodePlan> planVariableKvTree(const QVector<ApfsBtreeKeyValue>& 
         return plans;
     }
     const auto groups =
-        splitDegenerateSingleGroup(distributeFsTreeRecordsIntoLeaves(records, blockSize));
+        splitDegenerateSingleGroup(distributeFsTreeRecordsIntoLeaves(records, block_size));
     for (const auto& group : groups) {
         ApfsVarKvNodePlan leaf;
         leaf.leafRecords = group;
         leaf.firstKey = group.first().key;
         plans.append(leaf);
     }
-    planVariableKvIndexLevels(blockSize, &plans);
+    planVariableKvIndexLevels(block_size, &plans);
     return plans;
 }
 
@@ -4289,7 +4349,16 @@ QVector<QByteArray> buildVariableKvTreeNodes(const ApfsVariableKvTree& tree,
         return {};
     }
     ApfsVarKvEmit ctx{
-        tree.blockSize, tree.xid, tree.subtype, 0, plans.size() - 1, &plans, nullptr, 0, 0};
+        .blockSize = tree.blockSize,
+        .xid = tree.xid,
+        .subtype = tree.subtype,
+        .recordCount = 0,
+        .rootIndex = plans.size() - 1,
+        .plans = &plans,
+        .paddrOfPlan = nullptr,
+        .longestKey = 0,
+        .longestValue = 0,
+    };
     for (const ApfsVarKvNodePlan& plan : plans) {
         for (const ApfsBtreeKeyValue& record : plan.leafRecords) {
             ++ctx.recordCount;
@@ -4351,8 +4420,8 @@ QVector<ApfsBtreeKeyValue> buildSnapMetaRecords(const ApfsSnapshotMetadata& snap
     writeLe64(&nameVal, 0, snap.snapXid);
 
     QVector<ApfsBtreeKeyValue> records;
-    records.append({metaKey, metaVal});
-    records.append({nameKey, nameVal});
+    records.append({.key = metaKey, .value = metaVal});
+    records.append({.key = nameKey, .value = nameVal});
     return records;
 }
 
@@ -5117,17 +5186,19 @@ bool imagePathIsSafeForCreate(const QString& imagePath, QStringList* blockers) {
 }
 
 bool isCertifiedApfsObjectType(uint32_t objectType) {
-    static constexpr std::array kCertifiedObjectTypes{kApfsObjectTypeNxSuperblock,
-                                                      kApfsObjectTypeBtree,
-                                                      kApfsObjectTypeBtreePhysical,
-                                                      kApfsObjectTypeObjectMap,
-                                                      kApfsObjectTypeFs,
-                                                      kApfsObjectTypeSpaceman,
-                                                      kApfsObjectTypeCheckpointMap,
-                                                      kApfsObjectTypeReaper,
-                                                      kApfsObjectTypeBtreeEphemeral,
-                                                      kApfsObjectTypeChunkInfoBlock,
-                                                      kApfsObjectTypeCibAddrBlock};
+    static constexpr std::array kCertifiedObjectTypes{
+        kApfsObjectTypeNxSuperblock,
+        kApfsObjectTypeBtree,
+        kApfsObjectTypeBtreePhysical,
+        kApfsObjectTypeObjectMap,
+        kApfsObjectTypeFs,
+        kApfsObjectTypeSpaceman,
+        kApfsObjectTypeCheckpointMap,
+        kApfsObjectTypeReaper,
+        kApfsObjectTypeBtreeEphemeral,
+        kApfsObjectTypeChunkInfoBlock,
+        kApfsObjectTypeCibAddrBlock,
+    };
     return std::ranges::find(kCertifiedObjectTypes, objectType) != kCertifiedObjectTypes.end();
 }
 
@@ -5291,15 +5362,17 @@ struct ApfsLiveCheckpoint {
 };
 
 ApfsLiveCheckpoint readLiveCheckpoint(const QByteArray& nxsb) {
-    return {le64(nxsb, kApfsObjectXidOffset),
-            le64(nxsb, kApfsNxXpDescBaseOffset),
-            le32(nxsb, kApfsNxXpDescBlocksOffset),
-            le32(nxsb, kApfsNxXpDescIndexOffset),
-            le32(nxsb, kApfsNxXpDescNextOffset),
-            le64(nxsb, kApfsNxXpDataBaseOffset),
-            le32(nxsb, kApfsNxXpDataBlocksOffset),
-            le32(nxsb, kApfsNxXpDataIndexOffset),
-            le32(nxsb, kApfsNxXpDataNextOffset)};
+    return {
+        .xid = le64(nxsb, kApfsObjectXidOffset),
+        .descBase = le64(nxsb, kApfsNxXpDescBaseOffset),
+        .descBlocks = le32(nxsb, kApfsNxXpDescBlocksOffset),
+        .descIndex = le32(nxsb, kApfsNxXpDescIndexOffset),
+        .descNext = le32(nxsb, kApfsNxXpDescNextOffset),
+        .dataBase = le64(nxsb, kApfsNxXpDataBaseOffset),
+        .dataBlocks = le32(nxsb, kApfsNxXpDataBlocksOffset),
+        .dataIndex = le32(nxsb, kApfsNxXpDataIndexOffset),
+        .dataNext = le32(nxsb, kApfsNxXpDataNextOffset),
+    };
 }
 
 // Resolve the AUTHORITATIVE (newest) container superblock. Block 0 is only the bootstrap copy
@@ -5627,7 +5700,7 @@ QString ipBitmapRingGeometryError(const QByteArray& spaceman) {
         ringOff + static_cast<qsizetype>(bmCount * 2) > objSize) {
         return QStringLiteral("APFS commit: internal-pool bitmap ring geometry is invalid");
     }
-    return QString();
+    return {};
 }
 
 // Rotate the internal-pool bitmap ring by one commit: allocate bmSize fresh slots off the
@@ -6097,8 +6170,13 @@ bool appendMainFqCheckpointEntries(const ApfsCheckpointCommitContext& ctx,
         if (!stampAndWriteApfsBlock(ctx.image, ctx.geometry, newPaddr, &node, blockers)) {
             return false;
         }
-        newEntries->append(
-            {nodeType, kApfsObjectSubtypeFreeQueue, nodeOid, newPaddr, ctx.geometry.blockSize});
+        newEntries->append({
+            .type = nodeType,
+            .subtype = kApfsObjectSubtypeFreeQueue,
+            .oid = nodeOid,
+            .paddr = newPaddr,
+            .size = ctx.geometry.blockSize,
+        });
         dataOffset += 1;
     }
     return true;
@@ -6162,15 +6240,20 @@ bool reemitCheckpointEphemerals(const ApfsCheckpointCommitContext& ctx,
             !stampAndWriteApfsBlock(ctx.image, ctx.geometry, newPaddr, &object, blockers)) {
             return false;
         }
-        newEntries.append({le32(*checkpointMap, entry),
-                           subtype,
-                           oid,
-                           newPaddr,
-                           static_cast<uint32_t>(emitSpan * ctx.geometry.blockSize)});
+        newEntries.append({
+            .type = le32(*checkpointMap, entry),
+            .subtype = subtype,
+            .oid = oid,
+            .paddr = newPaddr,
+            .size = static_cast<uint32_t>(emitSpan * ctx.geometry.blockSize),
+        });
         dataOffset += emitSpan;
     }
-    if (!appendMainFqCheckpointEntries(
-            ctx, {mainFqNodes, mainFqLeafOids}, dataOffset, &newEntries, blockers)) {
+    if (!appendMainFqCheckpointEntries(ctx,
+                                       {.nodes = mainFqNodes, .leafOids = mainFqLeafOids},
+                                       dataOffset,
+                                       &newEntries,
+                                       blockers)) {
         return false;
     }
     return writeReemittedCheckpointMapEntries(
@@ -6277,10 +6360,12 @@ QVector<ApfsFreeQueueEntry> buildIpFreeQueueWindow(const ApfsCheckpointAdvanceRe
     if (request.freedCibSlot == 0) {
         return entries;
     }
-    entries = {{newXid - 1, request.prevFreedCibSlot, request.ipSlotStride},
-               {newXid, request.freedCibSlot, request.ipSlotStride}};
+    entries = {
+        {.xid = newXid - 1, .paddr = request.prevFreedCibSlot, .length = request.ipSlotStride},
+        {.xid = newXid, .paddr = request.freedCibSlot, .length = request.ipSlotStride},
+    };
     for (uint64_t freedIpBlock : request.extraFreedIpBlocks) {
-        entries.append({newXid, freedIpBlock, 1});
+        entries.append({.xid = newXid, .paddr = freedIpBlock, .length = 1});
     }
     std::ranges::sort(entries,
 
@@ -6342,10 +6427,15 @@ bool buildCommitMainFqNodeSet(ApfsCheckpointAdvanceRequest* request,
     }
     const uint64_t leafBaseOid = le64(request->nxsb, kApfsNxNextOidOffset) +
                                  request->nextOidAdvance;
-    *out =
-        buildMainFreeQueueNodes({geometry.blockSize, request->mainFqTreeOid, leafBaseOid, newXid},
-                                request->mainFqEntries,
-                                blockers);
+    *out = buildMainFreeQueueNodes(
+        {
+            .blockSize = geometry.blockSize,
+            .rootOid = request->mainFqTreeOid,
+            .leafBaseOid = leafBaseOid,
+            .xid = newXid,
+        },
+        request->mainFqEntries,
+        blockers);
     if (out->blocks.isEmpty()) {
         return false;  // root-index overflow (blocker appended)
     }
@@ -6381,31 +6471,33 @@ ApfsCheckpointCommitContext makeCheckpointCommitContext(const ApfsCheckpointAdva
                                                         uint64_t newXid,
                                                         uint32_t dataStart,
                                                         const QVector<ApfsFreeQueueEntry>& ipFq) {
-    return {.image = request.image,
-            .geometry = request.geometry,
-            .dataBase = live.dataBase,
-            .newXid = newXid,
-            .newDataIndex = dataStart,
-            .spacemanFreeDelta = request.spacemanFreeDelta,
-            .newCibAddr = request.newCibAddr,
-            .cibCount = request.cibCount,
-            .ipBitmapUsage = request.ipBitmapUsage,
-            .ipFqEntries = ipFq,
-            .mainFqEntries = request.mainFqEntries,
-            .ipFqTreeOid = request.ipFqTreeOid,
-            .mainFqTreeOid = request.mainFqTreeOid,
-            .spacemanBlockCountDelta = request.blockCountDelta,
-            .ipUsedSet = request.ipUsedSet,
-            .cibArrayRepoints = request.cibArrayRepoints,
-            .newChunkCount = request.newChunkCount,
-            .newIpBlockCount = request.newIpBlockCount,
-            .newIpBase = request.newIpBase,
-            .newCibCount = request.newCibCount,
-            .newCabCount = request.newCabCount,
-            .newIpBmBase = request.newIpBmBase,
-            .ipBmBlocks = request.ipBmBlocks,
-            .newIpBmSize = request.newIpBmSize,
-            .dataRingBlocks = live.dataBlocks};
+    return {
+        .image = request.image,
+        .geometry = request.geometry,
+        .dataBase = live.dataBase,
+        .newXid = newXid,
+        .newDataIndex = dataStart,
+        .spacemanFreeDelta = request.spacemanFreeDelta,
+        .newCibAddr = request.newCibAddr,
+        .cibCount = request.cibCount,
+        .ipBitmapUsage = request.ipBitmapUsage,
+        .ipFqEntries = ipFq,
+        .mainFqEntries = request.mainFqEntries,
+        .ipFqTreeOid = request.ipFqTreeOid,
+        .mainFqTreeOid = request.mainFqTreeOid,
+        .spacemanBlockCountDelta = request.blockCountDelta,
+        .ipUsedSet = request.ipUsedSet,
+        .cibArrayRepoints = request.cibArrayRepoints,
+        .newChunkCount = request.newChunkCount,
+        .newIpBlockCount = request.newIpBlockCount,
+        .newIpBase = request.newIpBase,
+        .newCibCount = request.newCibCount,
+        .newCabCount = request.newCabCount,
+        .newIpBmBase = request.newIpBmBase,
+        .ipBmBlocks = request.ipBmBlocks,
+        .newIpBmSize = request.newIpBmSize,
+        .dataRingBlocks = live.dataBlocks,
+    };
 }
 
 // The block span the re-emitted spaceman occupies this commit, derived from the effective
@@ -6414,7 +6506,7 @@ ApfsCheckpointCommitContext makeCheckpointCommitContext(const ApfsCheckpointAdva
 // span only when it differs from the live on-disk span (0 = carry the live span unchanged).
 uint64_t commitSpacemanEmitSpan(const ApfsCheckpointAdvanceRequest& request,
                                 const QByteArray& liveSpaceman,
-                                uint32_t blockSize) {
+                                uint32_t block_size) {
     if (liveSpaceman.isEmpty()) {
         return 0;
     }
@@ -6436,9 +6528,9 @@ uint64_t commitSpacemanEmitSpan(const ApfsCheckpointAdvanceRequest& request,
             ? request.newCibCount
             : le32(liveSpaceman, kApfsSpacemanMainDeviceOffset + kApfsSpacemanDeviceCibCountOffset);
     const uint64_t addrEntries = cabCount != 0 ? cabCount : cibCount;
-    const uint64_t newSpan = spacemanBlockSpan(blockSize, ipBmSize, addrEntries);
-    const uint64_t liveSpan = static_cast<uint64_t>(liveSpaceman.size()) / blockSize;
-    return newSpan == liveSpan ? 0 : newSpan;
+    const uint64_t new_span = spacemanBlockSpan(block_size, ipBmSize, addrEntries);
+    const uint64_t live_span = static_cast<uint64_t>(liveSpaceman.size()) / block_size;
+    return new_span == live_span ? 0 : new_span;
 }
 
 // The checkpoint data-ring length this commit occupies: the ephemerals' total block span (which
@@ -6450,20 +6542,20 @@ uint64_t commitEphemeralBlockSpan(const QByteArray& checkpointMap,
                                   const ApfsMainFqNodeSet& mainFqNodeSet,
                                   const QByteArray& liveSpaceman,
                                   uint64_t spacemanEmitSpan,
-                                  uint32_t blockSize) {
+                                  uint32_t block_size) {
     // Adopt the live ip-free-queue tree oid (mkapfs 1028 vs the S.A.K. format 1027) straight from
     // the spaceman we were handed - the same source/formula the caller read it from - so this
     // stays a 5-param leaf. A spaceman-less read keeps the format constant.
     const uint64_t ipFqTreeOid = liveSpaceman.isEmpty()
                                      ? kApfsFormatFqIpTreeOid
                                      : le64(liveSpaceman, kApfsSpacemanFqIpCountOffset + 8);
-    uint64_t total = checkpointDataBlockSpan(checkpointMap, blockSize);
+    uint64_t total = checkpointDataBlockSpan(checkpointMap, block_size);
     if (!mainFqNodeSet.blocks.isEmpty()) {
-        total -= liveMainFqBlockSpan(checkpointMap, blockSize, ipFqTreeOid);
+        total -= liveMainFqBlockSpan(checkpointMap, block_size, ipFqTreeOid);
         total += static_cast<uint64_t>(mainFqNodeSet.blocks.size());
     }
     if (spacemanEmitSpan != 0) {
-        total += spacemanEmitSpan - (static_cast<uint64_t>(liveSpaceman.size()) / blockSize);
+        total += spacemanEmitSpan - (static_cast<uint64_t>(liveSpaceman.size()) / block_size);
     }
     return total;
 }
@@ -6511,7 +6603,7 @@ QString liveCheckpointGeometryError(const ApfsLiveCheckpoint& live,
     if (checkpointRingFieldsInvalid(live) || checkpointRingOutsideContainer(live, geometry)) {
         return QStringLiteral("APFS commit: the live checkpoint ring geometry is invalid");
     }
-    return QString();
+    return {};
 }
 
 // Publish the advanced checkpoint atomically: stamp the freshly built checkpoint-map into the next
@@ -6550,7 +6642,12 @@ bool publishCheckpoint(ApfsCheckpointAdvanceRequest& request,
         !apfsSuperblockBarrier(request.image, ApfsSuperblockBarrier::AfterSuperblock, blockers)) {
         return false;
     }
-    *result = {live.xid, newXid, cpmBlock, nxsbBlock};
+    *result = {
+        .previous_xid = live.xid,
+        .new_xid = newXid,
+        .checkpoint_map_block = cpmBlock,
+        .superblock_block = nxsbBlock,
+    };
     return true;
 }
 
@@ -6603,17 +6700,33 @@ QVector<sak::apfs::ReservedRegion> postCommitReservedRegions(
 
     QVector<sak::apfs::ReservedRegion> regions;
     // Reserved against EVERY queue: the container superblock's fixed anchor and both rings.
-    regions.append({kApfsFormatNxsbBlock, 1, QStringLiteral("nx_superblock anchor")});
-    regions.append({live.descBase, live.descBlocks, QStringLiteral("checkpoint descriptor ring")});
-    regions.append({live.dataBase, live.dataBlocks, QStringLiteral("checkpoint data ring")});
+    regions.append({
+        .start = kApfsFormatNxsbBlock,
+        .blocks = 1,
+        .name = QStringLiteral("nx_superblock anchor"),
+    });
+    regions.append({
+        .start = live.descBase,
+        .blocks = live.descBlocks,
+        .name = QStringLiteral("checkpoint descriptor ring"),
+    });
+    regions.append({
+        .start = live.dataBase,
+        .blocks = live.dataBlocks,
+        .name = QStringLiteral("checkpoint data ring"),
+    });
     if (includeInternalPool) {
         // Main-device queue only -- see qualifier (2) above.
-        regions.append({orLive(request.newIpBase, liveIpBase),
-                        orLive(request.newIpBlockCount, liveIpBlocks),
-                        QStringLiteral("internal pool")});
-        regions.append({orLive(request.newIpBmBase, liveIpBmBase),
-                        orLive(request.ipBmBlocks, liveIpBmBlocks),
-                        QStringLiteral("internal-pool bitmap ring")});
+        regions.append({
+            .start = orLive(request.newIpBase, liveIpBase),
+            .blocks = orLive(request.newIpBlockCount, liveIpBlocks),
+            .name = QStringLiteral("internal pool"),
+        });
+        regions.append({
+            .start = orLive(request.newIpBmBase, liveIpBmBase),
+            .blocks = orLive(request.ipBmBlocks, liveIpBmBlocks),
+            .name = QStringLiteral("internal-pool bitmap ring"),
+        });
     }
     regions.removeIf([](const sak::apfs::ReservedRegion& r) { return r.blocks == 0; });
     return regions;
@@ -6630,7 +6743,7 @@ bool freeQueueEntriesAvoidReserved(const QVector<ApfsFreeQueueEntry>& entries,
     QVector<sak::apfs::FreeQueueRun> runs;
     runs.reserve(entries.size());
     for (const ApfsFreeQueueEntry& entry : entries) {
-        runs.append({entry.paddr, entry.length});
+        runs.append({.paddr = entry.paddr, .length = entry.length});
     }
     return sak::apfs::freeQueueRunsAvoidReserved(runs, which, reserved, blockers);
 }
@@ -6731,7 +6844,7 @@ bool commitInPlaceCheckpoint(QIODevice* image,
     if (!readApfsRepairGeometry(image, &blockSize, &blockCount, blockers)) {
         return false;
     }
-    const ApfsRepairGeometry geometry{blockSize, blockCount};
+    const ApfsRepairGeometry geometry{.blockSize = blockSize, .blockCount = blockCount};
     QByteArray nxsb(blockSize, '\0');
     if (!readApfsRepairBlock(image, geometry, kApfsFormatNxsbBlock, &nxsb, blockers)) {
         return false;
@@ -6750,21 +6863,21 @@ bool commitInPlaceCheckpoint(QIODevice* image,
 // B-tree node. The container object map holds one such record per volume
 // superblock, so a multi-volume container (A4/A8) yields one entry per volume.
 QVector<ApfsObjectMapEntry> readOmapLeafEntries(const QByteArray& omapTreeNode,
-                                                uint32_t blockSize) {
+                                                uint32_t block_size) {
     QVector<ApfsObjectMapEntry> entries;
     const qsizetype keyAreaStart = kApfsBtreeNodeHeaderBytes + 448;
     // Only the ROOT node carries the 40-byte btree_info trailer; a multi-node omap's leaves
-    // are non-root and pack their values up to blockSize. Deriving the value-area end from
+    // are non-root and pack their values up to block_size. Deriving the value-area end from
     // the ROOT flag keeps the single-node (root|leaf) container omap byte-identical while
-    // reading a multi-node volume omap's non-root leaves correctly (a fixed blockSize-40
+    // reading a multi-node volume omap's non-root leaves correctly (a fixed block_size-40
     // read decoded their paddrs 40 bytes off into out-of-range garbage block numbers).
     const bool isRoot = (le16(omapTreeNode, kApfsBtreeNodeFlagsOffset) & kApfsBtreeNodeRoot) != 0;
-    const qsizetype valueAreaEnd = static_cast<qsizetype>(blockSize) -
-                                   (isRoot ? kApfsBtreeInfoBytes : 0);
+    const qsizetype value_area_end = static_cast<qsizetype>(block_size) -
+                                     (isRoot ? kApfsBtreeInfoBytes : 0);
     // Bound the loop by the node's physical TOC capacity: a corrupt btn_nkeys must not drive
     // billions of appends. Valid nodes' real key count is always within this bound.
     const uint32_t nkeys =
-        boundedNodeKeyCount(omapTreeNode, valueAreaEnd, kApfsBtreeFixedTocEntryBytes);
+        boundedNodeKeyCount(omapTreeNode, value_area_end, kApfsBtreeFixedTocEntryBytes);
     // Locate each record through the node's TOC (fixed {koff, voff} per entry) rather than assuming
     // the keys/values are densely packed at index*16. A S.A.K./mkapfs omap IS densely packed
     // (koff == index*16, voff == (index+1)*16), so this stays byte-identical; a real macOS omap
@@ -6776,11 +6889,13 @@ QVector<ApfsObjectMapEntry> readOmapLeafEntries(const QByteArray& omapTreeNode,
         const uint16_t keyOffset = le16(omapTreeNode, toc);
         const uint16_t valueOffset = le16(omapTreeNode, toc + kApfsBtreeFixedTocValueOffset);
         const qsizetype key = keyAreaStart + keyOffset;
-        const qsizetype value = valueAreaEnd - valueOffset;
-        entries.append({le64(omapTreeNode, key),
-                        le64(omapTreeNode, key + kApfsOmapKeyXidOffset),
-                        le64(omapTreeNode, value + kApfsOmapValuePaddrOffset),
-                        le32(omapTreeNode, value)});
+        const qsizetype value = value_area_end - valueOffset;
+        entries.append({
+            .oid = le64(omapTreeNode, key),
+            .xid = le64(omapTreeNode, key + kApfsOmapKeyXidOffset),
+            .physicalBlock = le64(omapTreeNode, value + kApfsOmapValuePaddrOffset),
+            .flags = le32(omapTreeNode, value),
+        });
     }
     return entries;
 }
@@ -7107,7 +7222,12 @@ bool resolveLiveVolOmapTree(QIODevice* image,
         QSet<uint64_t> visited;
         int nodeBudget = kApfsMaxTreeWalkNodes;
         const ApfsLiveOmapWalk walk{
-            &chain->volOmapTreeNodes, &omapOidToPaddr, 16, &visited, &nodeBudget};
+            .nodePaddrs = &chain->volOmapTreeNodes,
+            .oidToPaddr = &omapOidToPaddr,
+            .depthBudget = 16,
+            .visited = &visited,
+            .nodeBudget = &nodeBudget,
+        };
         if (!collectLiveOmapTree(image, geometry, chain->volOmapTree, walk, blockers)) {
             return false;
         }
@@ -7150,17 +7270,25 @@ bool resolveLiveContainerToVolSb(QIODevice* image,
     chain->ctrOmapHdr = containerOmapHdr;
     QByteArray node(geometry.blockSize, '\0');
     if (!readApfsRepairBlock(image, geometry, chain->ctrOmapHdr, &node, blockers) ||
-        !authenticateApfsObject(
-            node, {kApfsObjectTypeObjectMap, 0, 0, "live container omap header"}, blockers)) {
+        !authenticateApfsObject(node,
+                                {
+                                    .type = kApfsObjectTypeObjectMap,
+                                    .subtype = 0,
+                                    .oid = 0,
+                                    .name = "live container omap header",
+                                },
+                                blockers)) {
         return false;
     }
     chain->ctrOmapTree = le64(node, kApfsOmapTreeOidOffset);
     if (!readApfsRepairBlock(image, geometry, chain->ctrOmapTree, &node, blockers) ||
         !authenticateApfsObject(node,
-                                {kApfsObjectTypeBtreePhysical,
-                                 kApfsObjectSubtypeObjectMap,
-                                 0,
-                                 "live container omap tree"},
+                                {
+                                    .type = kApfsObjectTypeBtreePhysical,
+                                    .subtype = kApfsObjectSubtypeObjectMap,
+                                    .oid = 0,
+                                    .name = "live container omap tree",
+                                },
                                 blockers)) {
         return false;
     }
@@ -7197,16 +7325,26 @@ bool resolveLiveVolSbChain(QIODevice* image,
     chain->rootTreeOid = le64(node, kApfsVolumeRootTreeOidOffset);
     chain->extentRef = le64(node, kApfsVolumeExtentRefTreeOidOffset);
     if (!readApfsRepairBlock(image, geometry, chain->volOmapHdr, &node, blockers) ||
-        !authenticateApfsObject(
-            node, {kApfsObjectTypeObjectMap, 0, 0, "live volume omap header"}, blockers)) {
+        !authenticateApfsObject(node,
+                                {
+                                    .type = kApfsObjectTypeObjectMap,
+                                    .subtype = 0,
+                                    .oid = 0,
+                                    .name = "live volume omap header",
+                                },
+                                blockers)) {
         return false;
     }
     chain->volOmapTree = le64(node, kApfsOmapTreeOidOffset);
     if (!readApfsRepairBlock(image, geometry, chain->volOmapTree, &node, blockers) ||
-        !authenticateApfsObject(
-            node,
-            {kApfsObjectTypeBtreePhysical, kApfsObjectSubtypeObjectMap, 0, "live volume omap tree"},
-            blockers)) {
+        !authenticateApfsObject(node,
+                                {
+                                    .type = kApfsObjectTypeBtreePhysical,
+                                    .subtype = kApfsObjectSubtypeObjectMap,
+                                    .oid = 0,
+                                    .name = "live volume omap tree",
+                                },
+                                blockers)) {
         return false;
     }
     return resolveLiveVolOmapTree(image, geometry, node, chain, blockers);
@@ -7379,7 +7517,7 @@ ApfsLiveContainerLayout parseLiveContainerLayout(QIODevice* image, QStringList* 
     if (!readApfsRepairGeometry(image, &blockSize, &blockCount, blockers)) {
         return layout;
     }
-    const ApfsRepairGeometry geometry{blockSize, blockCount};
+    const ApfsRepairGeometry geometry{.blockSize = blockSize, .blockCount = blockCount};
     QByteArray nxsb(blockSize, '\0');
     if (!readApfsRepairBlock(image, geometry, kApfsFormatNxsbBlock, &nxsb, blockers)) {
         return layout;
@@ -7561,9 +7699,19 @@ QHash<uint64_t, uint64_t> parseExtentRefOwners(QIODevice* image,
     QHash<uint64_t, uint64_t> owners;
     QSet<uint64_t> visited;
     int nodeBudget = kApfsMaxTreeWalkNodes;
-    walkExtentRefTree({image, geometry, &owners, nullptr, nullptr, 16, &visited, &nodeBudget},
-                      extentRefBlock,
-                      blockers);
+    walkExtentRefTree(
+        {
+            .image = image,
+            .geometry = geometry,
+            .owners = &owners,
+            .nodes = nullptr,
+            .records = nullptr,
+            .depthBudget = 16,
+            .visited = &visited,
+            .nodeBudget = &nodeBudget,
+        },
+        extentRefBlock,
+        blockers);
     return owners;
 }
 
@@ -7576,9 +7724,19 @@ QVector<uint64_t> collectExtentRefTreeNodes(QIODevice* image,
     QVector<uint64_t> nodes;
     QSet<uint64_t> visited;
     int nodeBudget = kApfsMaxTreeWalkNodes;
-    walkExtentRefTree({image, geometry, nullptr, &nodes, nullptr, 16, &visited, &nodeBudget},
-                      extentRefBlock,
-                      blockers);
+    walkExtentRefTree(
+        {
+            .image = image,
+            .geometry = geometry,
+            .owners = nullptr,
+            .nodes = &nodes,
+            .records = nullptr,
+            .depthBudget = 16,
+            .visited = &visited,
+            .nodeBudget = &nodeBudget,
+        },
+        extentRefBlock,
+        blockers);
     return nodes;
 }
 
@@ -7593,9 +7751,19 @@ QVector<ExtentRefPhysRecord> readLiveExtentRefRecords(QIODevice* image,
     QVector<ExtentRefPhysRecord> records;
     QSet<uint64_t> visited;
     int nodeBudget = kApfsMaxTreeWalkNodes;
-    walkExtentRefTree({image, geometry, nullptr, nullptr, &records, 16, &visited, &nodeBudget},
-                      extentRefBlock,
-                      blockers);
+    walkExtentRefTree(
+        {
+            .image = image,
+            .geometry = geometry,
+            .owners = nullptr,
+            .nodes = nullptr,
+            .records = &records,
+            .depthBudget = 16,
+            .visited = &visited,
+            .nodeBudget = &nodeBudget,
+        },
+        extentRefBlock,
+        blockers);
     return records;
 }
 
@@ -7777,11 +7945,13 @@ ApfsMultiCibLayout computeMultiCibLayout(uint64_t chunkCount) {
     const uint64_t groupSize = 2 + cabSlot + boundaryRotates;
     layout.ipGroupStride = groupSize;
     placeMultiCibIpRegion(&layout,
-                          {.cibCount = cibCount,
-                           .cabCount = cabCount,
-                           .immutableCabCount = immutableCabCount,
-                           .extraBitmaps = extraBitmaps,
-                           .boundaryRotates = boundaryRotates});
+                          {
+                              .cibCount = cibCount,
+                              .cabCount = cabCount,
+                              .immutableCabCount = immutableCabCount,
+                              .extraBitmaps = extraBitmaps,
+                              .boundaryRotates = boundaryRotates,
+                          });
     // Genesis marks the ghost group; the live checkpoint additionally marks the live
     // group (it still holds the ghost group via the IP free queue). The spare group
     // stays free until the first commit rotates into it.
@@ -7835,18 +8005,20 @@ ApfsGeneratedLayout computeGeneratedLayout(uint64_t blockCount) {
                                 kApfsSpacemanBlocksPerChunk;
     const ApfsMultiCibLayout mcib = computeMultiCibLayout(chunkCount);
     const uint64_t ipDelta = generatedIpDelta(chunkCount, mcib.cibCount, mcib.cabCount);
-    return {.chunkBitmap = mcib.liveBitmap,
-            .chunkInfo = mcib.liveCibs.first(),
-            .seedData = kApfsFormatSeedFileDataBlock + ipDelta,
-            .chunk0Blocks = std::min<uint64_t>(blockCount, kApfsSpacemanBlocksPerChunk),
-            .cibCount = mcib.cibCount,
-            .metadataChunks = mcib.metadataChunks,
-            .allocChunk = mcib.metadataChunks > 1 ? mcib.metadataChunks - 1 : 0,
-            .ipBase = mcib.ipBase,
-            .cib0Base = mcib.cib0Base,
-            .ipGroupStride = mcib.ipGroupStride,
-            .boundaryChunk = mcib.boundaryChunk,
-            .cabCount = mcib.cabCount};
+    return {
+        .chunkBitmap = mcib.liveBitmap,
+        .chunkInfo = mcib.liveCibs.first(),
+        .seedData = kApfsFormatSeedFileDataBlock + ipDelta,
+        .chunk0Blocks = std::min<uint64_t>(blockCount, kApfsSpacemanBlocksPerChunk),
+        .cibCount = mcib.cibCount,
+        .metadataChunks = mcib.metadataChunks,
+        .allocChunk = mcib.metadataChunks > 1 ? mcib.metadataChunks - 1 : 0,
+        .ipBase = mcib.ipBase,
+        .cib0Base = mcib.cib0Base,
+        .ipGroupStride = mcib.ipGroupStride,
+        .boundaryChunk = mcib.boundaryChunk,
+        .cabCount = mcib.cabCount,
+    };
 }
 
 // One internal-pool cib/bitmap slot. A single-chunk generated container's IP
@@ -7894,7 +8066,7 @@ struct ApfsIpSlot {
     }
     const uint64_t liveIndex = (liveCib - cib0Base) / stride;
     const uint64_t nextBase = cib0Base + (((liveIndex + 1) % kIpSlotCount) * stride);
-    *out = {nextBase, nextBase + 1};
+    *out = {.cib = nextBase, .bitmap = nextBase + 1};
     return true;
 }
 
@@ -7928,7 +8100,14 @@ struct ApfsIpRotation {
     if (!nextIpSlot(newSlot.cib, layout, &freeSlot, blockers)) {
         return false;
     }
-    *out = {liveCib, liveBitmap, newSlot.cib, newSlot.bitmap, freeSlot.cib, freeSlot.bitmap};
+    *out = {
+        .liveCib = liveCib,
+        .liveBitmap = liveBitmap,
+        .newCib = newSlot.cib,
+        .newBitmap = newSlot.bitmap,
+        .freeCib = freeSlot.cib,
+        .freeBitmap = freeSlot.bitmap,
+    };
     return true;
 }
 
@@ -8043,7 +8222,13 @@ QHash<uint64_t, uint64_t> parseVolOmapEntries(QIODevice* image,
         QVector<uint64_t> nodePaddrs;
         QSet<uint64_t> visited;
         int nodeBudget = kApfsMaxTreeWalkNodes;
-        const ApfsLiveOmapWalk walk{&nodePaddrs, &entries, 16, &visited, &nodeBudget};
+        const ApfsLiveOmapWalk walk{
+            .nodePaddrs = &nodePaddrs,
+            .oidToPaddr = &entries,
+            .depthBudget = 16,
+            .visited = &visited,
+            .nodeBudget = &nodeBudget,
+        };
         collectLiveOmapTree(image, geometry, volOmapTree, walk, blockers);
         return entries;
     }
@@ -8155,7 +8340,13 @@ bool collectOldFsTreeNodePaddrs(QIODevice* image,
         parseVolOmapEntries(image, geometry, chain.volOmapTree, blockers);
     QSet<uint64_t> visited;
     int nodeBudget = kApfsMaxTreeWalkNodes;
-    const ApfsFsTreeCollect collect{&omap, paddrs, 16, &visited, &nodeBudget};
+    const ApfsFsTreeCollect collect{
+        .omap = &omap,
+        .paddrs = paddrs,
+        .depthBudget = 16,
+        .visited = &visited,
+        .nodeBudget = &nodeBudget,
+    };
     return collectFsTreeSubtree(image, geometry, chain.rootTree, collect, blockers);
 }
 
@@ -8196,7 +8387,7 @@ QString fileExtentRangeError(const ApfsRepairGeometry& geometry,
             .arg(paddr)
             .arg(blockCount);
     }
-    return QString();
+    return {};
 }
 
 QVector<ApfsDataExtent> recoverFileDataExtents(QIODevice* image,
@@ -8249,7 +8440,11 @@ QVector<ApfsDataExtent> recoverFileDataExtents(QIODevice* image,
                 blockers->append(err);
                 return {};
             }
-            extents.append({logicalBytes / kSupportedApfsBlockSizeBytes, paddr, blockCount});
+            extents.append({
+                .logicalBlock = logicalBytes / kSupportedApfsBlockSizeBytes,
+                .paddr = paddr,
+                .blockCount = blockCount,
+            });
         }
     }
     std::ranges::sort(extents, [](const ApfsDataExtent& a, const ApfsDataExtent& b) {
@@ -8322,7 +8517,11 @@ void recoverLeafXattr(const QByteArray& node,
         name.chop(1);
     }
     const uint16_t xdataLen = le16(node, valuePos + kUint16Size);
-    out->append({name, le16(node, valuePos), node.mid(valuePos + (2 * kUint16Size), xdataLen)});
+    out->append({
+        .name = name,
+        .flags = le16(node, valuePos),
+        .xdata = node.mid(valuePos + (2 * kUint16Size), xdataLen),
+    });
 }
 
 // Read a real Apple inode's identity metadata (owner/group/mode/bsd_flags + the four
@@ -8526,11 +8725,13 @@ bool buildPreservedFsTreeNodes(const ApfsLiveTreeSource& source,
 // then apfs_dstream: size @8, alloced_size @16), as a streamXattrs entry whose extents
 // preserveFileExtentsAndState recovers.
 ApfsDataStreamXattr recoveredStreamXattr(const ApfsRecoveredXattr& x) {
-    return {.name = x.name,
-            .objId = le64(x.xdata, 0),
-            .size = le64(x.xdata, kApfsXattrDstreamSizeOffset),
-            .allocedSize = le64(x.xdata, kApfsXattrDstreamAllocedOffset),
-            .extents = {}};
+    return {
+        .name = x.name,
+        .objId = le64(x.xdata, 0),
+        .size = le64(x.xdata, kApfsXattrDstreamSizeOffset),
+        .allocedSize = le64(x.xdata, kApfsXattrDstreamAllocedOffset),
+        .extents = {},
+    };
 }
 
 // Carry a preserved com.apple.decmpfs attribute: an EMBEDDED value holds the 16-byte header
@@ -8836,7 +9037,8 @@ void mergeLeafFileExtentRecords(const QByteArray& node,
             it->refcnt += 1;
             it->owner = std::min(it->owner, owner);
         } else {
-            byPaddr->insert(paddr, {paddr, len, owner, 1});
+            byPaddr->insert(paddr,
+                            {.paddr = paddr, .blockCount = len, .owner = owner, .refcnt = 1});
         }
     }
 }
@@ -8934,7 +9136,13 @@ void appendKeptExtent(
         kept->last().owner == owner && kept->last().refcnt == refcnt) {
         kept->last().blockCount += (b - a);
     } else {
-        kept->append({a, b - a, owner, refcnt, kApfsExtentKindNew});
+        kept->append({
+            .paddr = a,
+            .blockCount = b - a,
+            .owner = owner,
+            .refcnt = refcnt,
+            .kind = kApfsExtentKindNew,
+        });
     }
 }
 
@@ -9059,11 +9267,13 @@ std::optional<ApfsSnapshotMergeResult> mergeSnapshotExtentTrees(
         } else if (cell.newSum > 0) {
             appendFreedExtent(&out.freedCandidates, a, b);
         } else if (cell.deltaSum != 0) {
-            out.records.append({a,
-                                b - a,
-                                kApfsPhysExtUndefinedOwner,
-                                static_cast<uint32_t>(static_cast<int32_t>(cell.deltaSum)),
-                                kApfsExtentKindUpdate});
+            out.records.append({
+                .paddr = a,
+                .blockCount = b - a,
+                .owner = kApfsPhysExtUndefinedOwner,
+                .refcnt = static_cast<uint32_t>(static_cast<int32_t>(cell.deltaSum)),
+                .kind = kApfsExtentKindUpdate,
+            });
         }
     }
     return out;
@@ -9273,12 +9483,15 @@ bool cowExtentRefTree(const ApfsCowFileInsert& cow, QStringList* blockers) {
     const bool useRecords = cow.extentRefUseRecordsOverride ||
                             !cow.extentRefRecordsOverride.isEmpty();
     const QVector<QByteArray> nodes =
-        useRecords ? buildExtentRefTreeNodesFromRecords({cow.geometry.blockSize, cow.newXid, run},
-                                                        cow.extentRefRecordsOverride,
-                                                        blockers)
-                   : buildExtentRefTreeNodes({cow.geometry.blockSize, cow.newXid, run},
-                                             cow.files,
-                                             blockers);
+        useRecords
+            ? buildExtentRefTreeNodesFromRecords(
+                  {.blockSize = cow.geometry.blockSize, .xid = cow.newXid, .nodeBlocks = run},
+                  cow.extentRefRecordsOverride,
+                  blockers)
+            : buildExtentRefTreeNodes(
+                  {.blockSize = cow.geometry.blockSize, .xid = cow.newXid, .nodeBlocks = run},
+                  cow.files,
+                  blockers);
     if (nodes.isEmpty()) {
         return false;  // reserved run too small for the record set (blocker already appended)
     }
@@ -9304,7 +9517,8 @@ bool writeCowFsTreeNodes(const ApfsCowFileInsert& cow,
         if (!stampAndWriteApfsBlock(cow.image, cow.geometry, paddr, &node, blockers)) {
             return false;
         }
-        mappings->append({cow.fsNodes.at(index).oid, cow.newXid, paddr});
+        mappings->append(
+            {.oid = cow.fsNodes.at(index).oid, .xid = cow.newXid, .physicalBlock = paddr});
     }
     return true;
 }
@@ -10162,7 +10376,7 @@ QVector<ApfsFreeQueueEntry> parseFreeQueueEntries(QIODevice* image,
                     .arg(geometry.blockCount));
             return {};
         }
-        entries.append({entryXid, entryPaddr, length});
+        entries.append({.xid = entryXid, .paddr = entryPaddr, .length = length});
     }
     if (!freeQueueExpansionWithinBudget(entries, paddr, blockers)) {
         return {};
@@ -10254,7 +10468,7 @@ QVector<ApfsFreeQueueEntry> coalesceFreedRuns(QVector<uint64_t> blocks, uint64_t
         if (!runs.isEmpty() && runs.last().paddr + runs.last().length == block) {
             runs.last().length += 1;
         } else if (runs.isEmpty() || runs.last().paddr != block) {
-            runs.append({xid, block, 1});
+            runs.append({.xid = xid, .paddr = block, .length = 1});
         }
     }
     return runs;
@@ -10636,8 +10850,10 @@ bool buildChainedFileList(const ApfsChainedListInput& in,
     const uint64_t newFileId = in.request.explicitFileId != 0
                                    ? in.request.explicitFileId
                                    : le64(volSb, kApfsVolumeNextObjectIdOffset);
-    if (!recoverPreservedFiles(
-            {in.image, in.geometry, in.chain}, in.request.existingFiles, files, blockers)) {
+    if (!recoverPreservedFiles({.image = in.image, .geometry = in.geometry, .chain = in.chain},
+                               in.request.existingFiles,
+                               files,
+                               blockers)) {
         return false;
     }
     // A hard link adds a new name for an existing inode. Two sibling ids come from the id pool:
@@ -10673,16 +10889,18 @@ bool buildChainedFileList(const ApfsChainedListInput& in,
             // that size: the clone allocates no data blocks, so materializing an on-disk (attacker/
             // corruption-controlled) size in RAM only risked a larger-than-RAM allocation that
             // aborts the commit.
-            {.fileName = in.request.fileName.trimmed(),
-             .parentDirectoryName = {},
-             .data = QByteArray(),
-             .parentDirectoryId = in.request.newFileParentId,
-             .fileId = newFileId,
-             .privateId = newFileId,
-             .dataExtents = sourceExtents,
-             .xattrs = in.request.xattrs,
-             .extraInodeFlags = kApfsInodeFlagWasCloned | kApfsInodeFlagWasEverCloned,
-             .logicalSizeOverride = in.request.cloneLogicalSize});
+            {
+                .fileName = in.request.fileName.trimmed(),
+                .parentDirectoryName = {},
+                .data = QByteArray(),
+                .parentDirectoryId = in.request.newFileParentId,
+                .fileId = newFileId,
+                .privateId = newFileId,
+                .dataExtents = sourceExtents,
+                .xattrs = in.request.xattrs,
+                .extraInodeFlags = kApfsInodeFlagWasCloned | kApfsInodeFlagWasEverCloned,
+                .logicalSizeOverride = in.request.cloneLogicalSize,
+            });
         return true;
     }
     appendInsertedFile(in, newFileId, files);
@@ -10944,7 +11162,7 @@ bool applyZlibCompression(const QByteArray& data,
 bool applyRequestedCompression(const ApfsFileInsertBuildInputs& in,
                                ApfsFileInsertRequest* request,
                                QStringList* blockers) {
-    const uint64_t size = static_cast<uint64_t>(in.fileData.size());
+    const auto size = static_cast<uint64_t>(in.fileData.size());
     if (in.compressLzbitmap) {
         return stampResourceForkRequest(request,
                                         apfsBuildLzbitmapResourceFork(in.fileData),
@@ -11017,8 +11235,8 @@ struct ApfsFsCommitContext {
     // the generated three-slot model. foreignOverflow is the narrower boundary-allocation tier.
     bool foreignIp{false};
     bool foreignOverflow{false};
-    uint64_t liveIpBitmapBlock{
-        0};                    // absolute block of the live IP-bitmap (ring live slot, block 0)
+    // absolute block of the live IP-bitmap (ring live slot, block 0)
+    uint64_t live_ip_bitmap_block{0};
     uint64_t ipBmBase{0};      // sm_ip_bm_base (ring first block)
     uint64_t ipBlockCount{0};  // sm_ip_block_count (IP-relative bit range)
     QVector<ApfsFreeQueueEntry> liveIpFqEntries;
@@ -11074,8 +11292,14 @@ bool loadLiveCibBlock(ApfsFsCommitContext* ctx,
         ctx->liveCab0 = addr0;
         QByteArray cab(ctx->geometry.blockSize, '\0');
         if (!readApfsRepairBlock(ctx->image, ctx->geometry, addr0, &cab, blockers) ||
-            !authenticateApfsObject(
-                cab, {kApfsObjectTypeCibAddrBlock, 0, addr0, "live cib-address block"}, blockers)) {
+            !authenticateApfsObject(cab,
+                                    {
+                                        .type = kApfsObjectTypeCibAddrBlock,
+                                        .subtype = 0,
+                                        .oid = addr0,
+                                        .name = "live cib-address block",
+                                    },
+                                    blockers)) {
             return false;
         }
         ctx->liveCib = le64(cab, kApfsCibAddrEntriesOffset);
@@ -11084,10 +11308,14 @@ bool loadLiveCibBlock(ApfsFsCommitContext* ctx,
     }
     if (ctx->liveCib == 0 ||
         !readApfsRepairBlock(ctx->image, ctx->geometry, ctx->liveCib, cib, blockers) ||
-        !authenticateApfsObject(
-            *cib,
-            {kApfsObjectTypeChunkInfoBlock, 0, ctx->liveCib, "live chunk-info block"},
-            blockers)) {
+        !authenticateApfsObject(*cib,
+                                {
+                                    .type = kApfsObjectTypeChunkInfoBlock,
+                                    .subtype = 0,
+                                    .oid = ctx->liveCib,
+                                    .name = "live chunk-info block",
+                                },
+                                blockers)) {
         return false;
     }
     return true;
@@ -11317,7 +11545,7 @@ bool adoptForeignIpGeometry(ApfsFsCommitContext* ctx, const QByteArray& sm, QStr
     ctx->foreignIp = true;
     ctx->ipBmBase = le64(sm, kApfsSpacemanIpBmBaseOffset);
     ctx->ipBlockCount = ipBlockCount;
-    ctx->liveIpBitmapBlock = ctx->ipBmBase + liveSlot0;
+    ctx->live_ip_bitmap_block = ctx->ipBmBase + liveSlot0;
     ctx->layout.ipBase = le64(sm, kApfsSpacemanIpBaseOffset);
     const uint64_t ipFqRoot = findEphemeralPaddrByOid(
         ctx->image, ctx->geometry, ctx->live, ctx->chain.ipFqTreeOid, blockers);
@@ -11420,7 +11648,7 @@ bool loadFsCommitContext(QIODevice* image, ApfsFsCommitContext* ctx, QStringList
         return false;
     }
     ctx->image = image;
-    ctx->geometry = {blockSize, blockCount};
+    ctx->geometry = {.blockSize = blockSize, .blockCount = blockCount};
     ctx->nxsb = QByteArray(blockSize, '\0');
     if (!readApfsRepairBlock(image, ctx->geometry, kApfsFormatNxsbBlock, &ctx->nxsb, blockers)) {
         return false;
@@ -11548,15 +11776,19 @@ bool appendForeignCabCibs(const ApfsFsCommitContext& ctx,
     QByteArray cab(ctx.geometry.blockSize, '\0');
     if (cabAddress == 0 ||
         !readApfsRepairBlock(ctx.image, ctx.geometry, cabAddress, &cab, blockers) ||
-        !authenticateApfsObject(
-            cab,
-            {kApfsObjectTypeCibAddrBlock, 0, cabAddress, "live cib-address block"},
-            blockers)) {
+        !authenticateApfsObject(cab,
+                                {
+                                    .type = kApfsObjectTypeCibAddrBlock,
+                                    .subtype = 0,
+                                    .oid = cabAddress,
+                                    .name = "live cib-address block",
+                                },
+                                blockers)) {
         return false;
     }
     const uint32_t count = le32(cab, kApfsCibAddrCibCountOffset);
-    const uint32_t capacity = static_cast<uint32_t>((cab.size() - kApfsCibAddrEntriesOffset) /
-                                                    static_cast<qsizetype>(sizeof(uint64_t)));
+    const auto capacity = static_cast<uint32_t>((cab.size() - kApfsCibAddrEntriesOffset) /
+                                                static_cast<qsizetype>(sizeof(uint64_t)));
     if (count > capacity) {
         blockers->append(QStringLiteral(
             "APFS foreign internal-pool commit: CAB declares too many CIB addresses"));
@@ -11598,15 +11830,19 @@ QSet<uint64_t> foreignLiveChunkBitmapBlocks(const ApfsFsCommitContext& ctx,
     for (uint64_t cibAddress : cibs) {
         QByteArray cib(ctx.geometry.blockSize, '\0');
         if (!readApfsRepairBlock(ctx.image, ctx.geometry, cibAddress, &cib, blockers) ||
-            !authenticateApfsObject(
-                cib,
-                {kApfsObjectTypeChunkInfoBlock, 0, cibAddress, "live chunk-info block"},
-                blockers)) {
+            !authenticateApfsObject(cib,
+                                    {
+                                        .type = kApfsObjectTypeChunkInfoBlock,
+                                        .subtype = 0,
+                                        .oid = cibAddress,
+                                        .name = "live chunk-info block",
+                                    },
+                                    blockers)) {
             return {};
         }
         const uint32_t count = le32(cib, kApfsChunkInfoCountOffset);
-        const uint32_t capacity = static_cast<uint32_t>((cib.size() - kApfsChunkInfoEntriesOffset) /
-                                                        kApfsChunkInfoEntryStride);
+        const auto capacity = static_cast<uint32_t>((cib.size() - kApfsChunkInfoEntriesOffset) /
+                                                    kApfsChunkInfoEntryStride);
         if (count > capacity) {
             blockers->append(QStringLiteral(
                 "APFS foreign internal-pool commit: CIB declares too many chunk entries"));
@@ -11640,7 +11876,8 @@ QSet<uint64_t> foreignLiveIpMetadataBlocks(const ApfsFsCommitContext& ctx, QStri
 
 bool foreignIpMetadataIsConsistent(const ApfsFsCommitContext& ctx, QStringList* blockers) {
     QByteArray bitmap(ctx.geometry.blockSize, '\0');
-    if (!readApfsRepairBlock(ctx.image, ctx.geometry, ctx.liveIpBitmapBlock, &bitmap, blockers)) {
+    if (!readApfsRepairBlock(
+            ctx.image, ctx.geometry, ctx.live_ip_bitmap_block, &bitmap, blockers)) {
         return false;
     }
     const QSet<uint64_t> live = foreignLiveIpMetadataBlocks(ctx, blockers);
@@ -11696,7 +11933,7 @@ QSet<uint64_t> reclaimableForeignIpBlocks(const ApfsFsCommitContext& ctx, QStrin
 enum class ForeignIpCandidate {
     Unavailable,
     Available,
-    Invalid
+    Invalid,
 };
 
 ForeignIpCandidate classifyForeignIpCandidate(uint64_t absolute,
@@ -11729,7 +11966,8 @@ bool allocateForeignIpBlocks(const ApfsFsCommitContext& ctx,
                              QVector<uint64_t>* outAbs,
                              QStringList* blockers) {
     QByteArray ipBitmap(ctx.geometry.blockSize, '\0');
-    if (!readApfsRepairBlock(ctx.image, ctx.geometry, ctx.liveIpBitmapBlock, &ipBitmap, blockers)) {
+    if (!readApfsRepairBlock(
+            ctx.image, ctx.geometry, ctx.live_ip_bitmap_block, &ipBitmap, blockers)) {
         return false;
     }
     // F37: a mandatory exclusion set INDEPENDENT of the on-disk bitmap. A clear bit that aliases a
@@ -11790,11 +12028,14 @@ bool allocateOverflowCommitBlocks(const ApfsFsCommitContext& ctx,
         return false;
     }
     QVector<uint64_t> free;
-    findFreeBlocksInBitmapContent(
-        *allocBitmap,
-        {chunkBase, ctx.layout.seedData, chunkBase + kApfsSpacemanBlocksPerChunk},
-        need,
-        &free);
+    findFreeBlocksInBitmapContent(*allocBitmap,
+                                  {
+                                      .chunkBase = chunkBase,
+                                      .startBlock = ctx.layout.seedData,
+                                      .maxBlock = chunkBase + kApfsSpacemanBlocksPerChunk,
+                                  },
+                                  need,
+                                  &free);
     if (free.size() < need) {
         blockers->append(QStringLiteral(
             "APFS in-place commit: not enough free space in the overflow boundary chunk"));
@@ -11901,9 +12142,11 @@ void spillDataIntoChunks(const ApfsFsCommitContext& ctx,
         const int remaining = need - static_cast<int>(newBlocks->size());
         QVector<uint64_t> chunkFree;
         findFreeBlocksInBitmapContent(*chunkBitmap,
-                                      {c * ctx.layout.chunk0Blocks,
-                                       c * ctx.layout.chunk0Blocks,
-                                       (c + 1) * ctx.layout.chunk0Blocks},
+                                      {
+                                          .chunkBase = c * ctx.layout.chunk0Blocks,
+                                          .startBlock = c * ctx.layout.chunk0Blocks,
+                                          .maxBlock = (c + 1) * ctx.layout.chunk0Blocks,
+                                      },
                                       remaining,
                                       &chunkFree);
         *newBlocks += chunkFree;
@@ -11965,7 +12208,10 @@ bool allocateFsCommitBlocks(const ApfsFsCommitContext& ctx,
     }
     QVector<uint64_t> chunk0Free;
     findFreeBlocksInBitmapContent(
-        chunk0Bitmap, {0, ctx.layout.seedData, ctx.layout.chunk0Blocks}, need, &chunk0Free);
+        chunk0Bitmap,
+        {.chunkBase = 0, .startBlock = ctx.layout.seedData, .maxBlock = ctx.layout.chunk0Blocks},
+        need,
+        &chunk0Free);
     if (chunk0Free.size() >= need) {
         *newBlocks = chunk0Free.mid(0, need);
         return true;
@@ -12222,11 +12468,13 @@ ApfsDivergeDeleteExtentPlan planDivergeDeleteExtents(
         // A phys-0 hole extent lives in the fs-tree only -- no extent-ref record exists for it,
         // so a -1 delta keyed at paddr 0 would corrupt the extent-ref tree.
         if (e.paddr != 0 && !droppedPaddrs.contains(e.paddr)) {
-            plan.liveRecords.append({.paddr = e.paddr,
-                                     .blockCount = e.blockCount,
-                                     .owner = kApfsPhysExtUndefinedOwner,
-                                     .refcnt = kApfsPhysExtRefcntMinusOne,
-                                     .kind = kApfsExtentKindUpdate});
+            plan.liveRecords.append({
+                .paddr = e.paddr,
+                .blockCount = e.blockCount,
+                .owner = kApfsPhysExtUndefinedOwner,
+                .refcnt = kApfsPhysExtRefcntMinusOne,
+                .kind = kApfsExtentKindUpdate,
+            });
         }
     }
     plan.liveRecords = coalesceExtentRefDeltas(plan.liveRecords);
@@ -12254,11 +12502,13 @@ QVector<ExtentRefPhysRecord> planDivergeCloneExtents(const QVector<ExtentRefPhys
             }
         }
         if (!bumped) {
-            out.append({.paddr = e.paddr,
-                        .blockCount = e.blockCount,
-                        .owner = kApfsPhysExtUndefinedOwner,
-                        .refcnt = 1,
-                        .kind = kApfsExtentKindUpdate});
+            out.append({
+                .paddr = e.paddr,
+                .blockCount = e.blockCount,
+                .owner = kApfsPhysExtUndefinedOwner,
+                .refcnt = 1,
+                .kind = kApfsExtentKindUpdate,
+            });
         }
     }
     return coalesceExtentRefDeltas(out);
@@ -12374,31 +12624,33 @@ bool writeFinalizeCowChain(const ApfsFsCommitFinalize& f,
                            QStringList* blockers) {
     const qsizetype volMappings = finalizeVolMappingCount(f);
     return writeFileInsertCowChain(
-        {.image = f.ctx.image,
-         .geometry = f.ctx.geometry,
-         .newXid = f.newXid,
-         .live = f.ctx.chain,
-         .fsNodes = f.fsNodes,
-         .newBlocks = f.newBlocks.mid(0,
-                                      static_cast<qsizetype>(
-                                          omapChainLayout(static_cast<uint64_t>(nodeCount),
-                                                          volMappings,
-                                                          f.ctx.geometry.blockSize)
-                                              .tail)),
-         .files = f.files,
-         .allocBlockDelta = netConsumed,
-         .extentRefNew = f.extentRefNew,
-         .extentRefBlocks = f.extentRefBlocks,
-         .fileCountDelta = f.fileCountDelta,
-         .directoryCountDelta = f.directoryCountDelta,
-         .symlinkCountDelta = f.symlinkCountDelta,
-         .otherObjectCountDelta = f.otherObjectCountDelta,
-         .nextObjIdDelta = f.nextObjIdDelta,
-         .retainedOmapMappings = f.diverge.retainedMappings,
-         .extentRefRecordsOverride = f.diverge.liveExtentRefRecords,
-         .extentRefUseRecordsOverride = f.diverge.active,
-         .volMappingCount = volMappings,
-         .newVolumeName = f.newVolumeName},
+        {
+            .image = f.ctx.image,
+            .geometry = f.ctx.geometry,
+            .newXid = f.newXid,
+            .live = f.ctx.chain,
+            .fsNodes = f.fsNodes,
+            .newBlocks = f.newBlocks.mid(0,
+                                         static_cast<qsizetype>(
+                                             omapChainLayout(static_cast<uint64_t>(nodeCount),
+                                                             volMappings,
+                                                             f.ctx.geometry.blockSize)
+                                                 .tail)),
+            .files = f.files,
+            .allocBlockDelta = netConsumed,
+            .extentRefNew = f.extentRefNew,
+            .extentRefBlocks = f.extentRefBlocks,
+            .fileCountDelta = f.fileCountDelta,
+            .directoryCountDelta = f.directoryCountDelta,
+            .symlinkCountDelta = f.symlinkCountDelta,
+            .otherObjectCountDelta = f.otherObjectCountDelta,
+            .nextObjIdDelta = f.nextObjIdDelta,
+            .retainedOmapMappings = f.diverge.retainedMappings,
+            .extentRefRecordsOverride = f.diverge.liveExtentRefRecords,
+            .extentRefUseRecordsOverride = f.diverge.active,
+            .volMappingCount = volMappings,
+            .newVolumeName = f.newVolumeName,
+        },
         blockers);
 }
 
@@ -12511,7 +12763,7 @@ ApfsFinalizeFreeQueue advanceFinalizeMainFreeQueue(const ApfsFsCommitFinalize& f
     // Byte-identical on generated volumes.
     const ApfsMainFqAdvance mainFq =
         advanceForeignAwareMainFq(f.ctx, liveMainFq, freed, f.newXid, blockers);
-    return {mainFq, static_cast<int64_t>(freed.size())};
+    return {.mainFq = mainFq, .freedCount = static_cast<int64_t>(freed.size())};
 }
 
 // CAB tier: re-emit cab 0 into its group slot (offset 2) pointing at the freshly
@@ -12526,13 +12778,16 @@ bool finalizeRotateCab0(const ApfsFsCommitFinalize& f,
         // Foreign pools carry the cab 0 copy's real allocated slot in the rotation;
         // the generated CAB tier keeps its fixed group-slot convention (offset 2).
         const uint64_t newCab0 = rotation.newCab0 != 0 ? rotation.newCab0 : rotation.newCib + 2;
-        if (!writeRotatedCab0({.image = f.ctx.image,
-                               .geometry = f.ctx.geometry,
-                               .liveCab0 = f.ctx.liveCab0,
-                               .newCab0 = newCab0,
-                               .newCib0 = rotation.newCib,
-                               .newXid = f.newXid},
-                              blockers)) {
+        if (!writeRotatedCab0(
+                {
+                    .image = f.ctx.image,
+                    .geometry = f.ctx.geometry,
+                    .liveCab0 = f.ctx.liveCab0,
+                    .newCab0 = newCab0,
+                    .newCib0 = rotation.newCib,
+                    .newXid = f.newXid,
+                },
+                blockers)) {
             return false;
         }
         *newAddr0 = newCab0;
@@ -13158,7 +13413,7 @@ bool buildForeignIpUsedSet(const ApfsFsCommitFinalize& f,
                            QStringList* blockers) {
     QByteArray ipBitmap(f.ctx.geometry.blockSize, '\0');
     if (!readApfsRepairBlock(
-            f.ctx.image, f.ctx.geometry, f.ctx.liveIpBitmapBlock, &ipBitmap, blockers)) {
+            f.ctx.image, f.ctx.geometry, f.ctx.live_ip_bitmap_block, &ipBitmap, blockers)) {
         return false;
     }
     const QVector<uint64_t> newlyFreed = foreignFreedIpBlocks(f, in, blockers);
@@ -13169,9 +13424,12 @@ bool buildForeignIpUsedSet(const ApfsFsCommitFinalize& f,
     }
     *queue = advanced.entries;
     return applyForeignIpUsedSetChanges(f.ctx,
-                                        {foreignLiveIpUsedSet(ipBitmap, f.ctx.ipBlockCount),
-                                         advanced.reclaimed,
-                                         foreignMarkedIpBlocks(f, in)},
+                                        {
+                                            .liveUsed = foreignLiveIpUsedSet(ipBitmap,
+                                                                             f.ctx.ipBlockCount),
+                                            .freed = advanced.reclaimed,
+                                            .marked = foreignMarkedIpBlocks(f, in),
+                                        },
                                         out,
                                         blockers);
 }
@@ -13341,7 +13599,7 @@ bool clearReclaimedBits(const ApfsForeignReclaimChunk& ch,
     for (uint64_t block : ch.blocks) {
         const uint64_t bit = block - chunkBase;
         const qsizetype byteIdx = static_cast<qsizetype>(bit / 8);
-        const unsigned char mask = static_cast<unsigned char>(1U << (bit % 8));
+        const auto mask = static_cast<unsigned char>(1U << (bit % 8));
         if (byteIdx < 0 || byteIdx >= bitmap->size() ||
             ((static_cast<unsigned char>(bitmap->at(byteIdx)) & mask) == 0)) {
             blockers->append(QStringLiteral(
@@ -13486,19 +13744,22 @@ bool finalizeApplyBitmaps(const ApfsFsCommitFinalize& f,
     const int64_t boundaryFreeDelta = freeDelta - static_cast<int64_t>(reclaim.totalFarReclaimed);
     const QVector<uint64_t>& boundaryFreed = f.ctx.foreignOverflow ? reclaim.boundaryReclaimed
                                                                    : in.fq.mainFq.reclaimed;
-    if (!applyFileInsertAllocation({.image = f.ctx.image,
-                                    .geometry = f.ctx.geometry,
-                                    .layout = f.ctx.layout,
-                                    .rotation = in.rotation,
-                                    .freed = boundaryFreed,
-                                    .allocated = f.newBlocks,
-                                    .cibFreeDelta = boundaryFreeDelta,
-                                    .newXid = f.newXid,
-                                    .chunk1BitmapBlock = f.chunk1BitmapBlock,
-                                    .spilledSlots = in.plan.chunkSlots,
-                                    .cibRepoints = in.plan.cibRepoints,
-                                    .liveCibAddrs = f.ctx.liveCibAddrs},
-                                   blockers)) {
+    if (!applyFileInsertAllocation(
+            {
+                .image = f.ctx.image,
+                .geometry = f.ctx.geometry,
+                .layout = f.ctx.layout,
+                .rotation = in.rotation,
+                .freed = boundaryFreed,
+                .allocated = f.newBlocks,
+                .cibFreeDelta = boundaryFreeDelta,
+                .newXid = f.newXid,
+                .chunk1BitmapBlock = f.chunk1BitmapBlock,
+                .spilledSlots = in.plan.chunkSlots,
+                .cibRepoints = in.plan.cibRepoints,
+                .liveCibAddrs = f.ctx.liveCibAddrs,
+            },
+            blockers)) {
         return false;
     }
     return !f.ctx.foreignOverflow || applyForeignReclaim(f, reclaim, blockers);
@@ -13551,26 +13812,29 @@ bool finalizeApplyBitmapsAndAdvance(const ApfsFsCommitFinalize& f,
         return false;
     }
     const QVector<QPair<uint64_t, uint64_t>> cibArrayRepoints = finalizeCibArrayRepoints(f, in);
-    return advanceCheckpoint({.image = f.ctx.image,
-                              .geometry = f.ctx.geometry,
-                              .nxsb = f.ctx.nxsb,
-                              .live = f.ctx.live,
-                              .newContainerOmap = p.containerOmapBlock,
-                              .spacemanFreeDelta = p.freeDelta,
-                              .nextOidAdvance = p.nextOidAdvance,
-                              .newCibAddr = newAddr0,
-                              .cibCount = f.ctx.layout.cibCount,
-                              .ipSlotStride = f.ctx.layout.ipGroupStride,
-                              .ipBitmapUsage = ip.ipBitmapUsage,
-                              .freedCibSlot = ip.freedCibSlot,
-                              .prevFreedCibSlot = ip.prevFreedCibSlot,
-                              .extraFreedIpBlocks = ip.extraFreedIpBlocks,
-                              .mainFqEntries = in.fq.mainFq.entries,
-                              .ipUsedSet = ip.ipUsedSet,
-                              .cibArrayRepoints = cibArrayRepoints,
-                              .explicitIpFqEntries = ip.ipFqEntries},
-                             result,
-                             blockers);
+    return advanceCheckpoint(
+        {
+            .image = f.ctx.image,
+            .geometry = f.ctx.geometry,
+            .nxsb = f.ctx.nxsb,
+            .live = f.ctx.live,
+            .newContainerOmap = p.containerOmapBlock,
+            .spacemanFreeDelta = p.freeDelta,
+            .nextOidAdvance = p.nextOidAdvance,
+            .newCibAddr = newAddr0,
+            .cibCount = f.ctx.layout.cibCount,
+            .ipSlotStride = f.ctx.layout.ipGroupStride,
+            .ipBitmapUsage = ip.ipBitmapUsage,
+            .freedCibSlot = ip.freedCibSlot,
+            .prevFreedCibSlot = ip.prevFreedCibSlot,
+            .extraFreedIpBlocks = ip.extraFreedIpBlocks,
+            .mainFqEntries = in.fq.mainFq.entries,
+            .ipUsedSet = ip.ipUsedSet,
+            .cibArrayRepoints = cibArrayRepoints,
+            .explicitIpFqEntries = ip.ipFqEntries,
+        },
+        result,
+        blockers);
 }
 
 bool finalizeApplyAndAdvance(const ApfsFsCommitFinalize& f,
@@ -13590,12 +13854,16 @@ bool finalizeApplyAndAdvance(const ApfsFsCommitFinalize& f,
                                                               finalizeVolMappingCount(f),
                                                               f.ctx.geometry.blockSize)
                                                   .ctrOmapHdr));
-    return finalizeApplyBitmapsAndAdvance(
-        f,
-        in,
-        {freeDelta, containerOmapBlock, static_cast<uint64_t>(nodeCount - 1)},
-        result,
-        blockers);
+    return finalizeApplyBitmapsAndAdvance(f,
+                                          in,
+                                          {
+                                              .freeDelta = freeDelta,
+                                              .containerOmapBlock = containerOmapBlock,
+                                              .nextOidAdvance =
+                                                  static_cast<uint64_t>(nodeCount - 1),
+                                          },
+                                          result,
+                                          blockers);
 }
 
 // The crash-safe cib/bitmap rotation for this commit: real free IP blocks on a foreign overflow
@@ -13667,7 +13935,8 @@ bool finalizeFsCommit(const ApfsFsCommitFinalize& f,
         !buildForeignReclaimPlan(f, rotation, fq.mainFq.reclaimed, &reclaim, blockers)) {
         return false;
     }
-    return finalizeApplyAndAdvance(f, {rotation, plan, fq, reclaim}, result, blockers);
+    return finalizeApplyAndAdvance(
+        f, {.rotation = rotation, .plan = plan, .fq = fq, .reclaim = reclaim}, result, blockers);
 }
 
 // Pass 1 of an insert: build the merged file list with a placeholder data-start
@@ -13692,7 +13961,16 @@ bool sizeInsertFsTree(const ApfsFsCommitContext& ctx,
     QVector<ApfsRootFilePayload> files;
     QVector<ApfsFsTreeNode> probe;
     if (!buildChainedFileList(
-            {ctx.image, ctx.geometry, ctx.chain, request, 0, {}}, &files, blockers) ||
+            {
+                .image = ctx.image,
+                .geometry = ctx.geometry,
+                .chain = ctx.chain,
+                .request = request,
+                .newDataStart = 0,
+                .newDataExtents = {},
+            },
+            &files,
+            blockers) ||
         !buildPreservedFsTreeNodes(ctx, files, request.directories, &probe, blockers)) {
         return false;
     }
@@ -13759,14 +14037,17 @@ bool buildInsertFsNodes(const ApfsFsCommitContext& ctx,
                         const QVector<uint64_t>& dataBlockList,
                         ApfsInsertFsNodes* out,
                         QStringList* blockers) {
-    return buildChainedFileList({ctx.image,
-                                 ctx.geometry,
-                                 ctx.chain,
-                                 request,
-                                 dataBlockList.value(0),
-                                 groupContiguousRuns(dataBlockList)},
-                                &out->files,
-                                blockers) &&
+    return buildChainedFileList(
+               {
+                   .image = ctx.image,
+                   .geometry = ctx.geometry,
+                   .chain = ctx.chain,
+                   .request = request,
+                   .newDataStart = dataBlockList.value(0),
+                   .newDataExtents = groupContiguousRuns(dataBlockList),
+               },
+               &out->files,
+               blockers) &&
            writeApfsFileDataBlocks(
                ctx.image, ctx.geometry, dataBlockList, request.payloadSource(), blockers) &&
            buildPreservedFsTreeNodes(ctx, out->files, request.directories, &out->nodes, blockers);
@@ -13832,7 +14113,12 @@ bool reserveInsertLayout(const ApfsFsCommitContext& ctx,
             ? static_cast<int>(extentRefTreeBlockCount(in.extentRefRecords, ctx.geometry.blockSize))
             : 0;
     if (!allocateFsCommitBlocks(ctx,
-                                {in.nodeCount, extentRefSlots, in.dataBlocks, in.volMappingCount},
+                                {
+                                    .fsNodeCount = in.nodeCount,
+                                    .extentRefSlots = extentRefSlots,
+                                    .dataBlocks = in.dataBlocks,
+                                    .volMappingCount = in.volMappingCount,
+                                },
                                 &out->newBlocks,
                                 &out->chunk1BitmapBlock,
                                 blockers)) {
@@ -13891,14 +14177,17 @@ bool commitInPlaceFileInsert(QIODevice* image,
         return false;
     }
     ApfsInsertLayout layout;
-    if (!reserveInsertLayout(ctx,
-                             {.nodeCount = sizing.nodeCount,
-                              .volMappingCount = sizing.nodeCount + diverge.retainedMappings.size(),
-                              .extentRefRecords = sizing.extentRefRecords,
-                              .dataBlocks = dataBlocks,
-                              .cowExtentRef = dataBlocks > 0 || request.cloneSourcePrivateId != 0},
-                             &layout,
-                             blockers)) {
+    if (!reserveInsertLayout(
+            ctx,
+            {
+                .nodeCount = sizing.nodeCount,
+                .volMappingCount = sizing.nodeCount + diverge.retainedMappings.size(),
+                .extentRefRecords = sizing.extentRefRecords,
+                .dataBlocks = dataBlocks,
+                .cowExtentRef = dataBlocks > 0 || request.cloneSourcePrivateId != 0,
+            },
+            &layout,
+            blockers)) {
         return false;
     }
     ApfsInsertFsNodes built;
@@ -13916,23 +14205,26 @@ bool commitInPlaceFileInsert(QIODevice* image,
         return false;
     }
     extendDivergeExtentRecords(ctx, built.files, layout.dataBlockList, &diverge);
-    return finalizeFsCommit({.ctx = ctx,
-                             .newXid = ctx.live.xid + 1,
-                             .fsNodes = built.nodes,
-                             .newBlocks = layout.newBlocks,
-                             .files = built.files,
-                             .extentRefNew = layout.extentRefBlocks.value(0),
-                             .extentRefBlocks = layout.extentRefBlocks,
-                             .freedDataBlocks = {},
-                             .dataBlocksNew = static_cast<int64_t>(dataBlocks),
-                             .fileCountDelta = insertFileCountDelta(request),
-                             .symlinkCountDelta = insertSymlinkCountDelta(request),
-                             .nextObjIdDelta = insertNextObjIdDelta(request),
-                             .chunk1BitmapBlock = layout.chunk1BitmapBlock,
-                             .diverge = diverge,
-                             .newVolumeName = {}},
-                            result,
-                            blockers);
+    return finalizeFsCommit(
+        {
+            .ctx = ctx,
+            .newXid = ctx.live.xid + 1,
+            .fsNodes = built.nodes,
+            .newBlocks = layout.newBlocks,
+            .files = built.files,
+            .extentRefNew = layout.extentRefBlocks.value(0),
+            .extentRefBlocks = layout.extentRefBlocks,
+            .freedDataBlocks = {},
+            .dataBlocksNew = static_cast<int64_t>(dataBlocks),
+            .fileCountDelta = insertFileCountDelta(request),
+            .symlinkCountDelta = insertSymlinkCountDelta(request),
+            .nextObjIdDelta = insertNextObjIdDelta(request),
+            .chunk1BitmapBlock = layout.chunk1BitmapBlock,
+            .diverge = diverge,
+            .newVolumeName = {},
+        },
+        result,
+        blockers);
 }
 
 // Build a (possibly compressed) file-insert request and run the in-place
@@ -14049,7 +14341,11 @@ bool recoverPatchTargetState(const ApfsFsCommitContext& ctx,
                              const ApfsFilePatchRequest& request,
                              ApfsPatchTargetState* out,
                              QStringList* blockers) {
-    const ApfsLiveTreeSource source{ctx.image, ctx.geometry, ctx.chain};
+    const ApfsLiveTreeSource source{
+        .image = ctx.image,
+        .geometry = ctx.geometry,
+        .chain = ctx.chain,
+    };
     ApfsRootFilePayload probe;  // reuse the preserve classifier to detect *_RSRC compression
     probe.fileName = request.fileName;
     const ApfsRecoveredInodeState state = recoverInodeState(
@@ -14693,9 +14989,9 @@ bool writeSnapshotFrozenBlocks(const ApfsSnapshotCreateCow& cow,
     // ascending by xid; each oms value is all-zero.
     QVector<ApfsOmapSnapshotEntry> omapEntries;
     for (const ApfsSnapshotMetadata& prior : cow.existingSnapshots) {
-        omapEntries.append({prior.snapXid, 0, 0});
+        omapEntries.append({.xid = prior.snapXid, .flags = 0, .oid = 0});
     }
-    omapEntries.append({snapXid, 0, 0});
+    omapEntries.append({.xid = snapXid, .flags = 0, .oid = 0});
     QByteArray omapSnap =
         buildOmapSnapshotTreeBlock(bs, omapSnapTree, snapXid, omapEntries, blockers);
     if (!writeApfsRepairBlock(cow.image, cow.geometry, omapSnapTree, omapSnap, blockers)) {
@@ -14715,12 +15011,17 @@ bool writeSnapshotFrozenBlocks(const ApfsSnapshotCreateCow& cow,
     QVector<ApfsSnapshotMetadata> allSnaps = cow.existingSnapshots;
     allSnaps.append(newMeta);
     // The snap-meta run is the reserved root ([3]) plus the extra nodes ([8..]).
-    return writeSnapMetaTreeRun(
-        cow.image,
-        cow.geometry,
-        {bs, snapMetaTree, snapXid, kApfsObjectSubtypeSnapMeta, buildAllSnapMetaRecords(allSnaps)},
-        QVector<uint64_t>{snapMetaTree} + cow.newBlocks.mid(8),
-        blockers);
+    return writeSnapMetaTreeRun(cow.image,
+                                cow.geometry,
+                                {
+                                    .blockSize = bs,
+                                    .paddrOid = snapMetaTree,
+                                    .xid = snapXid,
+                                    .subtype = kApfsObjectSubtypeSnapMeta,
+                                    .records = buildAllSnapMetaRecords(allSnaps),
+                                },
+                                QVector<uint64_t>{snapMetaTree} + cow.newBlocks.mid(8),
+                                blockers);
 }
 
 // Write the volume + container chain (newBlocks[4..7]): the volume omap header (with
@@ -14896,7 +15197,11 @@ bool commitSnapshotCheckpointTailForeign(const ApfsSnapshotCheckpointTail& t,
     const ApfsFinalizeApply in{
         rotation, ApfsSpilledChunkPlan{}, {mainFq, static_cast<int64_t>(t.freed.size())}, reclaim};
     return finalizeApplyBitmapsAndAdvance(
-        f, in, {freeDelta, t.containerOmapBlock, 0}, result, blockers);
+        f,
+        in,
+        {.freeDelta = freeDelta, .containerOmapBlock = t.containerOmapBlock, .nextOidAdvance = 0},
+        result,
+        blockers);
 }
 
 // Generated snapshot tail IP-bitmap used-count: cib 0's three rotation groups plus the immutable
@@ -14921,13 +15226,16 @@ bool writeSnapshotRotatedCab(const ApfsFsCommitContext& ctx,
         return true;
     }
     const uint64_t newCab0 = rotation.newCib + 2;
-    if (!writeRotatedCab0({.image = ctx.image,
-                           .geometry = ctx.geometry,
-                           .liveCab0 = ctx.liveCab0,
-                           .newCab0 = newCab0,
-                           .newCib0 = rotation.newCib,
-                           .newXid = newXid},
-                          blockers)) {
+    if (!writeRotatedCab0(
+            {
+                .image = ctx.image,
+                .geometry = ctx.geometry,
+                .liveCab0 = ctx.liveCab0,
+                .newCab0 = newCab0,
+                .newCib0 = rotation.newCib,
+                .newXid = newXid,
+            },
+            blockers)) {
         return false;
     }
     *newAddr0 = newCab0;
@@ -14970,45 +15278,51 @@ bool commitSnapshotCheckpointTail(const ApfsSnapshotCheckpointTail& t,
     const int64_t freeDelta = -netConsumed - netQueued;
     const uint64_t groupSize = ctx.layout.ipGroupStride;
     const uint64_t ipBitmapUsage = snapshotGeneratedIpBitmapUsage(ctx, t.chunk1BitmapBlock);
-    if (!applyFileInsertAllocation({.image = ctx.image,
-                                    .geometry = ctx.geometry,
-                                    .layout = ctx.layout,
-                                    .rotation = rotation,
-                                    .freed = mainFq.reclaimed,
-                                    .allocated = t.allocated,
-                                    .cibFreeDelta = freeDelta,
-                                    .newXid = t.newXid,
-                                    .chunk1BitmapBlock = t.chunk1BitmapBlock,
-                                    .spilledSlots = {},
-                                    .cibRepoints = {},
-                                    .liveCibAddrs = {}},
-                                   blockers)) {
+    if (!applyFileInsertAllocation(
+            {
+                .image = ctx.image,
+                .geometry = ctx.geometry,
+                .layout = ctx.layout,
+                .rotation = rotation,
+                .freed = mainFq.reclaimed,
+                .allocated = t.allocated,
+                .cibFreeDelta = freeDelta,
+                .newXid = t.newXid,
+                .chunk1BitmapBlock = t.chunk1BitmapBlock,
+                .spilledSlots = {},
+                .cibRepoints = {},
+                .liveCibAddrs = {},
+            },
+            blockers)) {
         return false;
     }
     uint64_t newAddr0 = 0;
     if (!writeSnapshotRotatedCab(ctx, rotation, t.newXid, &newAddr0, blockers)) {
         return false;
     }
-    return advanceCheckpoint({.image = ctx.image,
-                              .geometry = ctx.geometry,
-                              .nxsb = ctx.nxsb,
-                              .live = ctx.live,
-                              .newContainerOmap = t.containerOmapBlock,
-                              .spacemanFreeDelta = freeDelta,
-                              .nextOidAdvance = 0,
-                              .newCibAddr = newAddr0,
-                              .cibCount = ctx.layout.cibCount,
-                              .ipSlotStride = groupSize,
-                              .ipBitmapUsage = ipBitmapUsage,
-                              .freedCibSlot = std::min(rotation.liveCib, rotation.liveBitmap),
-                              .prevFreedCibSlot = rotation.freeCib,
-                              .extraFreedIpBlocks = {},
-                              .mainFqEntries = mainFq.entries,
-                              .ipUsedSet = ipBitmapPrefixSet(ipBitmapUsage),
-                              .cibArrayRepoints = {},
-                              .explicitIpFqEntries = {}},
-                             result,
-                             blockers);
+    return advanceCheckpoint(
+        {
+            .image = ctx.image,
+            .geometry = ctx.geometry,
+            .nxsb = ctx.nxsb,
+            .live = ctx.live,
+            .newContainerOmap = t.containerOmapBlock,
+            .spacemanFreeDelta = freeDelta,
+            .nextOidAdvance = 0,
+            .newCibAddr = newAddr0,
+            .cibCount = ctx.layout.cibCount,
+            .ipSlotStride = groupSize,
+            .ipBitmapUsage = ipBitmapUsage,
+            .freedCibSlot = std::min(rotation.liveCib, rotation.liveBitmap),
+            .prevFreedCibSlot = rotation.freeCib,
+            .extraFreedIpBlocks = {},
+            .mainFqEntries = mainFq.entries,
+            .ipUsedSet = ipBitmapPrefixSet(ipBitmapUsage),
+            .cibArrayRepoints = {},
+            .explicitIpFqEntries = {},
+        },
+        result,
+        blockers);
 }
 
 // A7 (A-g) resize: the number of blocks to grow a container to reach newSizeBytes, or 0
@@ -15123,43 +15437,49 @@ bool commitInChunkResizeGrow(ApfsFsCommitContext* ctx,
     // No blocks are allocated or freed; the cib's chunk 0 simply gains growDelta blocks,
     // all free. cibFreeDelta/spacemanFreeDelta raise the free counts, the *BlockCountDelta
     // fields raise the block counts.
-    if (!applyFileInsertAllocation({.image = ctx->image,
-                                    .geometry = ctx->geometry,
-                                    .layout = ctx->layout,
-                                    .rotation = rotation,
-                                    .freed = {},
-                                    .allocated = {},
-                                    .cibFreeDelta = growDelta,
-                                    .newXid = newXid,
-                                    .chunk1BitmapBlock = 0,
-                                    .chunk0BlockCountDelta = growDelta,
-                                    .spilledSlots = {},
-                                    .cibRepoints = {},
-                                    .liveCibAddrs = {}},
-                                   blockers)) {
+    if (!applyFileInsertAllocation(
+            {
+                .image = ctx->image,
+                .geometry = ctx->geometry,
+                .layout = ctx->layout,
+                .rotation = rotation,
+                .freed = {},
+                .allocated = {},
+                .cibFreeDelta = growDelta,
+                .newXid = newXid,
+                .chunk1BitmapBlock = 0,
+                .chunk0BlockCountDelta = growDelta,
+                .spilledSlots = {},
+                .cibRepoints = {},
+                .liveCibAddrs = {},
+            },
+            blockers)) {
         return false;
     }
-    return advanceCheckpoint({.image = ctx->image,
-                              .geometry = ctx->geometry,
-                              .nxsb = ctx->nxsb,
-                              .live = ctx->live,
-                              .newContainerOmap = 0,
-                              .spacemanFreeDelta = growDelta,
-                              .nextOidAdvance = 0,
-                              .newCibAddr = rotation.newCib,
-                              .cibCount = ctx->layout.cibCount,
-                              .ipSlotStride = groupSize,
-                              .ipBitmapUsage = ipBitmapUsage,
-                              .freedCibSlot = std::min(rotation.liveCib, rotation.liveBitmap),
-                              .prevFreedCibSlot = rotation.freeCib,
-                              .extraFreedIpBlocks = {},
-                              .mainFqEntries = {},
-                              .blockCountDelta = growDelta,
-                              .ipUsedSet = ipBitmapPrefixSet(ipBitmapUsage),
-                              .cibArrayRepoints = {},
-                              .explicitIpFqEntries = {}},
-                             result,
-                             blockers);
+    return advanceCheckpoint(
+        {
+            .image = ctx->image,
+            .geometry = ctx->geometry,
+            .nxsb = ctx->nxsb,
+            .live = ctx->live,
+            .newContainerOmap = 0,
+            .spacemanFreeDelta = growDelta,
+            .nextOidAdvance = 0,
+            .newCibAddr = rotation.newCib,
+            .cibCount = ctx->layout.cibCount,
+            .ipSlotStride = groupSize,
+            .ipBitmapUsage = ipBitmapUsage,
+            .freedCibSlot = std::min(rotation.liveCib, rotation.liveBitmap),
+            .prevFreedCibSlot = rotation.freeCib,
+            .extraFreedIpBlocks = {},
+            .mainFqEntries = {},
+            .blockCountDelta = growDelta,
+            .ipUsedSet = ipBitmapPrefixSet(ipBitmapUsage),
+            .cibArrayRepoints = {},
+            .explicitIpFqEntries = {},
+        },
+        result,
+        blockers);
 }
 
 // A validated chunk-adding grow layout: the target geometry plus the relocated and the
@@ -15316,10 +15636,14 @@ QVector<uint64_t> readSourceCibAddrs(ApfsFsCommitContext* ctx,
     for (uint64_t c = 0; c < static_cast<uint64_t>(cabAddrs.size()); ++c) {
         const uint64_t cabAddr = cabAddrs.at(static_cast<qsizetype>(c));
         if (!readApfsRepairBlock(ctx->image, ctx->geometry, cabAddr, &cab, blockers) ||
-            !authenticateApfsObject(
-                cab,
-                {kApfsObjectTypeCibAddrBlock, 0, cabAddr, "source cib-address block"},
-                blockers)) {
+            !authenticateApfsObject(cab,
+                                    {
+                                        .type = kApfsObjectTypeCibAddrBlock,
+                                        .subtype = 0,
+                                        .oid = cabAddr,
+                                        .name = "source cib-address block",
+                                    },
+                                    blockers)) {
             return {};
         }
         if (!appendCabCibAddrs(cab, cibCount, ctx->geometry.blockCount, &cibAddrs, blockers)) {
@@ -15354,10 +15678,14 @@ bool readMultiChunkGrowSource(ApfsFsCommitContext* ctx,
             // Authenticate the source cib once per load (checksum + CHUNK_INFO_BLOCK type +
             // oid==self) so a corrupt/wrong block cannot supply this commit's chunk states.
             if (!readApfsRepairBlock(ctx->image, ctx->geometry, cibAddr, &cib, blockers) ||
-                !authenticateApfsObject(
-                    cib,
-                    {kApfsObjectTypeChunkInfoBlock, 0, cibAddr, "source chunk-info block"},
-                    blockers)) {
+                !authenticateApfsObject(cib,
+                                        {
+                                            .type = kApfsObjectTypeChunkInfoBlock,
+                                            .subtype = 0,
+                                            .oid = cibAddr,
+                                            .name = "source chunk-info block",
+                                        },
+                                        blockers)) {
                 return false;
             }
             loadedCib = ci;
@@ -15368,8 +15696,10 @@ bool readMultiChunkGrowSource(ApfsFsCommitContext* ctx,
         if (!validateSourceChunkEntry(cib, e, k, blockers)) {
             return false;
         }
-        chunks->append({le64(cib, e + kApfsChunkInfoEntryBitmapAddrOffset),
-                        le32(cib, e + kApfsChunkInfoEntryFreeCountOffset)});
+        chunks->append({
+            .bitmapAddr = le64(cib, e + kApfsChunkInfoEntryBitmapAddrOffset),
+            .freeCount = le32(cib, e + kApfsChunkInfoEntryFreeCountOffset),
+        });
     }
     return true;
 }
@@ -15550,7 +15880,7 @@ bool layoutMultiChunkGrow(ApfsFsCommitContext* ctx,
 // and the macOS kernel split the flat per-chunk allocation state across cibs.
 QVector<ApfsExplicitChunkEntry> cibEntrySlice(const QVector<ApfsExplicitChunkEntry>& all,
                                               uint64_t cibIndex) {
-    const qsizetype start = static_cast<qsizetype>(cibIndex * kApfsSpacemanChunksPerCib);
+    const auto start = static_cast<qsizetype>(cibIndex * kApfsSpacemanChunksPerCib);
     const qsizetype end =
         qMin<qsizetype>(all.size(), start + static_cast<qsizetype>(kApfsSpacemanChunksPerCib));
     return start < all.size() ? all.mid(start, end - start) : QVector<ApfsExplicitChunkEntry>{};
@@ -15588,10 +15918,16 @@ void appendImmutableGrowCibs(const ApfsGrowCibBuild& p,
     for (uint64_t k = 1; k < p.cibCount; ++k) {
         const uint64_t cibBlock = slot++;
         const QVector<ApfsExplicitChunkEntry> slice = cibEntrySlice(entries, k);
-        writes->append(
-            {cibBlock,
-             buildExplicitChunkInfoBlock(
-                 {p.bs, cibBlock, cibSliceXid(slice), static_cast<uint32_t>(k)}, slice, blockers)});
+        writes->append({cibBlock,
+                        buildExplicitChunkInfoBlock(
+                            {
+                                .blockSize = p.bs,
+                                .selfBlock = cibBlock,
+                                .objXid = cibSliceXid(slice),
+                                .index = static_cast<uint32_t>(k),
+                            },
+                            slice,
+                            blockers)});
         out->cibArrayRepoints.append({k, cibBlock});
         out->ipUsedSet.append(cibBlock - p.base);
     }
@@ -15642,15 +15978,17 @@ void appendGrowCabs(const ApfsGrowCabBuild& p,
         for (uint64_t k = lo; k < hi; ++k) {
             cabXid = qMax(cabXid, cibSliceXid(cibEntrySlice(entries, k)));
         }
-        writes->append(
-            {cabBlock,
-             buildCibAddrBlock({.blockSize = p.bs,
+        writes->append({cabBlock,
+                        buildCibAddrBlock(
+                            {
+                                .blockSize = p.bs,
                                 .selfBlock = cabBlock,
                                 .xid = cabXid,
                                 .cabIndex = static_cast<uint32_t>(c),
                                 .cibAddrs = cibBlocks.mid(static_cast<qsizetype>(lo),
-                                                          static_cast<qsizetype>(hi - lo))},
-                               blockers)});
+                                                          static_cast<qsizetype>(hi - lo)),
+                            },
+                            blockers)});
         if (c == 0) {
             out->liveCab0 = cabBlock;
         } else {
@@ -15776,9 +16114,21 @@ QVector<ApfsExplicitChunkEntry> chunkAddingGrowEntries(const ApfsChunkAddingGrow
         const uint32_t blocks = static_cast<uint32_t>(
             qMin<uint64_t>(kApfsSpacemanBlocksPerChunk, plan.newBlockCount - addr));
         if (k == 0) {
-            entries.append({0, blocks, blocks - static_cast<uint32_t>(used), liveBmp, plan.newXid});
+            entries.append({
+                .chunkAddr = 0,
+                .blockCount = blocks,
+                .freeCount = blocks - static_cast<uint32_t>(used),
+                .bitmapAddr = liveBmp,
+                .xid = plan.newXid,
+            });
         } else {
-            entries.append({addr, blocks, blocks, 0, kApfsFormatGenesisXid});
+            entries.append({
+                .chunkAddr = addr,
+                .blockCount = blocks,
+                .freeCount = blocks,
+                .bitmapAddr = 0,
+                .xid = kApfsFormatGenesisXid,
+            });
         }
     }
     return entries;
@@ -15810,14 +16160,24 @@ bool writeGrownMultiCibAllocator(ApfsFsCommitContext* ctx,
     QVector<ApfsExplicitChunkEntry> ghost0 = live0;
     ghost0[0].bitmapAddr = p.ghostBmp;
     QVector<QPair<uint64_t, QByteArray>> writes;
-    writes.append(
-        {ghostCib, buildExplicitChunkInfoBlock({p.bs, ghostCib, p.newXid, 0}, ghost0, blockers)});
-    writes.append(
-        {liveCib, buildExplicitChunkInfoBlock({p.bs, liveCib, p.newXid, 0}, live0, blockers)});
+    writes.append({ghostCib,
+                   buildExplicitChunkInfoBlock(
+                       {.blockSize = p.bs, .selfBlock = ghostCib, .objXid = p.newXid, .index = 0},
+                       ghost0,
+                       blockers)});
+    writes.append({liveCib,
+                   buildExplicitChunkInfoBlock(
+                       {.blockSize = p.bs, .selfBlock = liveCib, .objXid = p.newXid, .index = 0},
+                       live0,
+                       blockers)});
     ApfsMultiChunkGrownAllocator mc;
     mc.ipUsedSet = {0, 1, 2, 3};
     appendImmutableGrowCibs(
-        {p.bs, p.base, p.immutableBase, p.cibCount}, entries, &writes, &mc, blockers);
+        {.bs = p.bs, .base = p.base, .immutableBase = p.immutableBase, .cibCount = p.cibCount},
+        entries,
+        &writes,
+        &mc,
+        blockers);
     for (const QPair<uint64_t, QByteArray>& w : writes) {
         if (!writeApfsRepairBlock(ctx->image, ctx->geometry, w.first, w.second, blockers)) {
             return false;
@@ -16090,30 +16450,32 @@ bool commitChunkAddingResizeGrow(ApfsFsCommitContext* ctx,
     // pool moved, so the source's rotated ip_bm no longer describes it; a carried-forward ring
     // would mark stale slots and apfsck reports "bad ip allocation bitmap". This mirrors a fresh
     // container's live spaceman (ghost slot + live slot used, spare free).
-    return advanceCheckpoint({.image = ctx->image,
-                              .geometry = ctx->geometry,
-                              .nxsb = ctx->nxsb,
-                              .live = ctx->live,
-                              .newContainerOmap = 0,
-                              .spacemanFreeDelta = freeDelta,
-                              .nextOidAdvance = 0,
-                              .newCibAddr = alloc.liveCib,
-                              .cibCount = alloc.cibCount,
-                              .ipSlotStride = 2,
-                              .ipBitmapUsage = alloc.ipBitmapUsage,
-                              .extraFreedIpBlocks = {},
-                              .mainFqEntries = mainFq.entries,
-                              .blockCountDelta =
-                                  static_cast<int64_t>(newBlockCount - ctx->geometry.blockCount),
-                              .ipUsedSet = alloc.ipUsedSet,
-                              .cibArrayRepoints = alloc.cibArrayRepoints,
-                              .newChunkCount = plan.newChunkCount,
-                              .newIpBlockCount = plan.newIpBlockCount,
-                              .newIpBase = plan.newIpBase,
-                              .newCibCount = alloc.cibCount > 1 ? alloc.cibCount : 0,
-                              .explicitIpFqEntries = ipFq},
-                             result,
-                             blockers);
+    return advanceCheckpoint(
+        {
+            .image = ctx->image,
+            .geometry = ctx->geometry,
+            .nxsb = ctx->nxsb,
+            .live = ctx->live,
+            .newContainerOmap = 0,
+            .spacemanFreeDelta = freeDelta,
+            .nextOidAdvance = 0,
+            .newCibAddr = alloc.liveCib,
+            .cibCount = alloc.cibCount,
+            .ipSlotStride = 2,
+            .ipBitmapUsage = alloc.ipBitmapUsage,
+            .extraFreedIpBlocks = {},
+            .mainFqEntries = mainFq.entries,
+            .blockCountDelta = static_cast<int64_t>(newBlockCount - ctx->geometry.blockCount),
+            .ipUsedSet = alloc.ipUsedSet,
+            .cibArrayRepoints = alloc.cibArrayRepoints,
+            .newChunkCount = plan.newChunkCount,
+            .newIpBlockCount = plan.newIpBlockCount,
+            .newIpBase = plan.newIpBase,
+            .newCibCount = alloc.cibCount > 1 ? alloc.cibCount : 0,
+            .explicitIpFqEntries = ipFq,
+        },
+        result,
+        blockers);
 }
 
 // Build + write the relocated allocator for a multi-chunk-source grow at plan.newIpBase (the
@@ -16205,7 +16567,13 @@ QVector<ApfsExplicitChunkEntry> shrinkSurvivingPoolEntries(const ApfsChunkAdding
         const uint64_t addr = k * kApfsSpacemanBlocksPerChunk;
         const uint32_t blocks = static_cast<uint32_t>(
             qMin<uint64_t>(kApfsSpacemanBlocksPerChunk, plan.newBlockCount - addr));
-        ApfsExplicitChunkEntry e{addr, blocks, blocks, 0, kApfsFormatGenesisXid};
+        ApfsExplicitChunkEntry e{
+            .chunkAddr = addr,
+            .blockCount = blocks,
+            .freeCount = blocks,
+            .bitmapAddr = 0,
+            .xid = kApfsFormatGenesisXid,
+        };
         if (k == 0) {
             e.bitmapAddr = liveBmp;
             e.freeCount = blocks - static_cast<uint32_t>(chunk0Used);
@@ -16671,14 +17039,17 @@ ApfsShrinkScope buildShrinkScope(ApfsFsCommitContext* ctx,
     const uint64_t poolSpan = ((oldIpBase % kApfsSpacemanBlocksPerChunk) + oldIpBlockCount +
                                kApfsSpacemanBlocksPerChunk - 1) /
                               kApfsSpacemanBlocksPerChunk;
-    return {oldIpBase == 0 ? 0 : oldIpBase / kApfsSpacemanBlocksPerChunk,
-            poolSpan,
-            oldIpBase,
-            oldIpBlockCount,
-            oldIpBase >= newBlockCount,
-            (newBlockCount + kApfsSpacemanBlocksPerChunk - 1) / kApfsSpacemanBlocksPerChunk,
-            oldIpBmBase,
-            ringBlocks};
+    return {
+        .poolChunk = oldIpBase == 0 ? 0 : oldIpBase / kApfsSpacemanBlocksPerChunk,
+        .poolSpan = poolSpan,
+        .oldIpBase = oldIpBase,
+        .oldIpBlockCount = oldIpBlockCount,
+        .poolInRemovedTail = oldIpBase >= newBlockCount,
+        .newChunks = (newBlockCount + kApfsSpacemanBlocksPerChunk - 1) /
+                     kApfsSpacemanBlocksPerChunk,
+        .oldIpBmBase = oldIpBmBase,
+        .ringBlocks = ringBlocks,
+    };
 }
 
 // F52: fail closed unless the on-disk internal-pool / ip-bitmap-ring geometry the scope reads is
@@ -17084,7 +17455,13 @@ bool layoutDataShrink(ApfsFsCommitContext* ctx,
         const uint64_t addr = k * kApfsSpacemanBlocksPerChunk;
         const uint32_t blocks = static_cast<uint32_t>(
             qMin<uint64_t>(kApfsSpacemanBlocksPerChunk, plan.newBlockCount - addr));
-        ApfsExplicitChunkEntry e{addr, blocks, blocks, 0, kApfsFormatGenesisXid};
+        ApfsExplicitChunkEntry e{
+            .chunkAddr = addr,
+            .blockCount = blocks,
+            .freeCount = blocks,
+            .bitmapAddr = 0,
+            .xid = kApfsFormatGenesisXid,
+        };
         if (k == 0) {
             // Chunk 0 carries data + the relocated pool; the caller sets freeCount from chunk0Used.
             e.bitmapAddr = base + 3;  // liveBmp
@@ -17385,34 +17762,36 @@ bool commitInPlaceResizeShrink(ApfsFsCommitContext* ctx,
         plan, newBlockCount, oldBlockCount, mainFq.reclaimed.size(), poolInRemovedTail);
     const QVector<ApfsFreeQueueEntry> ipFq{{plan.newXid - 1, plan.newIpBase, 2}};
     if (!advanceCheckpoint(
-            {.image = ctx->image,
-             .geometry = ctx->geometry,
-             .nxsb = ctx->nxsb,
-             .live = ctx->live,
-             .newContainerOmap = 0,
-             .spacemanFreeDelta = freeDelta,
-             .nextOidAdvance = 0,
-             .newCibAddr = alloc.cabCount > 0 ? alloc.liveCab0 : liveCib,
-             .cibCount = alloc.cibCount,
-             .ipSlotStride = 2,
-             .ipBitmapUsage = ipUsage,
-             .mainFqEntries = mainFq.entries,
-             .blockCountDelta = static_cast<int64_t>(newBlockCount - oldBlockCount),
-             .ipUsedSet = ipUsedSet,
-             .cibArrayRepoints = alloc.cibArrayRepoints,
-             .newChunkCount = plan.newChunkCount,
-             .newIpBlockCount = plan.newIpBlockCount,
-             .newIpBase = plan.newIpBase,
-             // Always write sm_cib_count: a multi-CIB source shrinking to a single-
-             // CIB target must drop it to 1 (a no-op when it is already 1).
-             .newCibCount = alloc.cibCount,
-             // CAB tier: set cab_count and address the array with cab entries (0 when
-             // the target dropped below the CAB tier - the array reverts to cibs).
-             .newCabCount = alloc.cabCount,
-             .newIpBmBase = plan.newIpBmBase,
-             .ipBmBlocks = plan.ipBmBlocks,
-             .newIpBmSize = plan.newIpBmSize,
-             .explicitIpFqEntries = ipFq},
+            {
+                .image = ctx->image,
+                .geometry = ctx->geometry,
+                .nxsb = ctx->nxsb,
+                .live = ctx->live,
+                .newContainerOmap = 0,
+                .spacemanFreeDelta = freeDelta,
+                .nextOidAdvance = 0,
+                .newCibAddr = alloc.cabCount > 0 ? alloc.liveCab0 : liveCib,
+                .cibCount = alloc.cibCount,
+                .ipSlotStride = 2,
+                .ipBitmapUsage = ipUsage,
+                .mainFqEntries = mainFq.entries,
+                .blockCountDelta = static_cast<int64_t>(newBlockCount - oldBlockCount),
+                .ipUsedSet = ipUsedSet,
+                .cibArrayRepoints = alloc.cibArrayRepoints,
+                .newChunkCount = plan.newChunkCount,
+                .newIpBlockCount = plan.newIpBlockCount,
+                .newIpBase = plan.newIpBase,
+                // Always write sm_cib_count: a multi-CIB source shrinking to a single-
+                // CIB target must drop it to 1 (a no-op when it is already 1).
+                .newCibCount = alloc.cibCount,
+                // CAB tier: set cab_count and address the array with cab entries (0 when
+                // the target dropped below the CAB tier - the array reverts to cibs).
+                .newCabCount = alloc.cabCount,
+                .newIpBmBase = plan.newIpBmBase,
+                .ipBmBlocks = plan.ipBmBlocks,
+                .newIpBmSize = plan.newIpBmSize,
+                .explicitIpFqEntries = ipFq,
+            },
             result,
             blockers)) {
         return false;
@@ -17474,33 +17853,43 @@ bool finalizeSnapshotCreate(const ApfsSnapshotCreateFinalize& f,
         collectSnapMetaTreeNodes(ctx.image, ctx.geometry, f.oldSnapMetaTree, blockers);
     const qint64 snapMetaNodeDelta = static_cast<qint64>(1 + f.newBlocks.size() - 8) -
                                      static_cast<qint64>(oldSnapMetaNodes.size());
-    if (!writeSnapshotCreateCowChain({.image = ctx.image,
-                                      .geometry = ctx.geometry,
-                                      .newXid = newXid,
-                                      .live = ctx.chain,
-                                      .newBlocks = f.newBlocks,
-                                      .request = f.request,
-                                      .existingSnapshots = f.existingSnapshots,
-                                      .snapMetaNodeDelta = snapMetaNodeDelta},
-                                     blockers)) {
+    if (!writeSnapshotCreateCowChain(
+            {
+                .image = ctx.image,
+                .geometry = ctx.geometry,
+                .newXid = newXid,
+                .live = ctx.chain,
+                .newBlocks = f.newBlocks,
+                .request = f.request,
+                .existingSnapshots = f.existingSnapshots,
+                .snapMetaNodeDelta = snapMetaNodeDelta,
+            },
+            blockers)) {
         return false;
     }
     QVector<uint64_t> freed = {
-        ctx.chain.volSb, ctx.chain.volOmapHdr, ctx.chain.ctrOmapTree, ctx.chain.ctrOmapHdr};
+        ctx.chain.volSb,
+        ctx.chain.volOmapHdr,
+        ctx.chain.ctrOmapTree,
+        ctx.chain.ctrOmapHdr,
+    };
     freed += oldSnapMetaNodes;
     // A second-or-later snapshot rebuilds the omap-snapshot tree, so the old one is freed
     // too (the first snapshot has none: oldOmapSnapTree is 0).
     if (f.oldOmapSnapTree != 0) {
         freed.append(f.oldOmapSnapTree);
     }
-    return commitSnapshotCheckpointTail({.ctx = ctx,
-                                         .newXid = newXid,
-                                         .freed = freed,
-                                         .allocated = f.newBlocks,
-                                         .containerOmapBlock = f.newBlocks.at(7),
-                                         .chunk1BitmapBlock = f.chunk1BitmapBlock},
-                                        result,
-                                        blockers);
+    return commitSnapshotCheckpointTail(
+        {
+            .ctx = ctx,
+            .newXid = newXid,
+            .freed = freed,
+            .allocated = f.newBlocks,
+            .containerOmapBlock = f.newBlocks.at(7),
+            .chunk1BitmapBlock = f.chunk1BitmapBlock,
+        },
+        result,
+        blockers);
 }
 
 // Size the snap-meta tree reserve for a create up front: the record set (existing
@@ -17538,7 +17927,7 @@ QString snapshotNameError(const QString& snapshotName) {
         return QStringLiteral(
             "APFS snapshot-create: the snapshot name exceeds the 255-byte APFS limit");
     }
-    return QString();
+    return {};
 }
 
 // Whether the volume already carries a snapshot with this (already-trimmed, UTF-8) name.
@@ -17713,12 +18102,14 @@ bool writeSnapshotDeleteSnapTrees(const ApfsSnapshotDeleteCow& cow,
     // Root at the reserved chain slot plus the extra tail nodes (delete-last is empty).
     if (!writeSnapMetaTreeRun(cow.image,
                               cow.geometry,
-                              {bs,
-                               snapMetaTree,
-                               cow.newXid,
-                               kApfsObjectSubtypeSnapMeta,
-                               keepsSnapshots ? buildAllSnapMetaRecords(cow.remaining)
-                                              : QVector<ApfsBtreeKeyValue>{}},
+                              {
+                                  .blockSize = bs,
+                                  .paddrOid = snapMetaTree,
+                                  .xid = cow.newXid,
+                                  .subtype = kApfsObjectSubtypeSnapMeta,
+                                  .records = keepsSnapshots ? buildAllSnapMetaRecords(cow.remaining)
+                                                            : QVector<ApfsBtreeKeyValue>{},
+                              },
                               QVector<uint64_t>{snapMetaTree} + cow.snapMetaExtra,
                               blockers)) {
         return false;
@@ -17729,7 +18120,7 @@ bool writeSnapshotDeleteSnapTrees(const ApfsSnapshotDeleteCow& cow,
     }
     QVector<ApfsOmapSnapshotEntry> omapEntries;
     for (const ApfsSnapshotMetadata& snap : cow.remaining) {
-        omapEntries.append({snap.snapXid, 0, 0});
+        omapEntries.append({.xid = snap.snapXid, .flags = 0, .oid = 0});
         *mostRecentXid = std::max(*mostRecentXid, snap.snapXid);
     }
     QByteArray omapSnap =
@@ -17827,8 +18218,16 @@ bool writeSnapshotDeleteCowChain(const ApfsSnapshotDeleteCow& cow, QStringList* 
         static_cast<uint64_t>(static_cast<int64_t>(baseAlloc) + cow.snapMetaNodeDelta);
     uint64_t mostRecentXid = 0;
     if (!writeSnapshotDeleteSnapTrees(cow, snapMetaTree, &mostRecentXid, blockers) ||
-        !writeSnapshotDeleteVolume(
-            cow, liveVol, {volOmapHdr, volSb, snapMetaTree, mostRecentXid, newAlloc}, blockers)) {
+        !writeSnapshotDeleteVolume(cow,
+                                   liveVol,
+                                   {
+                                       .volOmapHdr = volOmapHdr,
+                                       .volSb = volSb,
+                                       .snapMetaTree = snapMetaTree,
+                                       .mostRecentXid = mostRecentXid,
+                                       .newAlloc = newAlloc,
+                                   },
+                                   blockers)) {
         return false;
     }
     QByteArray ctrTree = buildContainerOmapTreeBlock(bs,
@@ -17895,12 +18294,14 @@ QVector<uint64_t> snapshotDeleteFreedBlocks(const ApfsSnapshotDeleteFinalize& f,
                                             bool keepsSnapshots,
                                             bool rebuild) {
     const ApfsFsCommitContext& ctx = f.ctx;
-    QVector<uint64_t> freed = {ctx.chain.volSb,
-                               ctx.chain.volOmapHdr,
-                               ctx.chain.ctrOmapTree,
-                               ctx.chain.ctrOmapHdr,
-                               f.omapSnapTree,
-                               f.frozen.sblockOid};
+    QVector<uint64_t> freed = {
+        ctx.chain.volSb,
+        ctx.chain.volOmapHdr,
+        ctx.chain.ctrOmapTree,
+        ctx.chain.ctrOmapHdr,
+        f.omapSnapTree,
+        f.frozen.sblockOid,
+    };
     freed += f.oldSnapMetaNodes;
     if (keepsSnapshots) {
         if (!f.keptTreeMerged) {
@@ -17931,33 +18332,38 @@ bool finalizeSnapshotDelete(const ApfsSnapshotDeleteFinalize& f,
     const uint64_t newXid = ctx.live.xid + 1;
     const bool keepsSnapshots = !f.remaining.isEmpty();
     const bool rebuild = !keepsSnapshots && f.rebuiltExtentRefRoot != 0;
-    if (!writeSnapshotDeleteCowChain({.image = ctx.image,
-                                      .geometry = ctx.geometry,
-                                      .newXid = newXid,
-                                      .live = ctx.chain,
-                                      .newBlocks = f.newBlocks,
-                                      .snapshotExtentRef = f.frozen.extentRefOid,
-                                      .remaining = f.remaining,
-                                      .newOmapSnapTree = keepsSnapshots ? f.newBlocks.at(0) : 0,
-                                      .rebuiltExtentRefRoot = f.rebuiltExtentRefRoot,
-                                      .newOmapTreeRoot = f.newOmapTreeRoot,
-                                      .rebuiltAllocCount = f.rebuiltAllocCount,
-                                      .liveAbsorbsMergedTree = f.liveAbsorbsMergedTree,
-                                      .snapMetaExtra = f.snapMetaExtra,
-                                      .snapMetaNodeDelta = f.snapMetaNodeDelta},
-                                     blockers)) {
+    if (!writeSnapshotDeleteCowChain(
+            {
+                .image = ctx.image,
+                .geometry = ctx.geometry,
+                .newXid = newXid,
+                .live = ctx.chain,
+                .newBlocks = f.newBlocks,
+                .snapshotExtentRef = f.frozen.extentRefOid,
+                .remaining = f.remaining,
+                .newOmapSnapTree = keepsSnapshots ? f.newBlocks.at(0) : 0,
+                .rebuiltExtentRefRoot = f.rebuiltExtentRefRoot,
+                .newOmapTreeRoot = f.newOmapTreeRoot,
+                .rebuiltAllocCount = f.rebuiltAllocCount,
+                .liveAbsorbsMergedTree = f.liveAbsorbsMergedTree,
+                .snapMetaExtra = f.snapMetaExtra,
+                .snapMetaNodeDelta = f.snapMetaNodeDelta,
+            },
+            blockers)) {
         return false;
     }
     const QVector<uint64_t> freed = snapshotDeleteFreedBlocks(f, keepsSnapshots, rebuild);
-    return commitSnapshotCheckpointTail({.ctx = ctx,
-                                         .newXid = newXid,
-                                         .freed = freed,
-                                         .allocated = f.newBlocks,
-                                         .containerOmapBlock = f.newBlocks.at(keepsSnapshots ? 5
-                                                                                             : 4),
-                                         .chunk1BitmapBlock = f.chunk1BitmapBlock},
-                                        result,
-                                        blockers);
+    return commitSnapshotCheckpointTail(
+        {
+            .ctx = ctx,
+            .newXid = newXid,
+            .freed = freed,
+            .allocated = f.newBlocks,
+            .containerOmapBlock = f.newBlocks.at(keepsSnapshots ? 5 : 4),
+            .chunk1BitmapBlock = f.chunk1BitmapBlock,
+        },
+        result,
+        blockers);
 }
 
 // Split the volume's snapshots into the one to delete (@snapshotName; when empty the sole
@@ -18073,9 +18479,11 @@ bool resolveSnapshotDeleteTarget(QIODevice* image,
             QStringLiteral("APFS snapshot-delete: could not recover the snapshot's frozen blocks"));
         return false;
     }
-    sel->frozen = {.sblockOid = sel->target.sblockOid,
-                   .extentRefOid = sel->target.extentRefTreeOid,
-                   .found = true};
+    sel->frozen = {
+        .sblockOid = sel->target.sblockOid,
+        .extentRefOid = sel->target.extentRefTreeOid,
+        .found = true,
+    };
     return true;
 }
 
@@ -18154,7 +18562,13 @@ bool collectSnapshotFsTreeNodePaddrs(const ApfsFsCommitContext& ctx,
     }
     QSet<uint64_t> visited;
     int nodeBudget = kApfsMaxTreeWalkNodes;
-    const ApfsFsTreeCollect collect{&omap, paddrs, 16, &visited, &nodeBudget};
+    const ApfsFsTreeCollect collect{
+        .omap = &omap,
+        .paddrs = paddrs,
+        .depthBudget = 16,
+        .visited = &visited,
+        .nodeBudget = &nodeBudget,
+    };
     return collectFsTreeSubtree(ctx.image, ctx.geometry, rootPaddr, collect, blockers);
 }
 
@@ -18483,13 +18897,16 @@ bool writeSnapshotDeleteOmapRebuild(const ApfsFsCommitContext& ctx,
     if (plan.omapTreeBlocks == 0) {
         return true;
     }
-    const QVector<QByteArray> nodes = buildObjectMapTreeNodes({ctx.geometry.blockSize,
-                                                               plan.newOmapTreeRoot,
-                                                               ctx.live.xid + 1,
-                                                               plan.newOmapTreeRoot,
-                                                               omapTreeNodes},
-                                                              plan.liveOmapEntries,
-                                                              blockers);
+    const QVector<QByteArray> nodes = buildObjectMapTreeNodes(
+        {
+            .blockSize = ctx.geometry.blockSize,
+            .rootOid = plan.newOmapTreeRoot,
+            .xid = ctx.live.xid + 1,
+            .treeBasePaddr = plan.newOmapTreeRoot,
+            .nodeBlocks = omapTreeNodes,
+        },
+        plan.liveOmapEntries,
+        blockers);
     if (nodes.size() != omapTreeNodes.size()) {
         blockers->append(QStringLiteral(
             "APFS snapshot-delete: rebuilt omap tree needs a different node count than reserved"));
@@ -18518,7 +18935,9 @@ bool buildSnapshotDeleteRebuild(const ApfsFsCommitContext& ctx,
     const QVector<uint64_t> run = plan.extentRefRun.isEmpty() ? QVector<uint64_t>{plan.rootBlock}
                                                               : plan.extentRefRun;
     const QVector<QByteArray> tree = buildExtentRefTreeNodesFromRecords(
-        {ctx.geometry.blockSize, ctx.live.xid + 1, run}, plan.records, blockers);
+        {.blockSize = ctx.geometry.blockSize, .xid = ctx.live.xid + 1, .nodeBlocks = run},
+        plan.records,
+        blockers);
     if (tree.size() != run.size()) {
         blockers->append(
             QStringLiteral("APFS snapshot-delete: rebuilt extent-ref tree node count differs from "
@@ -18656,7 +19075,13 @@ bool executeKeptSnapshotMerge(const ApfsFsCommitContext& ctx,
     plan->extentRefRun = newBlocks.mid(kKeptSnapshotChainBlocks, plan->extentRefSlots);
     out->rebuiltRoot = plan->extentRefRun.value(0);
     const QVector<QByteArray> tree = buildExtentRefTreeNodesFromRecords(
-        {ctx.geometry.blockSize, ctx.live.xid + 1, plan->extentRefRun}, plan->records, blockers);
+        {
+            .blockSize = ctx.geometry.blockSize,
+            .xid = ctx.live.xid + 1,
+            .nodeBlocks = plan->extentRefRun,
+        },
+        plan->records,
+        blockers);
     if (tree.size() != plan->extentRefRun.size()) {
         blockers->append(QStringLiteral(
             "APFS snapshot-delete: merged extent-ref tree node count differs from the reserve"));
@@ -18919,30 +19344,38 @@ bool finalizeSnapshotRevert(const ApfsSnapshotRevertFinalize& f,
                             QStringList* blockers) {
     const ApfsFsCommitContext& ctx = f.ctx;
     const uint64_t newXid = ctx.live.xid + 1;
-    if (!writeSnapshotRevertCowChain({.image = ctx.image,
-                                      .geometry = ctx.geometry,
-                                      .newXid = newXid,
-                                      .live = ctx.chain,
-                                      .newBlocks = f.newBlocks,
-                                      .snapshotXid = f.snapshotXid,
-                                      .frozenSblockOid = f.frozenSblockOid,
-                                      .oldSnapMetaTree = f.oldSnapMetaTree},
-                                     blockers)) {
+    if (!writeSnapshotRevertCowChain(
+            {
+                .image = ctx.image,
+                .geometry = ctx.geometry,
+                .newXid = newXid,
+                .live = ctx.chain,
+                .newBlocks = f.newBlocks,
+                .snapshotXid = f.snapshotXid,
+                .frozenSblockOid = f.frozenSblockOid,
+                .oldSnapMetaTree = f.oldSnapMetaTree,
+            },
+            blockers)) {
         return false;
     }
-    const QVector<uint64_t> freed = {ctx.chain.volSb,
-                                     ctx.chain.volOmapHdr,
-                                     f.oldSnapMetaTree,
-                                     ctx.chain.ctrOmapTree,
-                                     ctx.chain.ctrOmapHdr};
-    return commitSnapshotCheckpointTail({.ctx = ctx,
-                                         .newXid = newXid,
-                                         .freed = freed,
-                                         .allocated = f.newBlocks,
-                                         .containerOmapBlock = f.newBlocks.at(4),
-                                         .chunk1BitmapBlock = f.chunk1BitmapBlock},
-                                        result,
-                                        blockers);
+    const QVector<uint64_t> freed = {
+        ctx.chain.volSb,
+        ctx.chain.volOmapHdr,
+        f.oldSnapMetaTree,
+        ctx.chain.ctrOmapTree,
+        ctx.chain.ctrOmapHdr,
+    };
+    return commitSnapshotCheckpointTail(
+        {
+            .ctx = ctx,
+            .newXid = newXid,
+            .freed = freed,
+            .allocated = f.newBlocks,
+            .containerOmapBlock = f.newBlocks.at(4),
+            .chunk1BitmapBlock = f.chunk1BitmapBlock,
+        },
+        result,
+        blockers);
 }
 
 // A3: revert a generated APFS volume to its (single) snapshot with a true in-place
@@ -19008,17 +19441,24 @@ bool commitInPlaceSnapshotRevert(QIODevice* image,
     }
     QVector<uint64_t> newBlocks;
     uint64_t chunk1BitmapBlock = 0;
-    if (!allocateFsCommitBlocks(ctx, {0, 0, 0}, &newBlocks, &chunk1BitmapBlock, blockers)) {
+    if (!allocateFsCommitBlocks(ctx,
+                                {.fsNodeCount = 0, .extentRefSlots = 0, .dataBlocks = 0},
+                                &newBlocks,
+                                &chunk1BitmapBlock,
+                                blockers)) {
         return false;
     }
-    return finalizeSnapshotRevert({.ctx = ctx,
-                                   .snapshotXid = target.snapXid,
-                                   .frozenSblockOid = target.sblockOid,
-                                   .oldSnapMetaTree = oldSnapMetaTree,
-                                   .newBlocks = newBlocks,
-                                   .chunk1BitmapBlock = chunk1BitmapBlock},
-                                  result,
-                                  blockers);
+    return finalizeSnapshotRevert(
+        {
+            .ctx = ctx,
+            .snapshotXid = target.snapXid,
+            .frozenSblockOid = target.sblockOid,
+            .oldSnapMetaTree = oldSnapMetaTree,
+            .newBlocks = newBlocks,
+            .chunk1BitmapBlock = chunk1BitmapBlock,
+        },
+        result,
+        blockers);
 }
 
 struct ApfsDeleteRequest {
@@ -19086,7 +19526,12 @@ bool buildDeleteLayout(const ApfsDeleteLayoutInput& in,
     // reservation under-sizes and the omap tree overruns the extent-ref blocks.
     const qsizetype volMappings = nodeCount + in.retainedMappingCount;
     if (!allocateFsCommitBlocks(ctx,
-                                {nodeCount, extentRefSlots, 0, volMappings},
+                                {
+                                    .fsNodeCount = nodeCount,
+                                    .extentRefSlots = extentRefSlots,
+                                    .dataBlocks = 0,
+                                    .volMappingCount = volMappings,
+                                },
                                 &out->newBlocks,
                                 &out->chunk1BitmapBlock,
                                 blockers)) {
@@ -19220,7 +19665,11 @@ bool restoreRenamePayload(ApfsRootFilePayload* file,
     const QVector<ApfsDataExtent> recovered =
         recoverFileDataExtents(in.image, in.geometry, in.chain, file->fileId, blockers);
     return preserveFileExtentsAndState(
-        {in.image, in.geometry, in.chain}, recovered, owners.value(file->fileId), file, blockers);
+        {.image = in.image, .geometry = in.geometry, .chain = in.chain},
+        recovered,
+        owners.value(file->fileId),
+        file,
+        blockers);
 }
 
 // A rename/move fails if the destination parent already holds a file with the new name (excluding
@@ -19264,10 +19713,12 @@ void applyRenameToSourceInode(ApfsRootFilePayload* file,
     if (sibs.size() >= 2) {
         coalesceHardlinkNamesRenaming(file,
                                       sibs,
-                                      {.oldName = in.oldName,
-                                       .oldParent = in.targetParentId,
-                                       .newName = in.newName,
-                                       .newParent = destParent});
+                                      {
+                                          .oldName = in.oldName,
+                                          .oldParent = in.targetParentId,
+                                          .newName = in.newName,
+                                          .newParent = destParent,
+                                      });
         return;
     }
     file->fileName = in.newName;
@@ -19344,11 +19795,12 @@ bool buildRenameFileList(const ApfsRenameListInput& in,
                          QStringList* blockers) {
     const QHash<uint64_t, uint64_t> owners =
         parseExtentRefOwners(in.image, in.geometry, in.chain.extentRef, blockers);
-    const RenameEntryContext ctx{.in = in,
-                                 .destParent = in.destinationParentId != 0 ? in.destinationParentId
-                                                                           : in.targetParentId,
-                                 .sourceFileId = findRenameSourceFileId(in),
-                                 .owners = owners};
+    const RenameEntryContext ctx{
+        .in = in,
+        .destParent = in.destinationParentId != 0 ? in.destinationParentId : in.targetParentId,
+        .sourceFileId = findRenameSourceFileId(in),
+        .owners = owners,
+    };
     RenameBuildState state;
     for (const ApfsRootFilePayload& file : in.allFiles) {
         if (!appendRenameEntry(file, ctx, &state, files, blockers)) {
@@ -19592,8 +20044,10 @@ bool commitInPlaceDirectoryDelete(QIODevice* image,
         return false;
     }
     QVector<ApfsRootFilePayload> files;
-    if (!recoverPreservedFiles(
-            {ctx.image, ctx.geometry, ctx.chain}, request.existingFiles, &files, blockers)) {
+    if (!recoverPreservedFiles({.image = ctx.image, .geometry = ctx.geometry, .chain = ctx.chain},
+                               request.existingFiles,
+                               &files,
+                               blockers)) {
         return false;
     }
     QVector<ApfsFsTreeNode> fsNodes;
@@ -19612,27 +20066,35 @@ bool commitInPlaceDirectoryDelete(QIODevice* image,
     QVector<uint64_t> newBlocks;
     uint64_t directoryChunk1Bitmap = 0;
     if (!allocateFsCommitBlocks(ctx,
-                                {nodeCount, 0, 0, nodeCount + diverge.retainedMappings.size()},
+                                {
+                                    .fsNodeCount = nodeCount,
+                                    .extentRefSlots = 0,
+                                    .dataBlocks = 0,
+                                    .volMappingCount = nodeCount + diverge.retainedMappings.size(),
+                                },
                                 &newBlocks,
                                 &directoryChunk1Bitmap,
                                 blockers)) {
         return false;
     }
-    return finalizeFsCommit({.ctx = ctx,
-                             .newXid = ctx.live.xid + 1,
-                             .fsNodes = fsNodes,
-                             .newBlocks = newBlocks,
-                             .files = files,
-                             .extentRefNew = 0,
-                             .freedDataBlocks = {},
-                             .dataBlocksNew = 0,
-                             .fileCountDelta = 0,
-                             .directoryCountDelta = -1,
-                             .nextObjIdDelta = 0,
-                             .chunk1BitmapBlock = directoryChunk1Bitmap,
-                             .diverge = diverge},
-                            result,
-                            blockers);
+    return finalizeFsCommit(
+        {
+            .ctx = ctx,
+            .newXid = ctx.live.xid + 1,
+            .fsNodes = fsNodes,
+            .newBlocks = newBlocks,
+            .files = files,
+            .extentRefNew = 0,
+            .freedDataBlocks = {},
+            .dataBlocksNew = 0,
+            .fileCountDelta = 0,
+            .directoryCountDelta = -1,
+            .nextObjIdDelta = 0,
+            .chunk1BitmapBlock = directoryChunk1Bitmap,
+            .diverge = diverge,
+        },
+        result,
+        blockers);
 }
 
 struct ApfsDirectoryRenameRequest {
@@ -19781,8 +20243,10 @@ bool commitInPlaceDirectoryRename(QIODevice* image,
         return false;
     }
     QVector<ApfsRootFilePayload> files;
-    if (!recoverPreservedFiles(
-            {ctx.image, ctx.geometry, ctx.chain}, request.existingFiles, &files, blockers)) {
+    if (!recoverPreservedFiles({.image = ctx.image, .geometry = ctx.geometry, .chain = ctx.chain},
+                               request.existingFiles,
+                               &files,
+                               blockers)) {
         return false;
     }
     QVector<ApfsFsTreeNode> fsNodes;
@@ -19801,27 +20265,35 @@ bool commitInPlaceDirectoryRename(QIODevice* image,
     QVector<uint64_t> newBlocks;
     uint64_t renameChunk1Bitmap = 0;
     if (!allocateFsCommitBlocks(ctx,
-                                {nodeCount, 0, 0, nodeCount + diverge.retainedMappings.size()},
+                                {
+                                    .fsNodeCount = nodeCount,
+                                    .extentRefSlots = 0,
+                                    .dataBlocks = 0,
+                                    .volMappingCount = nodeCount + diverge.retainedMappings.size(),
+                                },
                                 &newBlocks,
                                 &renameChunk1Bitmap,
                                 blockers)) {
         return false;
     }
-    return finalizeFsCommit({.ctx = ctx,
-                             .newXid = ctx.live.xid + 1,
-                             .fsNodes = fsNodes,
-                             .newBlocks = newBlocks,
-                             .files = files,
-                             .extentRefNew = 0,
-                             .freedDataBlocks = {},
-                             .dataBlocksNew = 0,
-                             .fileCountDelta = 0,
-                             .directoryCountDelta = 0,
-                             .nextObjIdDelta = 0,
-                             .chunk1BitmapBlock = renameChunk1Bitmap,
-                             .diverge = diverge},
-                            result,
-                            blockers);
+    return finalizeFsCommit(
+        {
+            .ctx = ctx,
+            .newXid = ctx.live.xid + 1,
+            .fsNodes = fsNodes,
+            .newBlocks = newBlocks,
+            .files = files,
+            .extentRefNew = 0,
+            .freedDataBlocks = {},
+            .dataBlocksNew = 0,
+            .fileCountDelta = 0,
+            .directoryCountDelta = 0,
+            .nextObjIdDelta = 0,
+            .chunk1BitmapBlock = renameChunk1Bitmap,
+            .diverge = diverge,
+        },
+        result,
+        blockers);
 }
 
 struct ApfsRenameOrMoveInput {
@@ -19841,22 +20313,26 @@ bool commitInPlaceRenameOrMove(QIODevice* image,
                                QStringList* blockers) {
     if (directoryIdUnder(in.directories, in.sourceParentId, in.oldName) != 0) {
         return commitInPlaceDirectoryRename(image,
-                                            {in.allFiles,
-                                             in.directories,
-                                             in.oldName,
-                                             in.newName,
-                                             in.sourceParentId,
-                                             in.destinationParentId},
+                                            {
+                                                .existingFiles = in.allFiles,
+                                                .existingDirectories = in.directories,
+                                                .oldName = in.oldName,
+                                                .newName = in.newName,
+                                                .sourceParentId = in.sourceParentId,
+                                                .destinationParentId = in.destinationParentId,
+                                            },
                                             result,
                                             blockers);
     }
     return commitInPlaceFileRename(image,
-                                   {in.allFiles,
-                                    in.oldName,
-                                    in.newName,
-                                    in.directories,
-                                    in.sourceParentId,
-                                    in.destinationParentId},
+                                   {
+                                       .allFiles = in.allFiles,
+                                       .oldName = in.oldName,
+                                       .newName = in.newName,
+                                       .directories = in.directories,
+                                       .parentDirectoryId = in.sourceParentId,
+                                       .destinationParentDirectoryId = in.destinationParentId,
+                                   },
                                    result,
                                    blockers);
 }
@@ -20116,16 +20592,19 @@ bool planReplaceDeleteHalf(const ApfsFsCommitContext& ctx,
                            ApfsReplaceDeletePlan* out,
                            QStringList* blockers) {
     QVector<ApfsRootFilePayload> remaining;
-    if (!buildDeleteFileList({ctx.image,
-                              ctx.geometry,
-                              ctx.chain,
-                              replacedRequest.allFiles,
-                              replacedRequest.targetName,
-                              replacedRequest.targetParentId},
-                             &remaining,
-                             &out->replaced,
-                             &out->nameDelete,
-                             blockers)) {
+    if (!buildDeleteFileList(
+            {
+                .image = ctx.image,
+                .geometry = ctx.geometry,
+                .chain = ctx.chain,
+                .allFiles = replacedRequest.allFiles,
+                .targetName = replacedRequest.targetName,
+                .targetParentId = replacedRequest.targetParentId,
+            },
+            &remaining,
+            &out->replaced,
+            &out->nameDelete,
+            blockers)) {
         return false;
     }
     // A hard-link NAME delete keeps the inode, so it frees no data at all.
@@ -20165,13 +20644,15 @@ bool buildReplaceInsertHalf(const ApfsReplaceInsertInputs& in,
         return false;
     }
     if (!reserveInsertLayout(ctx,
-                             {.nodeCount = sizing.nodeCount,
-                              .volMappingCount = sizing.nodeCount +
-                                                 diverge->retainedMappings.size(),
-                              .extentRefRecords = sizing.extentRefRecords,
-                              .dataBlocks = dataBlocks,
-                              .cowExtentRef = dataBlocks > 0 || diverge->active ||
-                                              request.cloneSourcePrivateId != 0},
+                             {
+                                 .nodeCount = sizing.nodeCount,
+                                 .volMappingCount = sizing.nodeCount +
+                                                    diverge->retainedMappings.size(),
+                                 .extentRefRecords = sizing.extentRefRecords,
+                                 .dataBlocks = dataBlocks,
+                                 .cowExtentRef = dataBlocks > 0 || diverge->active ||
+                                                 request.cloneSourcePrivateId != 0,
+                             },
                              layout,
                              blockers)) {
         return false;
@@ -20214,7 +20695,11 @@ bool commitInPlaceFileReplace(QIODevice* image,
     ApfsInsertLayout layout;
     ApfsInsertFsNodes built;
     const uint64_t dataBlocks = roundedBlockCount(request.payloadSize(), ctx.geometry.blockSize);
-    if (!buildReplaceInsertHalf({ctx, request, dataBlocks}, &diverge, &layout, &built, blockers)) {
+    if (!buildReplaceInsertHalf({.ctx = ctx, .request = request, .dataBlocks = dataBlocks},
+                                &diverge,
+                                &layout,
+                                &built,
+                                blockers)) {
         return false;
     }
 
@@ -20223,23 +20708,26 @@ bool commitInPlaceFileReplace(QIODevice* image,
     // necessarily a regular file) plus the insert's +1 for the file arriving.
     const ApfsDeleteCountDeltas removed = deleteCountDeltas(del.replaced, del.nameDelete);
     const int64_t inserted = request.hardlinkTargetId != 0 ? 0 : 1;
-    return finalizeFsCommit({.ctx = ctx,
-                             .newXid = ctx.live.xid + 1,
-                             .fsNodes = built.nodes,
-                             .newBlocks = layout.newBlocks,
-                             .files = built.files,
-                             .extentRefNew = layout.extentRefBlocks.value(0),
-                             .extentRefBlocks = layout.extentRefBlocks,
-                             .freedDataBlocks = freedDataBlocks,
-                             .dataBlocksNew = static_cast<int64_t>(dataBlocks),
-                             .fileCountDelta = inserted + removed.files,
-                             .symlinkCountDelta = removed.symlinks,
-                             .otherObjectCountDelta = removed.others,
-                             .nextObjIdDelta = insertNextObjIdDelta(request),
-                             .chunk1BitmapBlock = layout.chunk1BitmapBlock,
-                             .diverge = diverge},
-                            result,
-                            blockers);
+    return finalizeFsCommit(
+        {
+            .ctx = ctx,
+            .newXid = ctx.live.xid + 1,
+            .fsNodes = built.nodes,
+            .newBlocks = layout.newBlocks,
+            .files = built.files,
+            .extentRefNew = layout.extentRefBlocks.value(0),
+            .extentRefBlocks = layout.extentRefBlocks,
+            .freedDataBlocks = freedDataBlocks,
+            .dataBlocksNew = static_cast<int64_t>(dataBlocks),
+            .fileCountDelta = inserted + removed.files,
+            .symlinkCountDelta = removed.symlinks,
+            .otherObjectCountDelta = removed.others,
+            .nextObjIdDelta = insertNextObjIdDelta(request),
+            .chunk1BitmapBlock = layout.chunk1BitmapBlock,
+            .diverge = diverge,
+        },
+        result,
+        blockers);
 }
 
 bool commitInPlaceRootFileWrite(QIODevice* image,
@@ -20279,7 +20767,12 @@ bool commitInPlaceRootFileWrite(QIODevice* image,
     // between them left the file deleted and the replacement absent.
     return commitInPlaceFileReplace(image,
                                     insert,
-                                    {request.allFiles, request.directories, fileName, parentId},
+                                    {
+                                        .allFiles = request.allFiles,
+                                        .directories = request.directories,
+                                        .targetName = fileName,
+                                        .targetParentId = parentId,
+                                    },
                                     result,
                                     blockers);
 }
@@ -20480,14 +20973,17 @@ bool collectFullFsTree(const QString& sourcePath,
         return false;
     }
     QSet<quint64> visitedDirectories;
-    return collectDirectorySubtree({.sourcePath = sourcePath,
-                                    .files = files,
-                                    .directories = directories,
-                                    .blockers = blockers,
-                                    .visitedDirectories = &visitedDirectories},
-                                   QStringLiteral("/"),
-                                   kApfsRootDirectoryId,
-                                   0);
+    return collectDirectorySubtree(
+        {
+            .sourcePath = sourcePath,
+            .files = files,
+            .directories = directories,
+            .blockers = blockers,
+            .visitedDirectories = &visitedDirectories,
+        },
+        QStringLiteral("/"),
+        kApfsRootDirectoryId,
+        0);
 }
 
 // A7 (A-h) clone: the shared data stream id and logical size a clone inherits from its
@@ -20517,7 +21013,7 @@ bool prepareCloneSource(QVector<ApfsRootFilePayload>* existingFiles,
             return false;
         }
         file.extraInodeFlags |= kApfsInodeFlagWasEverCloned;
-        *out = {file.fileId, fileLogicalSize(file)};
+        *out = {.privateId = file.fileId, .logicalSize = fileLogicalSize(file)};
         return true;
     }
     blockers->append(
@@ -20928,13 +21424,15 @@ struct GeneratedObjectMapTreeExpectation {
 
 bool appendGeneratedObjectMapTreeBlockers(const GeneratedObjectMapTreeExpectation& expected) {
     const int before = static_cast<int>(expected.blockers->size());
-    appendGeneratedHeaderBlockers({.block = expected.block,
-                                   .blockIndex = expected.blockIndex,
-                                   .expectedOid = expected.blockIndex,
-                                   .expectedType = kApfsObjectTypeBtreePhysical,
-                                   .expectedSubtype = 0x00'00'00'0B,
-                                   .allowChecksumRepair = expected.allowChecksumRepair,
-                                   .blockers = expected.blockers});
+    appendGeneratedHeaderBlockers({
+        .block = expected.block,
+        .blockIndex = expected.blockIndex,
+        .expectedOid = expected.blockIndex,
+        .expectedType = kApfsObjectTypeBtreePhysical,
+        .expectedSubtype = 0x00'00'00'0B,
+        .allowChecksumRepair = expected.allowChecksumRepair,
+        .blockers = expected.blockers,
+    });
     const uint16_t flags = le16(*expected.block, kApfsBtreeNodeFlagsOffset);
     appendGeneratedLayoutBlocker(
         (flags & (kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf | kApfsBtreeNodeFixedKvSize)) ==
@@ -20977,13 +21475,15 @@ struct GeneratedRootTreeExpectation {
 
 bool appendGeneratedRootTreeBlockers(const GeneratedRootTreeExpectation& expected) {
     const int before = static_cast<int>(expected.blockers->size());
-    appendGeneratedHeaderBlockers({.block = expected.block,
-                                   .blockIndex = kApfsFormatRootTreeBlock,
-                                   .expectedOid = kApfsFormatRootTreeOid,
-                                   .expectedType = kApfsObjectTypeBtree,
-                                   .expectedSubtype = kApfsObjectSubtypeFsTree,
-                                   .allowChecksumRepair = expected.allowChecksumRepair,
-                                   .blockers = expected.blockers});
+    appendGeneratedHeaderBlockers({
+        .block = expected.block,
+        .blockIndex = kApfsFormatRootTreeBlock,
+        .expectedOid = kApfsFormatRootTreeOid,
+        .expectedType = kApfsObjectTypeBtree,
+        .expectedSubtype = kApfsObjectSubtypeFsTree,
+        .allowChecksumRepair = expected.allowChecksumRepair,
+        .blockers = expected.blockers,
+    });
     const uint16_t flags = le16(*expected.block, kApfsBtreeNodeFlagsOffset);
     const uint32_t keys = le32(*expected.block, kApfsBtreeNodeCountOffset);
     appendGeneratedLayoutBlocker((flags & (kApfsBtreeNodeRoot | kApfsBtreeNodeLeaf)) ==
@@ -21053,9 +21553,9 @@ QString generatedApfsSingleChunkLimitBlocker(QLatin1StringView purpose, uint64_t
 // allocation bitmap (32768 blocks, ~553 TiB of cibs).
 QString generatedApfsContainerFormatBlocker(QLatin1StringView purpose,
                                             uint64_t blockCount,
-                                            uint32_t blockSize) {
+                                            uint32_t block_size) {
     const PartitionApfsContainerGeometry geometry =
-        PartitionApfsWriter::computeContainerGeometry(blockCount, blockSize);
+        PartitionApfsWriter::computeContainerGeometry(blockCount, block_size);
     // The published address array (inline cibs when cab_count 0, else the cab addresses)
     // sits just past the ip-bitmap free-next ring (which grows with ip_bm_size). When it
     // overflows one block the spaceman object spills into more blocks (Apple/mkapfs size
@@ -21065,10 +21565,10 @@ QString generatedApfsContainerFormatBlocker(QLatin1StringView purpose,
     const uint64_t ipBmSize =
         ipBitmapSizeBlocks(geometry.chunk_count, geometry.cib_count, geometry.cab_count);
     const uint64_t addrEntries = geometry.cab_count > 0 ? geometry.cab_count : geometry.cib_count;
-    const uint64_t spacemanBlocks = spacemanBlockSpan(blockSize, ipBmSize, addrEntries);
-    const uint64_t liveEphemeralEnd = kApfsFormatGenesisSpacemanBlock + (2 * spacemanBlocks) + 3;
-    const bool arrayFits = liveEphemeralEnd <
-                           kApfsFormatCheckpointDataBaseBlock + kApfsFormatCheckpointDataBlocks;
+    const uint64_t spaceman_blocks = spacemanBlockSpan(block_size, ipBmSize, addrEntries);
+    const uint64_t live_ephemeral_end = kApfsFormatGenesisSpacemanBlock + (2 * spaceman_blocks) + 3;
+    const bool array_fits = live_ephemeral_end <
+                            kApfsFormatCheckpointDataBaseBlock + kApfsFormatCheckpointDataBlocks;
     // The genesis/live IP usage bitmap is a single 4096-byte block; the live
     // checkpoint marks every internal-pool block it owns (immutable cibs + cabs +
     // metadata-chunk bitmaps + the six-block cib0/cab0 rotation), which must fit.
@@ -21079,8 +21579,8 @@ QString generatedApfsContainerFormatBlocker(QLatin1StringView purpose,
         (seedData + kApfsSpacemanBlocksPerChunk - 1) / kApfsSpacemanBlocksPerChunk);
     const uint64_t liveIpUsage = geometry.cib_count + geometry.cab_count + metadataChunks + 6;
     const bool ipUsageFits = liveIpUsage < kApfsSpacemanBlocksPerChunk;
-    if (arrayFits && ipUsageFits) {
-        return QString();
+    if (array_fits && ipUsageFits) {
+        return {};
     }
     return QStringLiteral(
                "APFS %1 supports S.A.K.-generated containers up to the CAB tier whose published "
@@ -21128,20 +21628,22 @@ bool readGeneratedApfsLayoutBlocks(const GeneratedApfsLayoutContext& context,
                                    GeneratedApfsLayoutBlocks* blocks) {
     const ApfsFormatEphemeralLayout ephemeral = apfsFormatEphemeralLayoutForBlockCount(
         context.geometry.blockSize, context.geometry.blockCount);
-    const std::array<std::pair<uint64_t, QByteArray*>, 12> targets{{
-        {kApfsFormatNxsbBlock, &blocks->nxsb},
-        {kApfsFormatCheckpointMapBlock, &blocks->checkpointMap},
-        {kApfsFormatCheckpointNxsbCopyBlock, &blocks->nxsbCopy},
-        {kApfsFormatContainerOmapBlock, &blocks->containerOmap},
-        {kApfsFormatContainerOmapTreeBlock, &blocks->containerOmapTree},
-        {kApfsFormatVolumeSuperblockBlock, &blocks->volume},
-        {kApfsFormatVolumeOmapBlock, &blocks->volumeOmap},
-        {kApfsFormatVolumeOmapTreeBlock, &blocks->volumeOmapTree},
-        {kApfsFormatRootTreeBlock, &blocks->rootTree},
-        {ephemeral.liveSpaceman, &blocks->spaceman},
-        {ephemeral.liveReaper, &blocks->reaper},
-        {kApfsFormatChunkInfoBlock, &blocks->chunkInfo},
-    }};
+    const std::array<std::pair<uint64_t, QByteArray*>, 12> targets{
+        {
+            {kApfsFormatNxsbBlock, &blocks->nxsb},
+            {kApfsFormatCheckpointMapBlock, &blocks->checkpointMap},
+            {kApfsFormatCheckpointNxsbCopyBlock, &blocks->nxsbCopy},
+            {kApfsFormatContainerOmapBlock, &blocks->containerOmap},
+            {kApfsFormatContainerOmapTreeBlock, &blocks->containerOmapTree},
+            {kApfsFormatVolumeSuperblockBlock, &blocks->volume},
+            {kApfsFormatVolumeOmapBlock, &blocks->volumeOmap},
+            {kApfsFormatVolumeOmapTreeBlock, &blocks->volumeOmapTree},
+            {kApfsFormatRootTreeBlock, &blocks->rootTree},
+            {ephemeral.liveSpaceman, &blocks->spaceman},
+            {ephemeral.liveReaper, &blocks->reaper},
+            {kApfsFormatChunkInfoBlock, &blocks->chunkInfo},
+        },
+    };
     for (const auto& [blockIndex, target] : targets) {
         if (!readGeneratedLayoutBlock(
                 context.image, context.geometry, blockIndex, target, context.blockers)) {
@@ -21153,12 +21655,14 @@ bool readGeneratedApfsLayoutBlocks(const GeneratedApfsLayoutContext& context,
 
 void appendGeneratedNxsbBlockers(const GeneratedApfsLayoutContext& context,
                                  const GeneratedApfsLayoutBlocks& blocks) {
-    appendGeneratedHeaderBlockers({.block = &blocks.nxsb,
-                                   .blockIndex = kApfsFormatNxsbBlock,
-                                   .expectedOid = kApfsFormatNxsbOid,
-                                   .expectedType = kApfsObjectTypeNxSuperblock,
-                                   .allowChecksumRepair = context.allowChecksumRepair,
-                                   .blockers = context.blockers});
+    appendGeneratedHeaderBlockers({
+        .block = &blocks.nxsb,
+        .blockIndex = kApfsFormatNxsbBlock,
+        .expectedOid = kApfsFormatNxsbOid,
+        .expectedType = kApfsObjectTypeNxSuperblock,
+        .allowChecksumRepair = context.allowChecksumRepair,
+        .blockers = context.blockers,
+    });
     appendGeneratedLayoutBlocker(le32(blocks.nxsb, kApfsObjectMagicOffset) == kApfsMagicNxsb,
                                  QStringLiteral("APFS generated/minimal NXSB magic mismatch"),
                                  context.blockers);
@@ -21241,12 +21745,14 @@ void appendGeneratedNxsbCheckpointBlockers(const GeneratedApfsLayoutContext& con
 void appendGeneratedCheckpointMapBlockers(const GeneratedApfsLayoutContext& context,
                                           const GeneratedApfsLayoutBlocks& blocks,
                                           const ApfsFormatEphemeralLayout& ephemeral) {
-    appendGeneratedHeaderBlockers({.block = &blocks.checkpointMap,
-                                   .blockIndex = kApfsFormatCheckpointMapBlock,
-                                   .expectedOid = kApfsFormatCheckpointMapBlock,
-                                   .expectedType = kApfsObjectTypeCheckpointMap,
-                                   .allowChecksumRepair = context.allowChecksumRepair,
-                                   .blockers = context.blockers});
+    appendGeneratedHeaderBlockers({
+        .block = &blocks.checkpointMap,
+        .blockIndex = kApfsFormatCheckpointMapBlock,
+        .expectedOid = kApfsFormatCheckpointMapBlock,
+        .expectedType = kApfsObjectTypeCheckpointMap,
+        .allowChecksumRepair = context.allowChecksumRepair,
+        .blockers = context.blockers,
+    });
     appendGeneratedLayoutBlocker(
         le32(blocks.checkpointMap, kApfsCheckpointMapFlagsOffset) == kApfsCheckpointMapLastFlag &&
             le32(blocks.checkpointMap, kApfsCheckpointMapCountOffset) == 4,
@@ -21257,9 +21763,11 @@ void appendGeneratedCheckpointMapBlockers(const GeneratedApfsLayoutContext& cont
         context,
         blocks.checkpointMap,
         entry,
-        {.type = kApfsObjectTypeSpaceman,
-         .oid = kApfsFormatSpacemanOid,
-         .paddr = ephemeral.liveSpaceman},
+        {
+            .type = kApfsObjectTypeSpaceman,
+            .oid = kApfsFormatSpacemanOid,
+            .paddr = ephemeral.liveSpaceman,
+        },
         QStringLiteral("APFS generated/minimal checkpoint map must resolve the space manager"));
     appendCheckpointMapEntryBlocker(
         context,
@@ -21267,18 +21775,22 @@ void appendGeneratedCheckpointMapBlockers(const GeneratedApfsLayoutContext& cont
         entry + kApfsCheckpointMapEntryBytes,
         {.type = kApfsObjectTypeReaper, .oid = kApfsFormatReaperOid, .paddr = ephemeral.liveReaper},
         QStringLiteral("APFS generated/minimal checkpoint map must resolve the reaper"));
-    appendGeneratedHeaderBlockers({.block = &blocks.reaper,
-                                   .blockIndex = ephemeral.liveReaper,
-                                   .expectedOid = kApfsFormatReaperOid,
-                                   .expectedType = kApfsObjectTypeReaper,
-                                   .allowChecksumRepair = context.allowChecksumRepair,
-                                   .blockers = context.blockers});
-    appendGeneratedHeaderBlockers({.block = &blocks.chunkInfo,
-                                   .blockIndex = kApfsFormatChunkInfoBlock,
-                                   .expectedOid = kApfsFormatChunkInfoBlock,
-                                   .expectedType = kApfsObjectTypeChunkInfoBlock,
-                                   .allowChecksumRepair = context.allowChecksumRepair,
-                                   .blockers = context.blockers});
+    appendGeneratedHeaderBlockers({
+        .block = &blocks.reaper,
+        .blockIndex = ephemeral.liveReaper,
+        .expectedOid = kApfsFormatReaperOid,
+        .expectedType = kApfsObjectTypeReaper,
+        .allowChecksumRepair = context.allowChecksumRepair,
+        .blockers = context.blockers,
+    });
+    appendGeneratedHeaderBlockers({
+        .block = &blocks.chunkInfo,
+        .blockIndex = kApfsFormatChunkInfoBlock,
+        .expectedOid = kApfsFormatChunkInfoBlock,
+        .expectedType = kApfsObjectTypeChunkInfoBlock,
+        .allowChecksumRepair = context.allowChecksumRepair,
+        .blockers = context.blockers,
+    });
     appendGeneratedLayoutBlocker(
         le64(blocks.chunkInfo, kApfsChunkInfoEntriesOffset + kApfsChunkInfoEntryBitmapAddrOffset) ==
             kApfsFormatChunkBitmapBlock,
@@ -21318,12 +21830,14 @@ void appendGeneratedOmapSnapshotStateBlockers(const QByteArray& omap,
 
 void appendGeneratedContainerMapBlockers(const GeneratedApfsLayoutContext& context,
                                          const GeneratedApfsLayoutBlocks& blocks) {
-    appendGeneratedHeaderBlockers({.block = &blocks.containerOmap,
-                                   .blockIndex = kApfsFormatContainerOmapBlock,
-                                   .expectedOid = kApfsFormatContainerOmapOid,
-                                   .expectedType = kApfsObjectTypeObjectMap,
-                                   .allowChecksumRepair = context.allowChecksumRepair,
-                                   .blockers = context.blockers});
+    appendGeneratedHeaderBlockers({
+        .block = &blocks.containerOmap,
+        .blockIndex = kApfsFormatContainerOmapBlock,
+        .expectedOid = kApfsFormatContainerOmapOid,
+        .expectedType = kApfsObjectTypeObjectMap,
+        .allowChecksumRepair = context.allowChecksumRepair,
+        .blockers = context.blockers,
+    });
     appendGeneratedLayoutBlocker(
         le64(blocks.containerOmap, kApfsOmapTreeOidOffset) == kApfsFormatContainerOmapTreeBlock,
         QStringLiteral("APFS generated/minimal container object-map tree mismatch"),
@@ -21331,12 +21845,14 @@ void appendGeneratedContainerMapBlockers(const GeneratedApfsLayoutContext& conte
     appendGeneratedOmapSnapshotStateBlockers(blocks.containerOmap,
                                              QStringLiteral("container"),
                                              context.blockers);
-    appendGeneratedObjectMapTreeBlockers({.block = &blocks.containerOmapTree,
-                                          .blockIndex = kApfsFormatContainerOmapTreeBlock,
-                                          .expectedMapOid = kApfsFormatVolumeOid,
-                                          .expectedPhysicalBlock = kApfsFormatVolumeSuperblockBlock,
-                                          .allowChecksumRepair = context.allowChecksumRepair,
-                                          .blockers = context.blockers});
+    appendGeneratedObjectMapTreeBlockers({
+        .block = &blocks.containerOmapTree,
+        .blockIndex = kApfsFormatContainerOmapTreeBlock,
+        .expectedMapOid = kApfsFormatVolumeOid,
+        .expectedPhysicalBlock = kApfsFormatVolumeSuperblockBlock,
+        .allowChecksumRepair = context.allowChecksumRepair,
+        .blockers = context.blockers,
+    });
 }
 
 void appendGeneratedVolumeBlockers(const GeneratedApfsLayoutContext& context,
@@ -21406,12 +21922,14 @@ void appendGeneratedVolumeBlockers(const GeneratedApfsLayoutContext& context,
 
 void appendGeneratedSpacemanBlockers(const GeneratedApfsLayoutContext& context,
                                      const GeneratedApfsLayoutBlocks& blocks) {
-    appendGeneratedHeaderBlockers({.block = &blocks.spaceman,
-                                   .blockIndex = kApfsFormatSpacemanBlock,
-                                   .expectedOid = kApfsFormatSpacemanOid,
-                                   .expectedType = kApfsObjectTypeSpaceman,
-                                   .allowChecksumRepair = context.allowChecksumRepair,
-                                   .blockers = context.blockers});
+    appendGeneratedHeaderBlockers({
+        .block = &blocks.spaceman,
+        .blockIndex = kApfsFormatSpacemanBlock,
+        .expectedOid = kApfsFormatSpacemanOid,
+        .expectedType = kApfsObjectTypeSpaceman,
+        .allowChecksumRepair = context.allowChecksumRepair,
+        .blockers = context.blockers,
+    });
     appendGeneratedLayoutBlocker(
         le32(blocks.spaceman, kApfsSpacemanBlockSizeOffset) == context.geometry.blockSize,
         QStringLiteral("APFS generated/minimal spaceman block size mismatch"),
@@ -21462,11 +21980,13 @@ bool appendGeneratedApfsLayoutBlockers(QIODevice* image,
                                        bool allowChecksumRepair,
                                        QStringList* blockers) {
     const int before = static_cast<int>(blockers->size());
-    const GeneratedApfsLayoutContext context{.image = image,
-                                             .geometry = geometry,
-                                             .purpose = purpose,
-                                             .allowChecksumRepair = allowChecksumRepair,
-                                             .blockers = blockers};
+    const GeneratedApfsLayoutContext context{
+        .image = image,
+        .geometry = geometry,
+        .purpose = purpose,
+        .allowChecksumRepair = allowChecksumRepair,
+        .blockers = blockers,
+    };
     if (!appendGeneratedGeometryBlocker(context)) {
         return false;
     }
@@ -21574,26 +22094,28 @@ bool repairGeneratedApfsObjectChecksumBlocks(QIODevice* image,
     *counters = {};
     QByteArray block(static_cast<qsizetype>(geometry.blockSize), '\0');
     // Everything but the container superblocks; those follow, behind a write barrier.
-    const QVector<uint64_t> generated_metadata_blocks{kApfsFormatCheckpointMapBlock,
-                                                      kApfsFormatContainerOmapBlock,
-                                                      kApfsFormatContainerOmapTreeBlock,
-                                                      kApfsFormatVolumeSuperblockBlock,
-                                                      kApfsFormatVolumeOmapBlock,
-                                                      kApfsFormatVolumeOmapTreeBlock,
-                                                      kApfsFormatRootTreeBlock,
-                                                      kApfsFormatSpacemanBlock,
-                                                      kApfsFormatReaperBlock,
-                                                      kApfsFormatFqMainTreeBlock,
-                                                      kApfsFormatFqIpTreeBlock,
-                                                      kApfsFormatGenesisMapBlock,
-                                                      kApfsFormatGenesisSpacemanBlock,
-                                                      kApfsFormatGenesisReaperBlock,
-                                                      kApfsFormatGhostChunkInfoBlock,
-                                                      kApfsFormatGhostContainerOmapBlock,
-                                                      kApfsFormatGhostContainerOmapTreeBlock,
-                                                      kApfsFormatExtentRefTreeBlock,
-                                                      kApfsFormatSnapMetaTreeBlock,
-                                                      kApfsFormatChunkInfoBlock};
+    const QVector<uint64_t> generated_metadata_blocks{
+        kApfsFormatCheckpointMapBlock,
+        kApfsFormatContainerOmapBlock,
+        kApfsFormatContainerOmapTreeBlock,
+        kApfsFormatVolumeSuperblockBlock,
+        kApfsFormatVolumeOmapBlock,
+        kApfsFormatVolumeOmapTreeBlock,
+        kApfsFormatRootTreeBlock,
+        kApfsFormatSpacemanBlock,
+        kApfsFormatReaperBlock,
+        kApfsFormatFqMainTreeBlock,
+        kApfsFormatFqIpTreeBlock,
+        kApfsFormatGenesisMapBlock,
+        kApfsFormatGenesisSpacemanBlock,
+        kApfsFormatGenesisReaperBlock,
+        kApfsFormatGhostChunkInfoBlock,
+        kApfsFormatGhostContainerOmapBlock,
+        kApfsFormatGhostContainerOmapTreeBlock,
+        kApfsFormatExtentRefTreeBlock,
+        kApfsFormatSnapMetaTreeBlock,
+        kApfsFormatChunkInfoBlock,
+    };
     for (const uint64_t block_index : generated_metadata_blocks) {
         bool repaired = false;
         if (!repairApfsObjectChecksumBlock(
@@ -22017,32 +22539,53 @@ QVector<PartitionApfsImageMutationStep> resizeContainerSteps() {
 
 QVector<PartitionApfsImageMutationStep> volumeLabelChangeSteps() {
     QVector<PartitionApfsImageMutationStep> steps;
-    steps.append({QStringLiteral("preflight-generated-layout"),
-                  QStringLiteral("Verify S.A.K.-generated APFS layout, block geometry, and object "
-                                 "checksums before label mutation"),
-                  false,
-                  false,
-                  {QString(kEvidenceStructureMapping), QString(kEvidenceObjectChecksumVectors)}});
-    steps.append({QStringLiteral("scratch-or-selected-target"),
-                  QStringLiteral("Clone image output or require selected raw partition "
-                                 "confirmation before metadata write"),
-                  false,
-                  false,
-                  {QString(kEvidenceSourceImageHash), QString(kEvidenceScratchImageHash)}});
-    steps.append(
-        {QStringLiteral("volume-superblock-label-update"),
-         QStringLiteral("Update APFS volume superblock name field and restamp object checksum"),
-         true,
-         true,
-         {QString(kEvidenceStructureMapping),
-          QString(kEvidenceObjectChecksumVectors),
-          QString(kEvidenceRollbackBoundary)}});
-    steps.append({QStringLiteral("post-verify"),
-                  QStringLiteral("Reopen target read-only and verify S.A.K. APFS browser reports "
-                                 "the requested volume name"),
-                  false,
-                  false,
-                  {QString(kEvidenceTargetReadback), QString(kEvidenceCrashReplay)}});
+    steps.append({
+        .name = QStringLiteral("preflight-generated-layout"),
+        .description = QStringLiteral(
+            "Verify S.A.K.-generated APFS layout, block geometry, and object "
+            "checksums before label mutation"),
+        .writes_metadata = false,
+        .requires_checkpoint = false,
+        .required_evidence =
+            {
+                QString(kEvidenceStructureMapping),
+                QString(kEvidenceObjectChecksumVectors),
+            },
+    });
+    steps.append({
+        .name = QStringLiteral("scratch-or-selected-target"),
+        .description = QStringLiteral("Clone image output or require selected raw partition "
+                                      "confirmation before metadata write"),
+        .writes_metadata = false,
+        .requires_checkpoint = false,
+        .required_evidence =
+            {
+                QString(kEvidenceSourceImageHash),
+                QString(kEvidenceScratchImageHash),
+            },
+    });
+    steps.append({
+        .name = QStringLiteral("volume-superblock-label-update"),
+        .description =
+            QStringLiteral("Update APFS volume superblock name field and restamp object checksum"),
+        .writes_metadata = true,
+        .requires_checkpoint = true,
+        .required_evidence =
+            {
+                QString(kEvidenceStructureMapping),
+                QString(kEvidenceObjectChecksumVectors),
+                QString(kEvidenceRollbackBoundary),
+            },
+    });
+    steps.append({
+        .name = QStringLiteral("post-verify"),
+        .description = QStringLiteral(
+            "Reopen target read-only and verify S.A.K. APFS browser reports "
+            "the requested volume name"),
+        .writes_metadata = false,
+        .requires_checkpoint = false,
+        .required_evidence = {QString(kEvidenceTargetReadback), QString(kEvidenceCrashReplay)},
+    });
     return steps;
 }
 
@@ -22072,7 +22615,8 @@ QStringList imageOnlyExecutionBlockers() {
         QStringLiteral(
             "APFS image mutation execution is blocked until structured evidence is supplied"),
         QStringLiteral(
-            "Raw APFS media exposure remains blocked until separate hardware proof is supplied")};
+            "Raw APFS media exposure remains blocked until separate hardware proof is supplied"),
+    };
 }
 
 }  // namespace
@@ -22310,7 +22854,8 @@ PartitionApfsImageMutationPlan PartitionApfsWriter::planImageOnlyMutation(
             QStringLiteral("Run fsck_apfs/diskutil read-only verification on the scratch image"),
             QStringLiteral("Reopen the target through S.A.K. read-only APFS browser"),
             QStringLiteral("Read back the APFS volume name and compare the requested label"),
-            QStringLiteral("Record crash-interruption replay artifacts for the metadata write")};
+            QStringLiteral("Record crash-interruption replay artifacts for the metadata write"),
+        };
         return plan;
     }
     plan.post_apply_verification = {
@@ -22320,7 +22865,8 @@ PartitionApfsImageMutationPlan PartitionApfsWriter::planImageOnlyMutation(
         QStringLiteral("Run fsck_apfs/diskutil read-only verification on the scratch image"),
         QStringLiteral("Reopen the scratch image through S.A.K. read-only APFS browser"),
         QStringLiteral("Read back the target path and compare expected size/hash"),
-        QStringLiteral("Record crash-interruption replay artifacts for the checkpoint boundary")};
+        QStringLiteral("Record crash-interruption replay artifacts for the checkpoint boundary"),
+    };
     return plan;
 }
 
@@ -22353,14 +22899,16 @@ PartitionApfsImageMutationPlan PartitionApfsWriter::planImageOnlyFormat(
         QStringLiteral("Open the formatted image through S.A.K. read-only APFS browser"),
         QStringLiteral("Verify the empty root directory and requested APFS volume name"),
         QStringLiteral(
-            "Record crash-interruption replay artifacts for format checkpoint publication")};
+            "Record crash-interruption replay artifacts for format checkpoint publication"),
+    };
     return plan;
 }
 
 using ApfsImageBlock = std::pair<uint64_t, QByteArray>;
 
-static PartitionApfsImageBuildResult formatBuildResult(
-    const PartitionApfsImageFormatRequest& request) {
+namespace {
+
+PartitionApfsImageBuildResult formatBuildResult(const PartitionApfsImageFormatRequest& request) {
     PartitionApfsImageBuildResult result;
     result.image_path = request.image_path.trimmed();
     result.plan = PartitionApfsWriter::planImageOnlyFormat(request.target_container_bytes,
@@ -22385,8 +22933,8 @@ static PartitionApfsImageBuildResult formatBuildResult(
 // volume (so 2 volumes need > 512 MiB, etc.). The additional volumes' six-block sets
 // share chunk 0's reserved prefix, so the metadata-overflow tier (whose prefix spills
 // past chunk 0) is fail-closed for multi-volume until separately certified.
-static bool appendMultiVolumeFormatBlockers(const PartitionApfsImageFormatRequest& request,
-                                            PartitionApfsImageBuildResult* result) {
+bool appendMultiVolumeFormatBlockers(const PartitionApfsImageFormatRequest& request,
+                                     PartitionApfsImageBuildResult* result) {
     const qsizetype extraVolumes = request.additional_volume_names.size();
     if (extraVolumes == 0) {
         return true;
@@ -22437,8 +22985,8 @@ static bool appendMultiVolumeFormatBlockers(const PartitionApfsImageFormatReques
     return true;
 }
 
-static bool appendFormatGeometryBlockers(const PartitionApfsImageFormatRequest& request,
-                                         PartitionApfsImageBuildResult* result) {
+bool appendFormatGeometryBlockers(const PartitionApfsImageFormatRequest& request,
+                                  PartitionApfsImageBuildResult* result) {
     if (request.target_container_bytes % request.block_size_bytes != 0) {
         result->blockers.append(
             QStringLiteral("APFS format target size must be an exact multiple of block size"));
@@ -22452,17 +23000,17 @@ static bool appendFormatGeometryBlockers(const PartitionApfsImageFormatRequest& 
     return appendMultiVolumeFormatBlockers(request, result);
 }
 
-static bool appendFormatCreateBlockers(const PartitionApfsImageFormatRequest& request,
-                                       PartitionApfsImageBuildResult* result) {
+bool appendFormatCreateBlockers(const PartitionApfsImageFormatRequest& request,
+                                PartitionApfsImageBuildResult* result) {
     if (!imagePathIsSafeForCreate(result->image_path, &result->blockers)) {
         return false;
     }
     return appendFormatGeometryBlockers(request, result);
 }
 
-static bool appendRawFormatTargetBlockers(const PartitionApfsImageFormatRequest& request,
-                                          bool rawTarget,
-                                          PartitionApfsImageBuildResult* result) {
+bool appendRawFormatTargetBlockers(const PartitionApfsImageFormatRequest& request,
+                                   bool rawTarget,
+                                   PartitionApfsImageBuildResult* result) {
     if (!rawTarget) {
         return true;
     }
@@ -22479,9 +23027,9 @@ static bool appendRawFormatTargetBlockers(const PartitionApfsImageFormatRequest&
     return true;
 }
 
-static bool appendFileFormatTargetBlockers(const PartitionApfsImageFormatRequest& request,
-                                           bool rawTarget,
-                                           PartitionApfsImageBuildResult* result) {
+bool appendFileFormatTargetBlockers(const PartitionApfsImageFormatRequest& request,
+                                    bool rawTarget,
+                                    PartitionApfsImageBuildResult* result) {
     if (rawTarget) {
         return true;
     }
@@ -22498,8 +23046,8 @@ static bool appendFileFormatTargetBlockers(const PartitionApfsImageFormatRequest
     return true;
 }
 
-static bool appendFormatWipeConfirmationBlocker(const PartitionApfsImageFormatRequest& request,
-                                                PartitionApfsImageBuildResult* result) {
+bool appendFormatWipeConfirmationBlocker(const PartitionApfsImageFormatRequest& request,
+                                         PartitionApfsImageBuildResult* result) {
     if (!request.target_wipe_confirmed) {
         result->blockers.append(
             QStringLiteral("APFS existing-image format requires destructive wipe confirmation"));
@@ -22508,8 +23056,8 @@ static bool appendFormatWipeConfirmationBlocker(const PartitionApfsImageFormatRe
     return true;
 }
 
-static bool appendExistingFormatTargetBlockers(const PartitionApfsImageFormatRequest& request,
-                                               PartitionApfsImageBuildResult* result) {
+bool appendExistingFormatTargetBlockers(const PartitionApfsImageFormatRequest& request,
+                                        PartitionApfsImageBuildResult* result) {
     if (!appendFormatGeometryBlockers(request, result)) {
         return false;
     }
@@ -22518,6 +23066,8 @@ static bool appendExistingFormatTargetBlockers(const PartitionApfsImageFormatReq
            appendFileFormatTargetBlockers(request, rawTarget, result) &&
            appendFormatWipeConfirmationBlocker(request, result);
 }
+
+}  // namespace
 
 // Mark the freshly created image file sparse where the platform supports it, so a
 // large container (the metadata-overflow/CAB tiers reach multiple TiB) materializes
@@ -22738,12 +23288,10 @@ private:
     }
 };
 
-}  // namespace
-
-static bool createSizedApfsImage(const QString& path,
-                                 uint64_t sizeBytes,
-                                 QFile* image,
-                                 QStringList* blockers) {
+bool createSizedApfsImage(const QString& path,
+                          uint64_t sizeBytes,
+                          QFile* image,
+                          QStringList* blockers) {
     ApfsWriterOutput* output = ApfsScratchOutputScope::reserve(path, blockers);
     if (output == nullptr) {
         return false;
@@ -22787,6 +23335,8 @@ struct ExtraApfsVolumes {
     uint64_t blockCount{0};  // total blocks consumed by all additional volumes
 };
 
+}  // namespace
+
 // Place each additional volume's six metadata blocks contiguously from baseBlock
 // (the first volume's reserved-prefix end) and assign its virtual OIDs. The first
 // volume owns OIDs 1026 (superblock) and 1028 (root tree); each additional volume k
@@ -22823,6 +23373,8 @@ constexpr uint64_t kApfsEncryptionIterations = 100'000;
 const QByteArray kApfsVekBlobFlags = QByteArray::fromHex("000000000100bcac");
 const QByteArray kApfsKekBlobFlags = QByteArray::fromHex("000000000200bcac");
 
+namespace {
+
 struct ApfsEncryptionMaterial {
     bool ok{false};
     QByteArray vek{};                   // 32-byte AES-XTS volume key
@@ -22846,10 +23398,10 @@ struct ApfsEncryptionInputs {
 
 /// @brief Fletcher-stamp a plaintext keybag block then AES-XTS-encrypt the whole
 /// 4096B block with @p uuid||uuid (tweak base = blockAddr * 8).
-static QByteArray sealKeybagBlock(QByteArray plaintext,
-                                  const QByteArray& uuid,
-                                  uint64_t blockAddr,
-                                  QStringList* blockers) {
+QByteArray sealKeybagBlock(QByteArray plaintext,
+                           const QByteArray& uuid,
+                           uint64_t blockAddr,
+                           QStringList* blockers) {
     if (!stampApfsObjectBlock(&plaintext, blockers)) {
         return {};
     }
@@ -22858,10 +23410,10 @@ static QByteArray sealKeybagBlock(QByteArray plaintext,
 
 /// @brief Build one per-volume-keybag unlock record: the volume KEK wrapped by a
 /// credential (password or recovery key) via PBKDF2-HMAC-SHA256, keyed by @p uuid.
-static sak::apfs_keybag::KeybagEntry buildVolumeUnlockRecord(const QByteArray& kek,
-                                                             const QByteArray& credential,
-                                                             const QByteArray& uuid,
-                                                             QStringList* blockers) {
+sak::apfs_keybag::KeybagEntry buildVolumeUnlockRecord(const QByteArray& kek,
+                                                      const QByteArray& credential,
+                                                      const QByteArray& uuid,
+                                                      QStringList* blockers) {
     using namespace sak::apfs_crypto;
     const QByteArray salt = randomBytes(16);
     const QByteArray derived = pbkdf2Sha256(credential, salt, kApfsEncryptionIterations, 32);
@@ -22878,15 +23430,15 @@ static sak::apfs_keybag::KeybagEntry buildVolumeUnlockRecord(const QByteArray& k
                                         .outerSalt = randomBytes(8),
                                         .iterations = kApfsEncryptionIterations,
                                         .salt = salt});
-    return {uuid, sak::apfs_keybag::kKbTagVolumeUnlockRecords, kekBlob};
+    return {.uuid = uuid, .tag = sak::apfs_keybag::kKbTagVolumeUnlockRecords, .keydata = kekBlob};
 }
 
 /// @brief Generate the VEK/KEK, build the container + per-volume keybags from the
 /// user password (and optional recovery key), and return both keybag blocks
 /// encrypted + ready to place. With a recovery key the volume keybag gets a second
 /// unlock record so the volume unlocks by EITHER the password or the recovery key.
-static ApfsEncryptionMaterial buildApfsEncryptionMaterial(const ApfsEncryptionInputs& in,
-                                                          QStringList* blockers) {
+ApfsEncryptionMaterial buildApfsEncryptionMaterial(const ApfsEncryptionInputs& in,
+                                                   QStringList* blockers) {
     using namespace sak::apfs_crypto;
     using namespace sak::apfs_keybag;
     const QByteArray& volumeUuid = in.volumeUuid;
@@ -22900,7 +23452,8 @@ static ApfsEncryptionMaterial buildApfsEncryptionMaterial(const ApfsEncryptionIn
         return mat;
     }
     QList<KeybagEntry> volumeEntries{
-        buildVolumeUnlockRecord(kek, in.password.toUtf8(), volumeUuid, blockers)};
+        buildVolumeUnlockRecord(kek, in.password.toUtf8(), volumeUuid, blockers),
+    };
     if (!in.recoveryKey.isEmpty()) {
         const QByteArray prkUuid =
             QUuid::fromString(QString::fromLatin1(kApfsRecoveryKeyUuid)).toRfc4122();
@@ -22931,8 +23484,13 @@ static ApfsEncryptionMaterial buildApfsEncryptionMaterial(const ApfsEncryptionIn
     // apfsck-conformant layout with the raw 40-byte wrapped VEK as the VOLUME_KEY;
     // ONEKEY keeps Apple's aligned DER vekBlob (never apfsck'd, kernel-certified).
     const QList<KeybagEntry> containerEntries{
-        {volumeUuid, kKbTagVolumeUnlockRecords, prange},
-        {volumeUuid, kKbTagVolumeKey, in.perFileContainerKeybag ? wrappedVek : vekBlob}};
+        {.uuid = volumeUuid, .tag = kKbTagVolumeUnlockRecords, .keydata = prange},
+        {
+            .uuid = volumeUuid,
+            .tag = kKbTagVolumeKey,
+            .keydata = in.perFileContainerKeybag ? wrappedVek : vekBlob,
+        },
+    };
     const QByteArray containerKb =
         in.perFileContainerKeybag
             ? buildApfsckContainerKeybagBlock(
@@ -22967,24 +23525,27 @@ struct ApfsFormatEncryption {
 
 /// @brief Resolve the encryption plan for a format request. The two keybags take
 /// the next blocks after the reserved metadata prefix at @p baseReserved.
-static ApfsFormatEncryption prepareFormatEncryption(const PartitionApfsImageFormatRequest& request,
-                                                    uint64_t baseReserved,
-                                                    const QByteArray& containerUuid,
-                                                    const QByteArray& volumeUuid,
-                                                    QStringList* blockers) {
+ApfsFormatEncryption prepareFormatEncryption(const PartitionApfsImageFormatRequest& request,
+                                             uint64_t baseReserved,
+                                             const QByteArray& containerUuid,
+                                             const QByteArray& volumeUuid,
+                                             QStringList* blockers) {
     ApfsFormatEncryption enc;
     if (request.volume_password.isEmpty()) {
         return enc;
     }
     const ApfsEncryptionMaterial mat = buildApfsEncryptionMaterial(
-        {.password = request.volume_password,
-         .recoveryKey = request.recovery_key,
-         .containerUuid = containerUuid,
-         .volumeUuid = volumeUuid,
-         .containerKbBlock = baseReserved,
-         .volumeKbBlock = baseReserved + 1,
-         .blockSize = static_cast<int>(request.block_size_bytes),
-         .perFileContainerKeybag = request.per_file_encryption && !request.per_file_kernel_variant},
+        {
+            .password = request.volume_password,
+            .recoveryKey = request.recovery_key,
+            .containerUuid = containerUuid,
+            .volumeUuid = volumeUuid,
+            .containerKbBlock = baseReserved,
+            .volumeKbBlock = baseReserved + 1,
+            .blockSize = static_cast<int>(request.block_size_bytes),
+            .perFileContainerKeybag = request.per_file_encryption &&
+                                      !request.per_file_kernel_variant,
+        },
         blockers);
     if (!mat.ok) {
         // Key material failed (blocker already recorded). Leave the plan disabled so
@@ -23017,7 +23578,7 @@ static ApfsFormatEncryption prepareFormatEncryption(const PartitionApfsImageForm
 /// and recompute its Fletcher-64 checksum. Per-file volumes flag the (plaintext)
 /// fs-tree object rather than XTS-encrypting it, which apfsck requires for a
 /// v_encrypted volume's fs-tree object.
-static void setApfsObjectEncryptedFlag(QByteArray* block, QStringList* blockers) {
+void setApfsObjectEncryptedFlag(QByteArray* block, QStringList* blockers) {
     writeLe32(block,
               kApfsObjectTypeOffset,
               le32(*block, kApfsObjectTypeOffset) | kApfsObjEncryptedFlag);
@@ -23027,9 +23588,9 @@ static void setApfsObjectEncryptedFlag(QByteArray* block, QStringList* blockers)
 /// @brief ONEKEY: AES-XTS-encrypt the volume fs-tree with the VEK. Per-file: leave
 /// the fs-tree plaintext but set its object ENCRYPTED flag. Then append the two
 /// keybag blocks. No-op for an unencrypted (or failed) format.
-static void applyFormatEncryption(QVector<ApfsImageBlock>* blocks,
-                                  const ApfsFormatEncryption& enc,
-                                  uint64_t rootTree) {
+void applyFormatEncryption(QVector<ApfsImageBlock>* blocks,
+                           const ApfsFormatEncryption& enc,
+                           uint64_t rootTree) {
     if (!enc.enabled || !enc.ok) {
         return;
     }
@@ -23053,20 +23614,24 @@ static void applyFormatEncryption(QVector<ApfsImageBlock>* blocks,
 // object map (a physical object, OID = block) resolves its own root-tree OID to
 // its empty root tree; the extent-ref and snap-meta trees are physical objects.
 // Byte-identical to the inline loop it replaces (no-op when extras is empty).
-static void appendExtraVolumeBlocks(QVector<ApfsImageBlock>* blocks,
-                                    const PartitionApfsImageFormatRequest& request,
-                                    const ExtraApfsVolumes& extras,
-                                    QStringList* blockers) {
+void appendExtraVolumeBlocks(QVector<ApfsImageBlock>* blocks,
+                             const PartitionApfsImageFormatRequest& request,
+                             const ExtraApfsVolumes& extras,
+                             QStringList* blockers) {
     for (const auto& extra : extras.volumes) {
         const QVector<ApfsObjectMapEntry> extraVolumeMappings{
-            {extra.rootTreeOid, kApfsFormatXid, extra.rootTree}};
+            {.oid = extra.rootTreeOid, .xid = kApfsFormatXid, .physicalBlock = extra.rootTree},
+        };
         blocks->append({extra.volOmap,
-                        buildObjectMapBlock({.blockSize = request.block_size_bytes,
-                                             .oid = extra.volOmap,
-                                             .treeBlock = extra.volOmapTree,
-                                             .xid = kApfsFormatXid,
-                                             .omapFlags = 0},
-                                            blockers)});
+                        buildObjectMapBlock(
+                            {
+                                .blockSize = request.block_size_bytes,
+                                .oid = extra.volOmap,
+                                .treeBlock = extra.volOmapTree,
+                                .xid = kApfsFormatXid,
+                                .omapFlags = 0,
+                            },
+                            blockers)});
         blocks->append({extra.volOmapTree,
                         buildObjectMapTreeBlock(request.block_size_bytes,
                                                 extra.volOmapTree,
@@ -23085,19 +23650,21 @@ static void appendExtraVolumeBlocks(QVector<ApfsImageBlock>* blocks,
         blocks->append({extra.rootTree,
                         buildEmptyRootTreeBlockForVolume(
                             request.block_size_bytes, extra.rootTreeOid, blockers)});
-        blocks->append(
-            {extra.volSuper,
-             buildVolumeSuperblock({.blockSize = request.block_size_bytes,
-                                    .volumeName = extra.name,
-                                    .volumeUuid = extra.uuid,
-                                    .allocatedBlocks = kApfsFormatVolumeBaseAllocatedBlocks,
-                                    .volumeOmapBlock = extra.volOmap,
-                                    .extentRefTreeBlock = extra.extentRef,
-                                    .snapMetaTreeBlock = extra.snapMeta,
-                                    .volumeOid = extra.volumeOid,
-                                    .fsIndex = extra.fsIndex,
-                                    .rootTreeOid = extra.rootTreeOid},
-                                   blockers)});
+        blocks->append({extra.volSuper,
+                        buildVolumeSuperblock(
+                            {
+                                .blockSize = request.block_size_bytes,
+                                .volumeName = extra.name,
+                                .volumeUuid = extra.uuid,
+                                .allocatedBlocks = kApfsFormatVolumeBaseAllocatedBlocks,
+                                .volumeOmapBlock = extra.volOmap,
+                                .extentRefTreeBlock = extra.extentRef,
+                                .snapMetaTreeBlock = extra.snapMeta,
+                                .volumeOid = extra.volumeOid,
+                                .fsIndex = extra.fsIndex,
+                                .rootTreeOid = extra.rootTreeOid,
+                            },
+                            blockers)});
     }
 }
 
@@ -23115,11 +23682,11 @@ struct ApfsSpacemanContinuationParams {
 // fletcher64 stamped over the whole object live in the first block (already in the
 // list); these are the raw remaining blocks of the same contiguous object.
 // Byte-identical to the inline loop it replaces (no-op when spacemanBlocks == 1).
-static void appendSpacemanContinuationBlocks(QVector<ApfsImageBlock>* blocks,
-                                             const PartitionApfsImageFormatRequest& request,
-                                             const ApfsSpacemanContinuationParams& p) {
+void appendSpacemanContinuationBlocks(QVector<ApfsImageBlock>* blocks,
+                                      const PartitionApfsImageFormatRequest& request,
+                                      const ApfsSpacemanContinuationParams& p) {
     for (uint64_t i = 1; i < p.spacemanBlocks; ++i) {
-        const qsizetype off = static_cast<qsizetype>(i * request.block_size_bytes);
+        const auto off = static_cast<qsizetype>(i * request.block_size_bytes);
         blocks->append(
             {p.genesisSpacemanBlock + i,
              p.genesisSpacemanObj.mid(off, static_cast<qsizetype>(request.block_size_bytes))});
@@ -23149,7 +23716,7 @@ struct ApfsInternalPoolBlocksParams {
 // slots; cib 1..N-1 describe the all-free upper chunks and are emitted ONCE as
 // immutable blocks. Single-CIB reduces to the certified {185,186} ghost / {187,188}
 // live blocks (no immutable cibs). Byte-identical to the inline sequence it replaces.
-static void appendChunkInfoBlocks(const ApfsInternalPoolBlocksParams& p, QStringList* blockers) {
+void appendChunkInfoBlocks(const ApfsInternalPoolBlocksParams& p, QStringList* blockers) {
     const PartitionApfsImageFormatRequest& request = p.request;
     const ApfsMultiCibLayout& mcib = p.mcib;
     QVector<ApfsImageBlock>* blocks = p.blocks;
@@ -23164,56 +23731,65 @@ static void appendChunkInfoBlocks(const ApfsInternalPoolBlocksParams& p, QString
     blocks->append({kApfsFormatIpBitmapBaseBlock + ipBmSize,
                     buildIpBitmapBlock(request.block_size_bytes, mcib.liveIpUsage)});
     blocks->append({mcib.ghostCibs.first(),
-                    buildChunkInfoBlock({.blockSize = request.block_size_bytes,
-                                         .blockCount = p.blockCount,
-                                         .reservedBlocks = p.ghostReserved,
-                                         .xid = kApfsFormatGenesisXid,
-                                         .selfBlock = mcib.ghostCibs.first(),
-                                         .bitmapBlock = mcib.ghostBitmap,
-                                         .chunkStart = 0,
-                                         .chunkSpan = cib0Span,
-                                         .cibIndex = 0,
-                                         .metadataChunks = mcib.metadataChunks,
-                                         .extraChunkBitmaps = mcib.extraChunkBitmaps,
-                                         .boundaryBitmap = mcib.ghostBoundaryBitmap},
-                                        blockers)});
+                    buildChunkInfoBlock(
+                        {
+                            .blockSize = request.block_size_bytes,
+                            .blockCount = p.blockCount,
+                            .reservedBlocks = p.ghostReserved,
+                            .xid = kApfsFormatGenesisXid,
+                            .selfBlock = mcib.ghostCibs.first(),
+                            .bitmapBlock = mcib.ghostBitmap,
+                            .chunkStart = 0,
+                            .chunkSpan = cib0Span,
+                            .cibIndex = 0,
+                            .metadataChunks = mcib.metadataChunks,
+                            .extraChunkBitmaps = mcib.extraChunkBitmaps,
+                            .boundaryBitmap = mcib.ghostBoundaryBitmap,
+                        },
+                        blockers)});
     blocks->append({mcib.liveCibs.first(),
-                    buildChunkInfoBlock({.blockSize = request.block_size_bytes,
-                                         .blockCount = p.blockCount,
-                                         .reservedBlocks = p.reservedSeed,
-                                         .xid = kApfsFormatXid,
-                                         .selfBlock = mcib.liveCibs.first(),
-                                         .bitmapBlock = mcib.liveBitmap,
-                                         .chunkStart = 0,
-                                         .chunkSpan = cib0Span,
-                                         .cibIndex = 0,
-                                         .metadataChunks = mcib.metadataChunks,
-                                         .extraChunkBitmaps = mcib.extraChunkBitmaps,
-                                         .boundaryBitmap = mcib.liveBoundaryBitmap},
-                                        blockers)});
+                    buildChunkInfoBlock(
+                        {
+                            .blockSize = request.block_size_bytes,
+                            .blockCount = p.blockCount,
+                            .reservedBlocks = p.reservedSeed,
+                            .xid = kApfsFormatXid,
+                            .selfBlock = mcib.liveCibs.first(),
+                            .bitmapBlock = mcib.liveBitmap,
+                            .chunkStart = 0,
+                            .chunkSpan = cib0Span,
+                            .cibIndex = 0,
+                            .metadataChunks = mcib.metadataChunks,
+                            .extraChunkBitmaps = mcib.extraChunkBitmaps,
+                            .boundaryBitmap = mcib.liveBoundaryBitmap,
+                        },
+                        blockers)});
     for (qsizetype i = 0; i < mcib.immutableCibs.size(); ++i) {
         const uint64_t cibIndex = static_cast<uint64_t>(i) + 1;
         const uint64_t chunkStart = cibIndex * kApfsSpacemanChunksPerCib;
         const uint64_t chunkSpan = std::min<uint64_t>(kApfsSpacemanChunksPerCib,
                                                       p.chunkCount - chunkStart);
         blocks->append({mcib.immutableCibs.at(i),
-                        buildChunkInfoBlock({.blockSize = request.block_size_bytes,
-                                             .blockCount = p.blockCount,
-                                             .reservedBlocks = 0,
-                                             .xid = kApfsFormatGenesisXid,
-                                             .selfBlock = mcib.immutableCibs.at(i),
-                                             .bitmapBlock = 0,
-                                             .chunkStart = chunkStart,
-                                             .chunkSpan = chunkSpan,
-                                             .cibIndex = cibIndex},
-                                            blockers)});
+                        buildChunkInfoBlock(
+                            {
+                                .blockSize = request.block_size_bytes,
+                                .blockCount = p.blockCount,
+                                .reservedBlocks = 0,
+                                .xid = kApfsFormatGenesisXid,
+                                .selfBlock = mcib.immutableCibs.at(i),
+                                .bitmapBlock = 0,
+                                .chunkStart = chunkStart,
+                                .chunkSpan = chunkSpan,
+                                .cibIndex = cibIndex,
+                            },
+                            blockers)});
     }
 }
 
 // Per-chunk allocation bitmaps: chunk-0 genesis/live, the overflow chunks 1..M-1,
 // and the boundary chunk's genesis/live rotating bitmaps. Each marks that chunk's
 // slice of the reserved prefix. Byte-identical to the inline sequence it replaces.
-static void appendChunkBitmapBlocks(const ApfsInternalPoolBlocksParams& p) {
+void appendChunkBitmapBlocks(const ApfsInternalPoolBlocksParams& p) {
     const PartitionApfsImageFormatRequest& request = p.request;
     const ApfsMultiCibLayout& mcib = p.mcib;
     QVector<ApfsImageBlock>* blocks = p.blocks;
@@ -23254,7 +23830,7 @@ static void appendChunkBitmapBlocks(const ApfsInternalPoolBlocksParams& p) {
 // checkpoint's cib list - only cib 0 differs genesis vs live, so the immutable
 // cabs are identical in both lists and emitted once. Byte-identical to the inline
 // branch it replaces (no-op below the CAB tier).
-static void appendCabAddrBlocks(const ApfsInternalPoolBlocksParams& p, QStringList* blockers) {
+void appendCabAddrBlocks(const ApfsInternalPoolBlocksParams& p, QStringList* blockers) {
     const PartitionApfsImageFormatRequest& request = p.request;
     const ApfsMultiCibLayout& mcib = p.mcib;
     QVector<ApfsImageBlock>* blocks = p.blocks;
@@ -23265,33 +23841,42 @@ static void appendCabAddrBlocks(const ApfsInternalPoolBlocksParams& p, QStringLi
             return cibs.mid(start, len);
         };
         blocks->append({mcib.ghostCab0,
-                        buildCibAddrBlock({.blockSize = request.block_size_bytes,
-                                           .selfBlock = mcib.ghostCab0,
-                                           .xid = kApfsFormatGenesisXid,
-                                           .cabIndex = 0,
-                                           .cibAddrs = cibSlice(mcib.ghostCibs, 0)},
-                                          blockers)});
+                        buildCibAddrBlock(
+                            {
+                                .blockSize = request.block_size_bytes,
+                                .selfBlock = mcib.ghostCab0,
+                                .xid = kApfsFormatGenesisXid,
+                                .cabIndex = 0,
+                                .cibAddrs = cibSlice(mcib.ghostCibs, 0),
+                            },
+                            blockers)});
         blocks->append({mcib.liveCab0,
-                        buildCibAddrBlock({.blockSize = request.block_size_bytes,
-                                           .selfBlock = mcib.liveCab0,
-                                           .xid = kApfsFormatXid,
-                                           .cabIndex = 0,
-                                           .cibAddrs = cibSlice(mcib.liveCibs, 0)},
-                                          blockers)});
+                        buildCibAddrBlock(
+                            {
+                                .blockSize = request.block_size_bytes,
+                                .selfBlock = mcib.liveCab0,
+                                .xid = kApfsFormatXid,
+                                .cabIndex = 0,
+                                .cibAddrs = cibSlice(mcib.liveCibs, 0),
+                            },
+                            blockers)});
         for (qsizetype i = 0; i < mcib.immutableCabs.size(); ++i) {
             const uint64_t cabIndex = static_cast<uint64_t>(i) + 1;
             blocks->append({mcib.immutableCabs.at(i),
-                            buildCibAddrBlock({.blockSize = request.block_size_bytes,
-                                               .selfBlock = mcib.immutableCabs.at(i),
-                                               .xid = kApfsFormatGenesisXid,
-                                               .cabIndex = static_cast<uint32_t>(cabIndex),
-                                               .cibAddrs = cibSlice(mcib.liveCibs, cabIndex)},
-                                              blockers)});
+                            buildCibAddrBlock(
+                                {
+                                    .blockSize = request.block_size_bytes,
+                                    .selfBlock = mcib.immutableCabs.at(i),
+                                    .xid = kApfsFormatGenesisXid,
+                                    .cabIndex = static_cast<uint32_t>(cabIndex),
+                                    .cibAddrs = cibSlice(mcib.liveCibs, cabIndex),
+                                },
+                                blockers)});
         }
     }
 }
 
-static void appendInternalPoolBlocks(const ApfsInternalPoolBlocksParams& p, QStringList* blockers) {
+void appendInternalPoolBlocks(const ApfsInternalPoolBlocksParams& p, QStringList* blockers) {
     appendChunkInfoBlocks(p, blockers);
     appendChunkBitmapBlocks(p);
     appendCabAddrBlocks(p, blockers);
@@ -23343,9 +23928,9 @@ struct ApfsEmptyFormatPlan {
 // Fills the random UUIDs, multi-CIB/CAB layout, ephemeral spaceman/reaper/free-queue
 // block numbers, and every post-internal-pool object's block number into *p.
 // Byte-identical to the inline prologue it replaces.
-static void resolveEmptyFormatBlockNumbers(const PartitionApfsImageFormatRequest& request,
-                                           uint64_t blockCount,
-                                           ApfsEmptyFormatPlan* p) {
+void resolveEmptyFormatBlockNumbers(const PartitionApfsImageFormatRequest& request,
+                                    uint64_t blockCount,
+                                    ApfsEmptyFormatPlan* p) {
     p->containerUuid = randomApfsUuid();
     p->volumeUuid = randomApfsUuid();
     // The internal pool grows to 3*(chunk_count+cib_count) blocks; every object
@@ -23401,10 +23986,10 @@ struct ApfsEmptyFormatNxsbInputs {
 // Builds the live + genesis nx superblocks into *pp from the resolved extras, enc
 // plan, and container mappings. fsOids/containerNextOid are the caller's already
 // computed values. Byte-identical to the inline nxsb builds it replaces.
-static void buildEmptyFormatNxsbs(const PartitionApfsImageFormatRequest& request,
-                                  const ApfsEmptyFormatNxsbInputs& in,
-                                  ApfsEmptyFormatPlan* pp,
-                                  QStringList* blockers) {
+void buildEmptyFormatNxsbs(const PartitionApfsImageFormatRequest& request,
+                           const ApfsEmptyFormatNxsbInputs& in,
+                           ApfsEmptyFormatPlan* pp,
+                           QStringList* blockers) {
     ApfsEmptyFormatPlan& p = *pp;
     const uint64_t blockCount = in.blockCount;
     const QVector<uint64_t>& fsOids = in.fsOids;
@@ -23419,27 +24004,31 @@ static void buildEmptyFormatNxsbs(const PartitionApfsImageFormatRequest& request
     p.nxsb = buildNxSuperblock(request.block_size_bytes,
                                blockCount,
                                p.containerUuid,
-                               {.dataIndex = liveDataIndex,
-                                .dataLen = liveDataLen,
-                                .dataNext = liveDataNext,
-                                .omapOid = p.containerOmap,
-                                .fsOids = fsOids,
-                                .nextOid = containerNextOid,
-                                .keylockerPaddr = p.enc.containerKbBlock,
-                                .keylockerBlocks = p.enc.keylockerBlocks},
+                               {
+                                   .dataIndex = liveDataIndex,
+                                   .dataLen = liveDataLen,
+                                   .dataNext = liveDataNext,
+                                   .omapOid = p.containerOmap,
+                                   .fsOids = fsOids,
+                                   .nextOid = containerNextOid,
+                                   .keylockerPaddr = p.enc.containerKbBlock,
+                                   .keylockerBlocks = p.enc.keylockerBlocks,
+                               },
                                blockers);
     p.genesisNxsb = buildNxSuperblock(request.block_size_bytes,
                                       blockCount,
                                       p.containerUuid,
-                                      {.xid = kApfsFormatGenesisXid,
-                                       .descIndex = 0,
-                                       .descNext = 2,
-                                       .dataIndex = 0,
-                                       .dataLen = genesisDataLen,
-                                       .dataNext = genesisDataLen,
-                                       .omapOid = p.ghostOmap,
-                                       .fsOid = 0,
-                                       .nextOid = kApfsFormatGenesisNextOid},
+                                      {
+                                          .xid = kApfsFormatGenesisXid,
+                                          .descIndex = 0,
+                                          .descNext = 2,
+                                          .dataIndex = 0,
+                                          .dataLen = genesisDataLen,
+                                          .dataNext = genesisDataLen,
+                                          .omapOid = p.ghostOmap,
+                                          .fsOid = 0,
+                                          .nextOid = kApfsFormatGenesisNextOid,
+                                      },
                                       blockers);
 }
 
@@ -23448,36 +24037,42 @@ static void buildEmptyFormatNxsbs(const PartitionApfsImageFormatRequest& request
 // continuation block is appended after (writeBlock takes one block at a time, but
 // the object header + fletcher64 already cover the whole object). Byte-identical to
 // the inline buildSpacemanBlock calls it replaces.
-static void buildEmptyFormatSpacemanObjects(const PartitionApfsImageFormatRequest& request,
-                                            uint64_t blockCount,
-                                            ApfsEmptyFormatPlan* pp,
-                                            QStringList* blockers) {
+void buildEmptyFormatSpacemanObjects(const PartitionApfsImageFormatRequest& request,
+                                     uint64_t blockCount,
+                                     ApfsEmptyFormatPlan* pp,
+                                     QStringList* blockers) {
     ApfsEmptyFormatPlan& p = *pp;
-    p.genesisSpacemanObj = buildSpacemanBlock({.blockSize = request.block_size_bytes,
-                                               .blockCount = blockCount,
-                                               .reservedBlocks = p.ghostReserved,
-                                               .xid = kApfsFormatGenesisXid,
-                                               .genesis = true,
-                                               .cibAddrs = p.mcib.ghostCibs,
-                                               .cabCount = p.mcib.cabCount,
-                                               .cabAddrs = p.mcib.ghostCabs},
-                                              blockers);
-    p.liveSpacemanObj = buildSpacemanBlock({.blockSize = request.block_size_bytes,
-                                            .blockCount = blockCount,
-                                            .reservedBlocks = p.reservedSeed,
-                                            .xid = kApfsFormatXid,
-                                            .genesis = false,
-                                            .cibAddrs = p.mcib.liveCibs,
-                                            .cabCount = p.mcib.cabCount,
-                                            .cabAddrs = p.mcib.liveCabs,
-                                            .ghostIpFreeCount = p.ghostIpFreeCount},
-                                           blockers);
+    p.genesisSpacemanObj = buildSpacemanBlock(
+        {
+            .blockSize = request.block_size_bytes,
+            .blockCount = blockCount,
+            .reservedBlocks = p.ghostReserved,
+            .xid = kApfsFormatGenesisXid,
+            .genesis = true,
+            .cibAddrs = p.mcib.ghostCibs,
+            .cabCount = p.mcib.cabCount,
+            .cabAddrs = p.mcib.ghostCabs,
+        },
+        blockers);
+    p.liveSpacemanObj = buildSpacemanBlock(
+        {
+            .blockSize = request.block_size_bytes,
+            .blockCount = blockCount,
+            .reservedBlocks = p.reservedSeed,
+            .xid = kApfsFormatXid,
+            .genesis = false,
+            .cibAddrs = p.mcib.liveCibs,
+            .cabCount = p.mcib.cabCount,
+            .cabAddrs = p.mcib.liveCabs,
+            .ghostIpFreeCount = p.ghostIpFreeCount,
+        },
+        blockers);
 }
 
-static void resolveEmptyFormatSuperblocks(const PartitionApfsImageFormatRequest& request,
-                                          uint64_t blockCount,
-                                          ApfsEmptyFormatPlan* pp,
-                                          QStringList* blockers) {
+void resolveEmptyFormatSuperblocks(const PartitionApfsImageFormatRequest& request,
+                                   uint64_t blockCount,
+                                   ApfsEmptyFormatPlan* pp,
+                                   QStringList* blockers) {
     ApfsEmptyFormatPlan& p = *pp;
     const uint32_t spacemanByteSize =
         static_cast<uint32_t>(request.block_size_bytes * p.spacemanBlocks);
@@ -23530,9 +24125,9 @@ static void resolveEmptyFormatSuperblocks(const PartitionApfsImageFormatRequest&
     buildEmptyFormatSpacemanObjects(request, blockCount, pp, blockers);
 }
 
-static ApfsEmptyFormatPlan computeEmptyFormatPlan(const PartitionApfsImageFormatRequest& request,
-                                                  uint64_t blockCount,
-                                                  QStringList* blockers) {
+ApfsEmptyFormatPlan computeEmptyFormatPlan(const PartitionApfsImageFormatRequest& request,
+                                           uint64_t blockCount,
+                                           QStringList* blockers) {
     ApfsEmptyFormatPlan p;
     resolveEmptyFormatBlockNumbers(request, blockCount, &p);
     resolveEmptyFormatSuperblocks(request, blockCount, &p, blockers);
@@ -23542,52 +24137,69 @@ static ApfsEmptyFormatPlan computeEmptyFormatPlan(const PartitionApfsImageFormat
 // The container/checkpoint blocks: block 0, the genesis + live checkpoint maps and
 // nxsb copies, the spaceman/reaper first blocks, and the two free-queue trees.
 // Byte-identical to the head of the inline initializer list it replaces.
-static QVector<ApfsImageBlock> buildEmptyFormatCheckpointBlocks(
+QVector<ApfsImageBlock> buildEmptyFormatCheckpointBlocks(
     const ApfsEmptyFormatPlan& p,
     const PartitionApfsImageFormatRequest& request,
     QStringList* blockers) {
-    return {{kApfsFormatNxsbBlock, p.nxsb},
-            {kApfsFormatGenesisMapBlock,
-             buildCheckpointMapBlock(request.block_size_bytes,
-                                     kApfsFormatGenesisMapBlock,
-                                     kApfsFormatGenesisXid,
-                                     p.genesisMappings,
-                                     blockers)},
-            {kApfsFormatGenesisNxsbBlock, p.genesisNxsb},
-            {kApfsFormatCheckpointMapBlock,
-             buildCheckpointMapBlock(request.block_size_bytes,
-                                     kApfsFormatCheckpointMapBlock,
-                                     kApfsFormatXid,
-                                     p.liveMappings,
-                                     blockers)},
-            {kApfsFormatCheckpointNxsbCopyBlock, p.nxsb},
-            {p.genesisSpacemanBlock,
-             p.genesisSpacemanObj.left(static_cast<qsizetype>(request.block_size_bytes))},
-            {p.genesisReaperBlock,
-             buildReaperBlock(request.block_size_bytes, kApfsFormatGenesisXid, blockers)},
-            {p.liveSpacemanBlock,
-             p.liveSpacemanObj.left(static_cast<qsizetype>(request.block_size_bytes))},
-            {p.liveReaperBlock,
-             buildReaperBlock(request.block_size_bytes, kApfsFormatXid, blockers)},
-            {p.fqIpTreeBlock,
-             buildFreeQueueTreeBlock(request.block_size_bytes,
-                                     kApfsFormatFqIpTreeOid,
-                                     p.mcib.ghostCibs.first(),
-                                     p.ghostIpFreeCount,
-                                     blockers)},
-            {p.fqMainTreeBlock,
-             buildFreeQueueTreeBlock(
-                 request.block_size_bytes, kApfsFormatFqMainTreeOid, p.ghostOmap, 2, blockers)}};
+    return {
+        {kApfsFormatNxsbBlock, p.nxsb},
+        {
+            kApfsFormatGenesisMapBlock,
+            buildCheckpointMapBlock(request.block_size_bytes,
+                                    kApfsFormatGenesisMapBlock,
+                                    kApfsFormatGenesisXid,
+                                    p.genesisMappings,
+                                    blockers),
+        },
+        {kApfsFormatGenesisNxsbBlock, p.genesisNxsb},
+        {
+            kApfsFormatCheckpointMapBlock,
+            buildCheckpointMapBlock(request.block_size_bytes,
+                                    kApfsFormatCheckpointMapBlock,
+                                    kApfsFormatXid,
+                                    p.liveMappings,
+                                    blockers),
+        },
+        {kApfsFormatCheckpointNxsbCopyBlock, p.nxsb},
+        {
+            p.genesisSpacemanBlock,
+            p.genesisSpacemanObj.left(static_cast<qsizetype>(request.block_size_bytes)),
+        },
+        {
+            p.genesisReaperBlock,
+            buildReaperBlock(request.block_size_bytes, kApfsFormatGenesisXid, blockers),
+        },
+        {
+            p.liveSpacemanBlock,
+            p.liveSpacemanObj.left(static_cast<qsizetype>(request.block_size_bytes)),
+        },
+        {
+            p.liveReaperBlock,
+            buildReaperBlock(request.block_size_bytes, kApfsFormatXid, blockers),
+        },
+        {
+            p.fqIpTreeBlock,
+            buildFreeQueueTreeBlock(request.block_size_bytes,
+                                    kApfsFormatFqIpTreeOid,
+                                    p.mcib.ghostCibs.first(),
+                                    p.ghostIpFreeCount,
+                                    blockers),
+        },
+        {
+            p.fqMainTreeBlock,
+            buildFreeQueueTreeBlock(
+                request.block_size_bytes, kApfsFormatFqMainTreeOid, p.ghostOmap, 2, blockers),
+        },
+    };
 }
 
 // The volume/object-map blocks: the ghost + live + container object maps and trees,
 // the extent-ref / snap-meta trees, the root tree, and the volume superblock.
 // Byte-identical to the tail of the inline initializer list it replaces.
-static QVector<ApfsImageBlock> buildEmptyFormatVolumeBlocks(
-    const ApfsEmptyFormatPlan& p,
-    const PartitionApfsImageFormatRequest& request,
-    const QString& volumeName,
-    QStringList* blockers) {
+QVector<ApfsImageBlock> buildEmptyFormatVolumeBlocks(const ApfsEmptyFormatPlan& p,
+                                                     const PartitionApfsImageFormatRequest& request,
+                                                     const QString& volumeName,
+                                                     QStringList* blockers) {
     return {
         {p.ghostOmap,
          buildObjectMapBlock({.blockSize = request.block_size_bytes,
@@ -23644,40 +24256,43 @@ static QVector<ApfsImageBlock> buildEmptyFormatVolumeBlocks(
 // Builds the base block set (block 0 through the container object-map tree) for an
 // empty container from the resolved plan. Byte-identical to the inline initializer
 // list it replaces.
-static QVector<ApfsImageBlock> buildEmptyFormatBaseBlocks(
-    const ApfsEmptyFormatPlan& p,
-    const PartitionApfsImageFormatRequest& request,
-    const QString& volumeName,
-    QStringList* blockers) {
+QVector<ApfsImageBlock> buildEmptyFormatBaseBlocks(const ApfsEmptyFormatPlan& p,
+                                                   const PartitionApfsImageFormatRequest& request,
+                                                   const QString& volumeName,
+                                                   QStringList* blockers) {
     QVector<ApfsImageBlock> blocks = buildEmptyFormatCheckpointBlocks(p, request, blockers);
     blocks += buildEmptyFormatVolumeBlocks(p, request, volumeName, blockers);
     return blocks;
 }
 
-static QVector<ApfsImageBlock> emptyFormatBlocksFromPlan(
-    const ApfsEmptyFormatPlan& p,
-    const PartitionApfsImageFormatRequest& request,
-    uint64_t blockCount,
-    const QString& volumeName,
-    QStringList* blockers) {
+QVector<ApfsImageBlock> emptyFormatBlocksFromPlan(const ApfsEmptyFormatPlan& p,
+                                                  const PartitionApfsImageFormatRequest& request,
+                                                  uint64_t blockCount,
+                                                  const QString& volumeName,
+                                                  QStringList* blockers) {
     QVector<ApfsImageBlock> blocks = buildEmptyFormatBaseBlocks(p, request, volumeName, blockers);
     appendExtraVolumeBlocks(&blocks, request, p.extras, blockers);
     appendSpacemanContinuationBlocks(&blocks,
                                      request,
-                                     {.spacemanBlocks = p.spacemanBlocks,
-                                      .genesisSpacemanBlock = p.genesisSpacemanBlock,
-                                      .liveSpacemanBlock = p.liveSpacemanBlock,
-                                      .genesisSpacemanObj = p.genesisSpacemanObj,
-                                      .liveSpacemanObj = p.liveSpacemanObj});
-    appendInternalPoolBlocks({.blocks = &blocks,
-                              .request = request,
-                              .blockCount = blockCount,
-                              .chunkCount = p.chunkCount,
-                              .mcib = p.mcib,
-                              .ghostReserved = p.ghostReserved,
-                              .reservedSeed = p.reservedSeed,
-                              .seedData = p.seedData},
-                             blockers);
+                                     {
+                                         .spacemanBlocks = p.spacemanBlocks,
+                                         .genesisSpacemanBlock = p.genesisSpacemanBlock,
+                                         .liveSpacemanBlock = p.liveSpacemanBlock,
+                                         .genesisSpacemanObj = p.genesisSpacemanObj,
+                                         .liveSpacemanObj = p.liveSpacemanObj,
+                                     });
+    appendInternalPoolBlocks(
+        {
+            .blocks = &blocks,
+            .request = request,
+            .blockCount = blockCount,
+            .chunkCount = p.chunkCount,
+            .mcib = p.mcib,
+            .ghostReserved = p.ghostReserved,
+            .reservedSeed = p.reservedSeed,
+            .seedData = p.seedData,
+        },
+        blockers);
     // A6: AES-XTS-encrypt the volume file-system tree with the VEK (its omap value
     // already carries OMAP_VAL_ENCRYPTED) and place the two keybag blocks. Everything
     // else - the container, the volume superblock, the object maps, the extent-ref /
@@ -23686,15 +24301,13 @@ static QVector<ApfsImageBlock> emptyFormatBlocksFromPlan(
     return blocks;
 }
 
-static QVector<ApfsImageBlock> emptyFormatBlocks(const PartitionApfsImageFormatRequest& request,
-                                                 uint64_t blockCount,
-                                                 const QString& volumeName,
-                                                 QStringList* blockers) {
+QVector<ApfsImageBlock> emptyFormatBlocks(const PartitionApfsImageFormatRequest& request,
+                                          uint64_t blockCount,
+                                          const QString& volumeName,
+                                          QStringList* blockers) {
     const ApfsEmptyFormatPlan p = computeEmptyFormatPlan(request, blockCount, blockers);
     return emptyFormatBlocksFromPlan(p, request, blockCount, volumeName, blockers);
 }
-
-namespace {
 
 bool writeImageBlocksInOrder(QIODevice* device,
                              const ApfsBlockWriteBounds& bounds,
@@ -23720,8 +24333,6 @@ bool isFormatContainerSuperblock(const ApfsImageBlock& block, const ApfsLiveChec
            le32(block.second, kApfsObjectMagicOffset) == kApfsMagicNxsb;
 }
 
-}  // namespace
-
 // Write a format block set behind the issue #9 write barrier: every block other than a container
 // superblock first, a durable flush, then the descriptor-ring superblock copies and block 0 last.
 // A crash or a pulled disk part-way through then never leaves a superblock on the media naming
@@ -23730,10 +24341,10 @@ bool isFormatContainerSuperblock(const ApfsImageBlock& block, const ApfsLiveChec
 // format-target flush, flushCommitTargetThenClose for an image build). A block set with no block 0
 // (the seed-file rewrite of a freshly formatted image) writes no superblock and is written as
 // given. Writes do not overlap, so the finished image is byte-identical to the unordered write.
-static bool writeImageBlocks(QIODevice* device,
-                             const ApfsBlockWriteBounds& bounds,
-                             const QVector<ApfsImageBlock>& blocks,
-                             QStringList* blockers) {
+bool writeImageBlocks(QIODevice* device,
+                      const ApfsBlockWriteBounds& bounds,
+                      const QVector<ApfsImageBlock>& blocks,
+                      QStringList* blockers) {
     const auto anchor = std::ranges::find_if(blocks, [](const ApfsImageBlock& b) {
         return b.first == kApfsFormatNxsbBlock;
     });
@@ -23756,10 +24367,7 @@ static bool writeImageBlocks(QIODevice* device,
            writeBlock(device, anchor->first, bounds, anchor->second, blockers);
 }
 
-static bool writeZeroRange(QIODevice* device,
-                           uint64_t offset,
-                           uint64_t length,
-                           QStringList* blockers) {
+bool writeZeroRange(QIODevice* device, uint64_t offset, uint64_t length, QStringList* blockers) {
     if ((device == nullptr) || offset > static_cast<uint64_t>(std::numeric_limits<qint64>::max())) {
         blockers->append(QStringLiteral("APFS zero-fill target offset is invalid"));
         return false;
@@ -23785,9 +24393,9 @@ static bool writeZeroRange(QIODevice* device,
     return true;
 }
 
-static bool zeroFormatStaleSignatureRanges(QIODevice* device,
-                                           uint64_t targetBytes,
-                                           QStringList* blockers) {
+bool zeroFormatStaleSignatureRanges(QIODevice* device,
+                                    uint64_t targetBytes,
+                                    QStringList* blockers) {
     const uint64_t edgeBytes = std::min(kApfsFormatStaleSignatureClearBytes, targetBytes);
     if (!writeZeroRange(device, 0, edgeBytes, blockers)) {
         return false;
@@ -23802,7 +24410,7 @@ static bool zeroFormatStaleSignatureRanges(QIODevice* device,
     return writeZeroRange(device, tailOffset, edgeBytes, blockers);
 }
 
-static void finalizeBuildResult(PartitionApfsImageBuildResult* result) {
+void finalizeBuildResult(PartitionApfsImageBuildResult* result) {
     result->ok = result->blockers.isEmpty();
     if (result->ok) {
         // The whole-image SHA-256 scans the entire container. Above the single-chunk
@@ -23821,9 +24429,9 @@ static void finalizeBuildResult(PartitionApfsImageBuildResult* result) {
     result->ok = ApfsScratchOutputScope::publishAll(&result->blockers);
 }
 
-static bool appendSeedFileBlockers(const PartitionApfsImageFormatRequest& request,
-                                   const QString& cleanFileName,
-                                   PartitionApfsImageBuildResult* result) {
+bool appendSeedFileBlockers(const PartitionApfsImageFormatRequest& request,
+                            const QString& cleanFileName,
+                            PartitionApfsImageBuildResult* result) {
     if (!isSafeSeedFileName(cleanFileName)) {
         result->blockers.append(QStringLiteral(
             "APFS seed-file format supports one root file name without path traversal"));
@@ -23845,21 +24453,20 @@ struct ApfsRootFileInput {
     QByteArray data{};
 };
 
-static uint64_t allocatedBlocksForFiles(const QVector<ApfsRootFilePayload>& files,
-                                        uint32_t blockSize) {
+uint64_t allocatedBlocksForFiles(const QVector<ApfsRootFilePayload>& files, uint32_t block_size) {
     uint64_t allocatedBlocks = kApfsFormatSeedFileDataBlock;
     for (const auto& file : files) {
         allocatedBlocks =
             std::max(allocatedBlocks,
                      file.dataStartBlock +
-                         roundedBlockCount(static_cast<uint64_t>(file.data.size()), blockSize));
+                         roundedBlockCount(static_cast<uint64_t>(file.data.size()), block_size));
     }
     return allocatedBlocks;
 }
 
-static uint64_t parentDirectoryIdForFile(const ApfsRootFileInput& input,
-                                         const QVector<ApfsRootDirectoryPayload>& directories,
-                                         QStringList* blockers) {
+uint64_t parentDirectoryIdForFile(const ApfsRootFileInput& input,
+                                  const QVector<ApfsRootDirectoryPayload>& directories,
+                                  QStringList* blockers) {
     if (input.parentDirectoryName.trimmed().isEmpty()) {
         return kApfsRootDirectoryId;
     }
@@ -23873,7 +24480,7 @@ static uint64_t parentDirectoryIdForFile(const ApfsRootFileInput& input,
     return 0;
 }
 
-static QVector<ApfsRootFilePayload> assignedRootFilePayloads(
+QVector<ApfsRootFilePayload> assignedRootFilePayloads(
     const QVector<ApfsRootFileInput>& inputs,
     uint32_t blockSize,
     const QVector<ApfsRootDirectoryPayload>& directories,
@@ -23887,40 +24494,42 @@ static QVector<ApfsRootFilePayload> assignedRootFilePayloads(
         if (parentDirectoryId == 0) {
             continue;
         }
-        files.append({.fileName = input.fileName,
-                      .parentDirectoryName = input.parentDirectoryName,
-                      .data = input.data,
-                      .parentDirectoryId = parentDirectoryId,
-                      .fileId = kApfsSeedFileId + static_cast<uint64_t>(index),
-                      .privateId = kApfsSeedFileId + static_cast<uint64_t>(index),
-                      .dataStartBlock = nextDataBlock});
+        files.append({
+            .fileName = input.fileName,
+            .parentDirectoryName = input.parentDirectoryName,
+            .data = input.data,
+            .parentDirectoryId = parentDirectoryId,
+            .fileId = kApfsSeedFileId + static_cast<uint64_t>(index),
+            .privateId = kApfsSeedFileId + static_cast<uint64_t>(index),
+            .dataStartBlock = nextDataBlock,
+        });
         nextDataBlock += roundedBlockCount(static_cast<uint64_t>(input.data.size()), blockSize);
     }
     return files;
 }
 
-static void appendFilePayloadDataBlocks(QVector<ApfsImageBlock>* blocks,
-                                        const ApfsRootFilePayload& file,
-                                        uint32_t blockSize) {
+void appendFilePayloadDataBlocks(QVector<ApfsImageBlock>* blocks,
+                                 const ApfsRootFilePayload& file,
+                                 uint32_t block_size) {
     uint64_t bytesCopied = 0;
     const uint64_t dataBlocks = roundedBlockCount(static_cast<uint64_t>(file.data.size()),
-                                                  blockSize);
+                                                  block_size);
     for (uint64_t blockIndex = 0; blockIndex < dataBlocks; ++blockIndex) {
-        QByteArray dataBlock(static_cast<qsizetype>(blockSize), '\0');
+        QByteArray data_block(static_cast<qsizetype>(block_size), '\0');
         const uint64_t remaining = static_cast<uint64_t>(file.data.size()) - bytesCopied;
-        const uint64_t chunk = std::min<uint64_t>(remaining, blockSize);
+        const uint64_t chunk = std::min<uint64_t>(remaining, block_size);
         std::copy(file.data.cbegin() + static_cast<qsizetype>(bytesCopied),
                   file.data.cbegin() + static_cast<qsizetype>(bytesCopied + chunk),
-                  dataBlock.begin());
+                  data_block.begin());
         if (file.cryptoId != 0 && !file.perFileKey.isEmpty()) {
             // A6 per-file encryption: AES-XTS the plaintext block with the file's own
             // key, tweak base = cryptoId + file-logical block (apfs-fuse convention:
             // extent_crypto_id + blk_idx, x8 for the 512-byte data units inside).
-            dataBlock = sak::apfs_crypto::xtsEncryptBlock(file.perFileKey,
-                                                          file.cryptoId + blockIndex,
-                                                          dataBlock);
+            data_block = sak::apfs_crypto::xtsEncryptBlock(file.perFileKey,
+                                                           file.cryptoId + blockIndex,
+                                                           data_block);
         }
-        blocks->append({file.dataStartBlock + blockIndex, dataBlock});
+        blocks->append({file.dataStartBlock + blockIndex, data_block});
         bytesCopied += chunk;
     }
 }
@@ -23934,8 +24543,7 @@ struct ApfsSeedRewrite {
     QByteArray volumeUuid{};
 };
 
-static QVector<ApfsImageBlock> seedRewriteBlocks(const ApfsSeedRewrite& rewrite,
-                                                 QStringList* blockers) {
+QVector<ApfsImageBlock> seedRewriteBlocks(const ApfsSeedRewrite& rewrite, QStringList* blockers) {
     const uint64_t allocatedBlocks = allocatedBlocksForFiles(rewrite.files, rewrite.blockSize);
     // Volume-owned blocks: the five metadata blocks plus every file-extent
     // block (fsck cross-checks this against its extent traversal).
@@ -23995,9 +24603,9 @@ static QVector<ApfsImageBlock> seedRewriteBlocks(const ApfsSeedRewrite& rewrite,
 // mutation rewrite preserves the container identity instead of minting a new
 // one. Mutations are gated to the certified single-chunk layout, where the
 // volume superblock sits at the fixed block.
-static QByteArray readGeneratedVolumeUuid(QIODevice* image,
-                                          const ApfsRepairGeometry& geometry,
-                                          QStringList* blockers) {
+QByteArray readGeneratedVolumeUuid(QIODevice* image,
+                                   const ApfsRepairGeometry& geometry,
+                                   QStringList* blockers) {
     QByteArray volumeBlock;
     if (!readGeneratedLayoutBlock(
             image, geometry, kApfsFormatVolumeSuperblockBlock, &volumeBlock, blockers)) {
@@ -24006,9 +24614,9 @@ static QByteArray readGeneratedVolumeUuid(QIODevice* image,
     return volumeBlock.mid(kApfsVolumeUuidOffset, kApfsUuidBytes);
 }
 
-static QVector<ApfsImageBlock> rewriteGeneratedBlocks(QIODevice* image,
-                                                      ApfsSeedRewrite rewrite,
-                                                      QStringList* blockers) {
+QVector<ApfsImageBlock> rewriteGeneratedBlocks(QIODevice* image,
+                                               ApfsSeedRewrite rewrite,
+                                               QStringList* blockers) {
     rewrite.volumeUuid = readGeneratedVolumeUuid(
         image, {.blockSize = rewrite.blockSize, .blockCount = rewrite.blockCount}, blockers);
     return seedRewriteBlocks(rewrite, blockers);
@@ -24039,8 +24647,7 @@ struct ApfsPerFileSeedRewrite {
 // per-file crypto-state), then either flagged ENCRYPTED (apfsck variant, metadata stays
 // plaintext) or AES-XTS-encrypted with the VEK (kernel variant, metadata truly encrypted
 // like ONEKEY, plus the default whole-volume crypto-state record at CRYPTO_SW_ID).
-static QByteArray buildPerFileSeedRootTree(const ApfsPerFileSeedRewrite& rewrite,
-                                           QStringList* blockers) {
+QByteArray buildPerFileSeedRootTree(const ApfsPerFileSeedRewrite& rewrite, QStringList* blockers) {
     QByteArray rootTree = buildRootTreeBlock(rewrite.blockSize,
                                              {rewrite.file},
                                              {},
@@ -24053,8 +24660,8 @@ static QByteArray buildPerFileSeedRootTree(const ApfsPerFileSeedRewrite& rewrite
     return rootTree;
 }
 
-static QVector<ApfsImageBlock> perFileSeedRewriteBlocks(const ApfsPerFileSeedRewrite& rewrite,
-                                                        QStringList* blockers) {
+QVector<ApfsImageBlock> perFileSeedRewriteBlocks(const ApfsPerFileSeedRewrite& rewrite,
+                                                 QStringList* blockers) {
     const ApfsRootFilePayload& file = rewrite.file;
     const uint64_t dataBlocks = roundedBlockCount(static_cast<uint64_t>(file.data.size()),
                                                   rewrite.blockSize);
@@ -24064,38 +24671,56 @@ static QVector<ApfsImageBlock> perFileSeedRewriteBlocks(const ApfsPerFileSeedRew
     const uint64_t chunkSpan = (rewrite.blockCount + kApfsSpacemanBlocksPerChunk - 1) /
                                kApfsSpacemanBlocksPerChunk;
     QVector<ApfsImageBlock> blocks{
-        {kApfsFormatVolumeSuperblockBlock,
-         buildVolumeSuperblock({.blockSize = rewrite.blockSize,
-                                .volumeName = rewrite.volumeName,
-                                .volumeUuid = rewrite.volumeUuid,
-                                .allocatedBlocks = volumeAllocatedBlocks,
-                                .nextObjectId = kApfsFirstUserObjectId + 1,
-                                .fileCount = 1,
-                                .fsFlags = 0},
-                               blockers)},
+        {
+            kApfsFormatVolumeSuperblockBlock,
+            buildVolumeSuperblock(
+                {
+                    .blockSize = rewrite.blockSize,
+                    .volumeName = rewrite.volumeName,
+                    .volumeUuid = rewrite.volumeUuid,
+                    .allocatedBlocks = volumeAllocatedBlocks,
+                    .nextObjectId = kApfsFirstUserObjectId + 1,
+                    .fileCount = 1,
+                    .fsFlags = 0,
+                },
+                blockers),
+        },
         {kApfsFormatRootTreeBlock, rootTree},
-        {kApfsFormatExtentRefTreeBlock,
-         buildExtentRefTreeBlock(rewrite.blockSize, {file}, blockers)},
-        {kApfsFormatSpacemanBlock,
-         buildSpacemanBlock({.blockSize = rewrite.blockSize,
-                             .blockCount = rewrite.blockCount,
-                             .reservedBlocks = allocatedBlocks,
-                             .xid = kApfsFormatXid,
-                             .genesis = false,
-                             .cibAddrs = {kApfsFormatChunkInfoBlock}},
-                            blockers)},
-        {kApfsFormatChunkInfoBlock,
-         buildChunkInfoBlock({.blockSize = rewrite.blockSize,
-                              .blockCount = rewrite.blockCount,
-                              .reservedBlocks = allocatedBlocks,
-                              .xid = kApfsFormatXid,
-                              .selfBlock = kApfsFormatChunkInfoBlock,
-                              .bitmapBlock = kApfsFormatChunkBitmapBlock,
-                              .chunkStart = 0,
-                              .chunkSpan = chunkSpan,
-                              .cibIndex = 0},
-                             blockers)},
-        {kApfsFormatChunkBitmapBlock, buildChunkBitmapBlock(rewrite.blockSize, allocatedBlocks)}};
+        {
+            kApfsFormatExtentRefTreeBlock,
+            buildExtentRefTreeBlock(rewrite.blockSize, {file}, blockers),
+        },
+        {
+            kApfsFormatSpacemanBlock,
+            buildSpacemanBlock(
+                {
+                    .blockSize = rewrite.blockSize,
+                    .blockCount = rewrite.blockCount,
+                    .reservedBlocks = allocatedBlocks,
+                    .xid = kApfsFormatXid,
+                    .genesis = false,
+                    .cibAddrs = {kApfsFormatChunkInfoBlock},
+                },
+                blockers),
+        },
+        {
+            kApfsFormatChunkInfoBlock,
+            buildChunkInfoBlock(
+                {
+                    .blockSize = rewrite.blockSize,
+                    .blockCount = rewrite.blockCount,
+                    .reservedBlocks = allocatedBlocks,
+                    .xid = kApfsFormatXid,
+                    .selfBlock = kApfsFormatChunkInfoBlock,
+                    .bitmapBlock = kApfsFormatChunkBitmapBlock,
+                    .chunkStart = 0,
+                    .chunkSpan = chunkSpan,
+                    .cibIndex = 0,
+                },
+                blockers),
+        },
+        {kApfsFormatChunkBitmapBlock, buildChunkBitmapBlock(rewrite.blockSize, allocatedBlocks)},
+    };
     appendFilePayloadDataBlocks(&blocks, file, rewrite.blockSize);
     return blocks;
 }
@@ -24106,11 +24731,10 @@ static QVector<ApfsImageBlock> perFileSeedRewriteBlocks(const ApfsPerFileSeedRew
 // the XTS-encrypted seed data). The resolved plan yields the one VEK the empty format
 // bakes into the keybags and the seed rewrite wraps the per-file key with. Empty (with
 // a blocker) on a key-material or capacity failure.
-static QVector<ApfsImageBlock> perFileEncryptedSeedBlocks(
-    const PartitionApfsImageFormatRequest& request,
-    const QString& volumeName,
-    const QString& fileName,
-    QStringList* blockers) {
+QVector<ApfsImageBlock> perFileEncryptedSeedBlocks(const PartitionApfsImageFormatRequest& request,
+                                                   const QString& volumeName,
+                                                   const QString& fileName,
+                                                   QStringList* blockers) {
     auto perFileRequest = request;
     perFileRequest.per_file_encryption = true;
     const bool kernelVariant = request.per_file_kernel_variant;
@@ -24133,25 +24757,30 @@ static QVector<ApfsImageBlock> perFileEncryptedSeedBlocks(
         blockers->append(QStringLiteral("APFS per-file seed data exceeds target container size"));
         return {};
     }
-    const ApfsRootFilePayload file{.fileName = fileName,
-                                   .data = request.seed_file_data,
-                                   .fileId = kApfsSeedFileId,
-                                   .privateId = kApfsSeedFileId,
-                                   .dataStartBlock = dataStartBlock,
-                                   .cryptoId = kApfsSeedFileId,
-                                   .perFileKey = perFileKey,
-                                   .wrappedFileKey = wrappedFileKey,
-                                   .protectionClass = kApfsProtectionClassC};
+    const ApfsRootFilePayload file{
+        .fileName = fileName,
+        .data = request.seed_file_data,
+        .fileId = kApfsSeedFileId,
+        .privateId = kApfsSeedFileId,
+        .dataStartBlock = dataStartBlock,
+        .cryptoId = kApfsSeedFileId,
+        .perFileKey = perFileKey,
+        .wrappedFileKey = wrappedFileKey,
+        .protectionClass = kApfsProtectionClassC,
+    };
     QVector<ApfsImageBlock> blocks =
         emptyFormatBlocksFromPlan(p, perFileRequest, blockCount, volumeName, blockers);
-    blocks += perFileSeedRewriteBlocks({.blockSize = request.block_size_bytes,
-                                        .blockCount = blockCount,
-                                        .volumeName = volumeName,
-                                        .file = file,
-                                        .volumeUuid = p.volumeUuid,
-                                        .kernelVariant = kernelVariant,
-                                        .vek = p.enc.vek},
-                                       blockers);
+    blocks += perFileSeedRewriteBlocks(
+        {
+            .blockSize = request.block_size_bytes,
+            .blockCount = blockCount,
+            .volumeName = volumeName,
+            .file = file,
+            .volumeUuid = p.volumeUuid,
+            .kernelVariant = kernelVariant,
+            .vek = p.enc.vek,
+        },
+        blockers);
     return blocks;
 }
 
@@ -24160,11 +24789,11 @@ struct ApfsImageSource {
     bool ok{false};
 };
 
-static ApfsImageSource validateImageOnlySource(const QString& path,
-                                               QLatin1StringView purpose,
-                                               QStringList* blockers,
-                                               uint64_t maxBytes = kDefaultMaxApfsPayloadBytes) {
-    ApfsImageSource source{QFileInfo(path), false};
+ApfsImageSource validateImageOnlySource(const QString& path,
+                                        QLatin1StringView purpose,
+                                        QStringList* blockers,
+                                        uint64_t maxBytes = kDefaultMaxApfsPayloadBytes) {
+    ApfsImageSource source{.info = QFileInfo(path), .ok = false};
     if (!source.info.exists() || !source.info.isFile()) {
         blockers->append(QStringLiteral("APFS %1 source image is required").arg(purpose));
         return source;
@@ -24181,6 +24810,8 @@ static ApfsImageSource validateImageOnlySource(const QString& path,
     source.ok = true;
     return source;
 }
+
+}  // namespace
 
 static bool appendSeparateOutputBlockers(const QFileInfo& sourceInfo,
                                          const QString& outputPath,
@@ -24297,19 +24928,17 @@ void flushImageOutputThenClose(QFile* image,
     }
 }
 
-}  // namespace
-
-static bool appendPlanResult(const PartitionApfsImageMutationPlan& plan,
-                             QStringList* blockers,
-                             QStringList* warnings) {
+bool appendPlanResult(const PartitionApfsImageMutationPlan& plan,
+                      QStringList* blockers,
+                      QStringList* warnings) {
     blockers->append(plan.preflight.blockers);
     warnings->append(plan.preflight.warnings);
     return plan.buildable;
 }
 
-static bool runChecksumRepairOnScratch(QFile* image,
-                                       PartitionApfsImageRepairResult* result,
-                                       QStringList* blockers) {
+bool runChecksumRepairOnScratch(QFile* image,
+                                PartitionApfsImageRepairResult* result,
+                                QStringList* blockers) {
     uint32_t blockSize = 0;
     uint64_t blockCount = 0;
     if (!readApfsRepairGeometry(image, &blockSize, &blockCount, blockers)) {
@@ -24329,6 +24958,8 @@ static bool runChecksumRepairOnScratch(QFile* image,
     result->repaired_checksum_blocks = counters.repairedBlocks;
     return blockers->isEmpty();
 }
+
+}  // namespace
 
 static bool appendRootFileNameBlockers(const QString& cleanFileName,
                                        QLatin1StringView purpose,
@@ -24352,7 +24983,9 @@ static bool appendRootDirectoryNameBlockers(const QString& cleanDirectoryName,
     return blockers->isEmpty();
 }
 
-static void finalizeRepairResult(PartitionApfsImageRepairResult* result) {
+namespace {
+
+void finalizeRepairResult(PartitionApfsImageRepairResult* result) {
     if (result->blockers.isEmpty()) {
         result->repaired_image_sha256 = fileSha256Hex(
             ApfsScratchOutputScope::workPathFor(result->repaired_image_path), &result->blockers);
@@ -24360,13 +24993,15 @@ static void finalizeRepairResult(PartitionApfsImageRepairResult* result) {
     result->ok = ApfsScratchOutputScope::publishAll(&result->blockers);
 }
 
-static void finalizeVolumeLabelResult(PartitionApfsImageVolumeLabelResult* result) {
+void finalizeVolumeLabelResult(PartitionApfsImageVolumeLabelResult* result) {
     if (result->blockers.isEmpty()) {
         result->written_image_sha256 = fileSha256Hex(
             ApfsScratchOutputScope::workPathFor(result->written_image_path), &result->blockers);
     }
     result->ok = ApfsScratchOutputScope::publishAll(&result->blockers);
 }
+
+}  // namespace
 
 static bool appendVolumeLabelReadback(const QString& targetPath,
                                       const QString& expectedVolumeName,
@@ -24388,10 +25023,11 @@ static bool appendVolumeLabelReadback(const QString& targetPath,
     return true;
 }
 
-static void finalizeExistingFormatResult(PartitionApfsImageBuildResult* result,
-                                         bool hashWholeTarget) {
+namespace {
+
+void finalizeExistingFormatResult(PartitionApfsImageBuildResult* result, bool hash_whole_target) {
     result->ok = result->blockers.isEmpty();
-    if (result->ok && hashWholeTarget) {
+    if (result->ok && hash_whole_target) {
         result->image_sha256 = fileSha256Hex(result->image_path, &result->blockers);
         result->ok = result->blockers.isEmpty();
     }
@@ -24405,6 +25041,8 @@ struct RawTargetMutationBlockersContext {
     const PartitionApfsWriteOptions* options{nullptr};
     QLatin1StringView purpose;
 };
+
+}  // namespace
 
 #ifdef SAK_PARTITION_FS_TEST_HOOKS
 // Test-only seam (installed via PartitionApfsWriter::setRawDeviceTargetPredicateForTesting):
@@ -24423,13 +25061,19 @@ static bool rawTargetPathAccepted(const QString& path) {
     return predicate ? predicate(path) : isWindowsRawDevicePath(path);
 }
 #else
-static bool rawTargetPathAccepted(const QString& path) {
+namespace {
+
+bool rawTargetPathAccepted(const QString& path) {
     return isWindowsRawDevicePath(path);
 }
+
+}  // namespace
 #endif
 
-static void appendRawTargetMutationBlockers(const RawTargetMutationBlockersContext& context,
-                                            QStringList* blockers) {
+namespace {
+
+void appendRawTargetMutationBlockers(const RawTargetMutationBlockersContext& context,
+                                     QStringList* blockers) {
     if (context.targetPath.trimmed().isEmpty()) {
         blockers->append(
             QStringLiteral("APFS raw %1 target path is required").arg(context.purpose));
@@ -24461,6 +25105,8 @@ static void appendRawTargetMutationBlockers(const RawTargetMutationBlockersConte
                              .arg(context.purpose));
     }
 }
+
+}  // namespace
 
 static std::optional<PartitionFileSystemDetection> detectApfsRawTarget(const QString& targetPath,
                                                                        uint64_t targetBytes,
@@ -24504,12 +25150,14 @@ static bool verifyFormatTargetSize(QIODevice* target,
     return true;
 }
 
+namespace {
+
 // Real post-write read-back for a raw format target (a raw device cannot be cheaply
 // whole-image hashed): re-detect the written bytes as APFS and read the root listing back,
 // confirming the requested volume name. Any failure appends a blocker so the format fails
 // closed instead of claiming an unverified success.
-static void verifyRawFormatReadback(PartitionApfsImageBuildResult* result,
-                                    const PartitionApfsImageFormatRequest& request) {
+void verifyRawFormatReadback(PartitionApfsImageBuildResult* result,
+                             const PartitionApfsImageFormatRequest& request) {
     if (!detectApfsRawTarget(result->image_path,
                              request.target_container_bytes,
                              QLatin1StringView("format"),
@@ -24529,9 +25177,9 @@ static void verifyRawFormatReadback(PartitionApfsImageBuildResult* result,
 
 // Certify the written format target: a small generated file by whole-image SHA-256, and a raw
 // device by a real post-write APFS detection + root-listing read-back.
-static void finalizeFormatTargetResult(PartitionApfsImageBuildResult* result,
-                                       const PartitionApfsImageFormatRequest& request,
-                                       bool rawTarget) {
+void finalizeFormatTargetResult(PartitionApfsImageBuildResult* result,
+                                const PartitionApfsImageFormatRequest& request,
+                                bool rawTarget) {
     if (rawTarget) {
         if (result->blockers.isEmpty()) {
             verifyRawFormatReadback(result, request);
@@ -24543,8 +25191,6 @@ static void finalizeFormatTargetResult(PartitionApfsImageBuildResult* result,
                                  kGeneratedApfsSingleChunkMaxBytes;
     finalizeExistingFormatResult(result, hashWholeTarget);
 }
-
-namespace {
 
 // The empty-container image build shared by the plain and the seed-file builds: everything up to
 // its checked flush, leaving the image unpublished in the caller's output scope.
@@ -24595,14 +25241,16 @@ PartitionApfsImageBuildResult PartitionApfsWriter::formatExistingImageOnlyContai
     return formatExistingContainerTarget(imageOnlyRequest);
 }
 
+namespace {
+
 // Build the full format block set, then (only if construction raised no blocker)
 // zero the target's stale signatures and write the blocks. Ordering matters: a
 // construction failure must never leave the (possibly raw-device) target zeroed
 // into a destroyed, unformatted state. A short/failed write records its own blocker.
-static void constructZeroAndWriteFormatTarget(const PartitionApfsImageFormatRequest& request,
-                                              const PartitionApfsImageMutationPlan& plan,
-                                              QIODevice* target,
-                                              QStringList* writeBlockers) {
+void constructZeroAndWriteFormatTarget(const PartitionApfsImageFormatRequest& request,
+                                       const PartitionApfsImageMutationPlan& plan,
+                                       QIODevice* target,
+                                       QStringList* writeBlockers) {
     const uint64_t containerBlockCount = plan.target_container_bytes / plan.block_size_bytes;
     const auto blocks =
         emptyFormatBlocks(request, containerBlockCount, plan.volume_name, writeBlockers);
@@ -24611,12 +25259,16 @@ static void constructZeroAndWriteFormatTarget(const PartitionApfsImageFormatRequ
     }
     if (zeroFormatStaleSignatureRanges(target, request.target_container_bytes, writeBlockers)) {
         writeImageBlocks(target,
-                         {.blockSize = request.block_size_bytes,
-                          .containerBlockCount = containerBlockCount},
+                         {
+                             .blockSize = request.block_size_bytes,
+                             .containerBlockCount = containerBlockCount,
+                         },
                          blocks,
                          writeBlockers);
     }
 }
+
+}  // namespace
 
 PartitionApfsImageBuildResult PartitionApfsWriter::formatExistingContainerTarget(
     const PartitionApfsImageFormatRequest& request) {
@@ -24765,8 +25417,10 @@ PartitionApfsImageBuildResult PartitionApfsWriter::buildImageOnlyPerFileEncrypte
     QStringList writeBlockers;
     const uint64_t containerBlockCount = request.target_container_bytes / request.block_size_bytes;
     writeImageBlocks(&image,
-                     {.blockSize = request.block_size_bytes,
-                      .containerBlockCount = containerBlockCount},
+                     {
+                         .blockSize = request.block_size_bytes,
+                         .containerBlockCount = containerBlockCount,
+                     },
                      blocks,
                      &writeBlockers);
     flushImageOutputThenClose(&image, &writeBlockers, QLatin1StringView("image build"));
@@ -25056,13 +25710,15 @@ PartitionApfsRawVolumeLabelResult PartitionApfsWriter::changeRawVolumeLabel(
     return result;
 }
 
+namespace {
+
 // Reads the repair geometry from the open target, validates it against the expected
 // container size, and (if the generated-layout guard passes) repairs the object
 // checksums, recording the scanned/repaired counts. Appends any repair blockers to
 // result->blockers. Byte-identical to the inline scan body it replaces.
-static void runRawRepairChecksumScanOnTarget(QIODevice* target,
-                                             uint64_t targetContainerBytes,
-                                             PartitionApfsRawRepairResult* result) {
+void runRawRepairChecksumScanOnTarget(QIODevice* target,
+                                      uint64_t targetContainerBytes,
+                                      PartitionApfsRawRepairResult* result) {
     uint32_t blockSize = 0;
     uint64_t blockCount = 0;
     QStringList repairBlockers;
@@ -25072,8 +25728,10 @@ static void runRawRepairChecksumScanOnTarget(QIODevice* target,
             repairBlockers.append(QStringLiteral(
                 "APFS raw repair target geometry does not match expected target size"));
         } else if (!appendGeneratedApfsLayoutBlockers(target,
-                                                      {.blockSize = blockSize,
-                                                       .blockCount = blockCount},
+                                                      {
+                                                          .blockSize = blockSize,
+                                                          .blockCount = blockCount,
+                                                      },
                                                       QLatin1StringView("repair"),
                                                       true,
                                                       &repairBlockers)) {
@@ -25082,8 +25740,10 @@ static void runRawRepairChecksumScanOnTarget(QIODevice* target,
         } else {
             ApfsRepairCounters counters;
             repairGeneratedApfsObjectChecksumBlocks(target,
-                                                    {.blockSize = blockSize,
-                                                     .blockCount = blockCount},
+                                                    {
+                                                        .blockSize = blockSize,
+                                                        .blockCount = blockCount,
+                                                    },
                                                     &counters,
                                                     &repairBlockers);
             result->scanned_blocks = counters.scannedBlocks;
@@ -25093,6 +25753,8 @@ static void runRawRepairChecksumScanOnTarget(QIODevice* target,
     result->blockers.append(repairBlockers);
 }
 
+}  // namespace
+
 PartitionApfsRawRepairResult PartitionApfsWriter::repairRawObjectChecksums(
     const PartitionApfsRawRepairRequest& request) {
     PartitionApfsRawRepairResult result;
@@ -25101,13 +25763,16 @@ PartitionApfsRawRepairResult PartitionApfsWriter::repairRawObjectChecksums(
         QStringLiteral("Raw APFS checksum repair is limited to S.A.K. generated APFS layouts; "
                        "arbitrary Apple APFS repair remains blocked by layout guards"));
 
-    appendRawTargetMutationBlockers({.targetPath = result.target_path,
-                                     .targetBytes = request.target_container_bytes,
-                                     .confirmed = request.target_repair_confirmed,
-                                     .allowRawTarget = request.allow_raw_device_target,
-                                     .options = &request.options,
-                                     .purpose = QLatin1StringView("repair")},
-                                    &result.blockers);
+    appendRawTargetMutationBlockers(
+        {
+            .targetPath = result.target_path,
+            .targetBytes = request.target_container_bytes,
+            .confirmed = request.target_repair_confirmed,
+            .allowRawTarget = request.allow_raw_device_target,
+            .options = &request.options,
+            .purpose = QLatin1StringView("repair"),
+        },
+        &result.blockers);
     if (!result.blockers.isEmpty()) {
         return result;
     }
@@ -25246,12 +25911,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyChe
     return result;
 }
 
+namespace {
+
 // Dispatch an opened scratch image to the grow or shrink commit by comparing the requested size
 // to the current one. Returns whether a resize committed; commitBlockers explains any failure.
-static bool runResizeCommit(QIODevice* image,
-                            uint64_t newSizeBytes,
-                            ApfsInPlaceCheckpointResult* commit,
-                            QStringList* commitBlockers) {
+bool runResizeCommit(QIODevice* image,
+                     uint64_t newSizeBytes,
+                     ApfsInPlaceCheckpointResult* commit,
+                     QStringList* commitBlockers) {
     uint32_t blockSize = 0;
     uint64_t oldBlockCount = 0;
     if (!readApfsRepairGeometry(image, &blockSize, &oldBlockCount, commitBlockers)) {
@@ -25267,6 +25934,8 @@ static bool runResizeCommit(QIODevice* image,
            commitInPlaceResizeGrow(
                image, growDelta, /*deviceAlreadySized=*/false, commit, commitBlockers);
 }
+
+}  // namespace
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyResize(
     const PartitionApfsImageResizeCommitRequest& request) {
@@ -25346,15 +26015,17 @@ ApfsRecoveredInodeMetadata requestedInodeMetadata(const Request& request) {
     if (!request.preserve_inode_metadata) {
         return {};
     }
-    return {.valid = true,
-            .owner = request.inode_owner,
-            .group = request.inode_group,
-            .mode = request.inode_mode,
-            .bsdFlags = request.inode_bsd_flags,
-            .createTime = request.inode_create_time,
-            .modTime = request.inode_mod_time,
-            .changeTime = request.inode_change_time,
-            .accessTime = request.inode_access_time};
+    return {
+        .valid = true,
+        .owner = request.inode_owner,
+        .group = request.inode_group,
+        .mode = request.inode_mode,
+        .bsdFlags = request.inode_bsd_flags,
+        .createTime = request.inode_create_time,
+        .modTime = request.inode_mod_time,
+        .changeTime = request.inode_change_time,
+        .accessTime = request.inode_access_time,
+    };
 }
 
 // The symlink mode an insert emits: the adopted mode when it names a symlink, else 0120755.
@@ -25386,10 +26057,11 @@ bool appendDirectoryCreateShapeBlockers(
     }
     return true;
 }
-}  // namespace
 
-static bool validateImageOnlyCommitSource(QLatin1StringView operation,
-                                          PartitionApfsImageCheckpointCommitResult* result);
+bool validateImageOnlyCommitSource(QLatin1StringView operation,
+                                   PartitionApfsImageCheckpointCommitResult* result);
+
+}  // namespace
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDirectoryCreate(
     const PartitionApfsImageRootDirectoryMutationRequest& request) {
@@ -25409,10 +26081,12 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     QVector<ApfsRootFilePayload> existingFiles;
     QVector<ApfsRootDirectoryPayload> directories;
     uint64_t parentDirectoryId = kApfsRootDirectoryId;
-    const ApfsTreeCollect collect{.sourcePath = result.source_image_path,
-                                  .files = &existingFiles,
-                                  .directories = &directories,
-                                  .blockers = &result.blockers};
+    const ApfsTreeCollect collect{
+        .sourcePath = result.source_image_path,
+        .files = &existingFiles,
+        .directories = &directories,
+        .blockers = &result.blockers,
+    };
     if (!prepareDirectoryCreate(
             collect, request.parent_directory_path, cleanDirectoryName, &parentDirectoryId)) {
         return result;
@@ -25494,11 +26168,15 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceDirectoryDelete(
-            &image,
-            {existingFiles, directories, cleanDirectoryName, parentDirectoryId},
-            &commit,
-            &commitBlockers)) {
+    if (commitInPlaceDirectoryDelete(&image,
+                                     {
+                                         .existingFiles = existingFiles,
+                                         .existingDirectories = directories,
+                                         .directoryName = cleanDirectoryName,
+                                         .parentDirectoryId = parentDirectoryId,
+                                     },
+                                     &commit,
+                                     &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
         result.new_xid = commit.new_xid;
         result.checkpoint_map_block = commit.checkpoint_map_block;
@@ -25619,8 +26297,15 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceFileDelete(
-            &image, {allFiles, directories, cleanFileName, parentId}, &commit, &commitBlockers)) {
+    if (commitInPlaceFileDelete(&image,
+                                {
+                                    .allFiles = allFiles,
+                                    .directories = directories,
+                                    .targetName = cleanFileName,
+                                    .targetParentId = parentId,
+                                },
+                                &commit,
+                                &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
         result.new_xid = commit.new_xid;
         result.checkpoint_map_block = commit.checkpoint_map_block;
@@ -25679,7 +26364,13 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyDir
     // Dispatch file vs directory so renaming a subdirectory child (not just a file child)
     // routes to the directory rename commit; same parent, so no destination parent.
     if (commitInPlaceRenameOrMove(&image,
-                                  {allFiles, directories, oldName, newName, parentId},
+                                  {
+                                      .allFiles = allFiles,
+                                      .directories = directories,
+                                      .oldName = oldName,
+                                      .newName = newName,
+                                      .sourceParentId = parentId,
+                                  },
                                   &commit,
                                   &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
@@ -25791,15 +26482,18 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
         return result;
     }
     ApfsFilePatchRequest patch;
-    if (!buildFilePatchRequest({result.source_image_path,
-                                cleanDirectoryName,
-                                cleanFileName,
-                                request.patch_offset_bytes,
-                                request.patch_data,
-                                allFiles,
-                                directories},
-                               &patch,
-                               &result.blockers) ||
+    if (!buildFilePatchRequest(
+            {
+                .sourcePath = result.source_image_path,
+                .directoryName = cleanDirectoryName,
+                .fileName = cleanFileName,
+                .offset = request.patch_offset_bytes,
+                .patchBytes = request.patch_data,
+                .allFiles = allFiles,
+                .directories = directories,
+            },
+            &patch,
+            &result.blockers) ||
         !copyToScratchImage(
             result.source_image_path, result.written_image_path, purpose, &result.blockers)) {
         return result;
@@ -25935,9 +26629,7 @@ ApfsFileInsertBuildInputs fileInsertInputs(const PartitionApfsImageFileInsertCom
     return inputs;
 }
 
-}  // namespace
-
-static ApfsRootFileWriteRequest imageOnlyFileWriteRequest(
+ApfsRootFileWriteRequest imageOnlyFileWriteRequest(
     const PartitionApfsImageFileInsertCommitRequest& request,
     const QVector<ApfsRootFilePayload>& allFiles,
     const QVector<ApfsRootDirectoryPayload>& directories,
@@ -25955,6 +26647,8 @@ static ApfsRootFileWriteRequest imageOnlyFileWriteRequest(
     writeRequest.recovered_meta = requestedInodeMetadata(request);
     return writeRequest;
 }
+
+}  // namespace
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileWrite(
     const PartitionApfsImageFileInsertCommitRequest& request) {
@@ -26015,6 +26709,8 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     return result;
 }
 
+namespace {
+
 // Validates the in-place commit source (using the in-place commit size cap), the
 // separate-output guard, and the source-detection guard for the given operation
 // label. Returns false (with the appropriate blocker appended) on any failure.
@@ -26039,6 +26735,8 @@ bool validateImageOnlyCommitSource(QLatin1StringView operation,
     }
     return true;
 }
+
+}  // namespace
 
 PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFileInsert(
     const PartitionApfsImageFileInsertCommitRequest& request) {
@@ -26157,11 +26855,13 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
         return result;
     }
     runInPlaceFileInsertCommit(&image,
-                               {.existingFiles = existingFiles,
-                                .fileName = cloneName,
-                                .directories = directories,
-                                .cloneSourcePrivateId = cloneSource.privateId,
-                                .cloneLogicalSize = cloneSource.logicalSize},
+                               {
+                                   .existingFiles = existingFiles,
+                                   .fileName = cloneName,
+                                   .directories = directories,
+                                   .cloneSourcePrivateId = cloneSource.privateId,
+                                   .cloneLogicalSize = cloneSource.logicalSize,
+                               },
                                &result);
     flushImageOutputThenClose(&image, &result.blockers);
     result.ok = ApfsScratchOutputScope::publishAll(&result.blockers);
@@ -26342,11 +27042,17 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceRenameOrMove(
-            &image,
-            {allFiles, directories, oldName, newName, kApfsRootDirectoryId, 0},
-            &commit,
-            &commitBlockers)) {
+    if (commitInPlaceRenameOrMove(&image,
+                                  {
+                                      .allFiles = allFiles,
+                                      .directories = directories,
+                                      .oldName = oldName,
+                                      .newName = newName,
+                                      .sourceParentId = kApfsRootDirectoryId,
+                                      .destinationParentId = 0,
+                                  },
+                                  &commit,
+                                  &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
         result.new_xid = commit.new_xid;
         result.checkpoint_map_block = commit.checkpoint_map_block;
@@ -26358,14 +27064,16 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlyFil
     return result;
 }
 
+namespace {
+
 // Gate + open a raw in-place commit target: require explicit destructive
 // confirmation + raw opt-in, validate it is a generated APFS container within the
 // in-place commit cap, and open the device read-write. Returns nullptr (with
 // blockers populated) on any failure. The caller collects existing files from the
 // device BEFORE calling this (the reader's read-only handle is released first), so
 // no two handles are open on the device at once.
-static std::unique_ptr<QIODevice> openRawInPlaceCommitTarget(
-    const RawTargetMutationBlockersContext& gate, QStringList* blockers) {
+std::unique_ptr<QIODevice> openRawInPlaceCommitTarget(const RawTargetMutationBlockersContext& gate,
+                                                      QStringList* blockers) {
     appendRawTargetMutationBlockers(gate, blockers);
     if (gate.targetBytes > kApfsInPlaceCommitMaxBytes) {
         blockers->append(QStringLiteral("APFS raw %1 container exceeds the in-place commit cap")
@@ -26386,6 +27094,8 @@ static std::unique_ptr<QIODevice> openRawInPlaceCommitTarget(
     }
     return target;
 }
+
+}  // namespace
 
 #ifdef SAK_PARTITION_FS_TEST_HOOKS
 void PartitionApfsWriter::setRawDeviceTargetPredicateForTesting(
@@ -26543,15 +27253,17 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileInser
         return result;
     }
     runInPlaceFileInsertCommit(target.get(),
-                               {.existingFiles = existingFiles,
-                                .fileName = cleanFileName,
-                                .fileData = request.file_data,
-                                .directories = directories,
-                                .compress = request.compress_zlib,
-                                .parentDirectoryId = parentDirectoryId,
-                                .compressLzfse = request.compress_lzfse,
-                                .compressLzvn = request.compress_lzvn,
-                                .compressLzbitmap = request.compress_lzbitmap},
+                               {
+                                   .existingFiles = existingFiles,
+                                   .fileName = cleanFileName,
+                                   .fileData = request.file_data,
+                                   .directories = directories,
+                                   .compress = request.compress_zlib,
+                                   .parentDirectoryId = parentDirectoryId,
+                                   .compressLzfse = request.compress_lzfse,
+                                   .compressLzvn = request.compress_lzvn,
+                                   .compressLzbitmap = request.compress_lzbitmap,
+                               },
                                &result);
     flushCommitTargetThenClose(target.get(), &result.blockers);
     result.ok = result.blockers.isEmpty();
@@ -26594,7 +27306,12 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileDelet
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
     if (commitInPlaceFileDelete(target.get(),
-                                {allFiles, directories, cleanFileName, targetParentId},
+                                {
+                                    .allFiles = allFiles,
+                                    .directories = directories,
+                                    .targetName = cleanFileName,
+                                    .targetParentId = targetParentId,
+                                },
                                 &commit,
                                 &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
@@ -26647,7 +27364,14 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileRenam
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
     if (commitInPlaceRenameOrMove(target.get(),
-                                  {allFiles, directories, oldName, newName, targetParentId, 0},
+                                  {
+                                      .allFiles = allFiles,
+                                      .directories = directories,
+                                      .oldName = oldName,
+                                      .newName = newName,
+                                      .sourceParentId = targetParentId,
+                                      .destinationParentId = 0,
+                                  },
                                   &commit,
                                   &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
@@ -26697,11 +27421,15 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawDirectory
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceDirectoryCreate(
-            target.get(),
-            {existingFiles, directories, cleanDirectoryName, parentDirectoryId},
-            &commit,
-            &commitBlockers)) {
+    if (commitInPlaceDirectoryCreate(target.get(),
+                                     {
+                                         .existingFiles = existingFiles,
+                                         .existingDirectories = directories,
+                                         .directoryName = cleanDirectoryName,
+                                         .parentDirectoryId = parentDirectoryId,
+                                     },
+                                     &commit,
+                                     &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
         result.new_xid = commit.new_xid;
         result.checkpoint_map_block = commit.checkpoint_map_block;
@@ -26751,11 +27479,15 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawDirectory
     }
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
-    if (commitInPlaceDirectoryDelete(
-            target.get(),
-            {existingFiles, directories, cleanDirectoryName, parentDirectoryId},
-            &commit,
-            &commitBlockers)) {
+    if (commitInPlaceDirectoryDelete(target.get(),
+                                     {
+                                         .existingFiles = existingFiles,
+                                         .existingDirectories = directories,
+                                         .directoryName = cleanDirectoryName,
+                                         .parentDirectoryId = parentDirectoryId,
+                                     },
+                                     &commit,
+                                     &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
         result.new_xid = commit.new_xid;
         result.checkpoint_map_block = commit.checkpoint_map_block;
@@ -26876,7 +27608,12 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawDirectory
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
     if (commitInPlaceFileDelete(target.get(),
-                                {allFiles, directories, cleanFileName, parentId},
+                                {
+                                    .allFiles = allFiles,
+                                    .directories = directories,
+                                    .targetName = cleanFileName,
+                                    .targetParentId = parentId,
+                                },
                                 &commit,
                                 &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
@@ -26932,7 +27669,13 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawDirectory
     // Dispatch file vs directory so a subdirectory child renames via the directory commit, not
     // just a file child; same parent, so no destination parent.
     if (commitInPlaceRenameOrMove(target.get(),
-                                  {allFiles, directories, oldName, newName, parentId},
+                                  {
+                                      .allFiles = allFiles,
+                                      .directories = directories,
+                                      .oldName = oldName,
+                                      .newName = newName,
+                                      .sourceParentId = parentId,
+                                  },
                                   &commit,
                                   &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
@@ -27099,11 +27842,13 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileClone
         return result;
     }
     runInPlaceFileInsertCommit(target.get(),
-                               {.existingFiles = existingFiles,
-                                .fileName = cloneName,
-                                .directories = directories,
-                                .cloneSourcePrivateId = cloneSource.privateId,
-                                .cloneLogicalSize = cloneSource.logicalSize},
+                               {
+                                   .existingFiles = existingFiles,
+                                   .fileName = cloneName,
+                                   .directories = directories,
+                                   .cloneSourcePrivateId = cloneSource.privateId,
+                                   .cloneLogicalSize = cloneSource.logicalSize,
+                               },
                                &result);
     flushCommitTargetThenClose(target.get(), &result.blockers);
     result.ok = result.blockers.isEmpty();
@@ -27144,10 +27889,12 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawFileHardl
         return result;
     }
     runInPlaceFileInsertCommit(target.get(),
-                               {.existingFiles = existingFiles,
-                                .fileName = linkName,
-                                .directories = directories,
-                                .hardlinkTargetId = targetId},
+                               {
+                                   .existingFiles = existingFiles,
+                                   .fileName = linkName,
+                                   .directories = directories,
+                                   .hardlinkTargetId = targetId,
+                               },
                                &result);
     flushCommitTargetThenClose(target.get(), &result.blockers);
     result.ok = result.blockers.isEmpty();
@@ -27240,8 +27987,11 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitImageOnlySna
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
     if (commitInPlaceSnapshotCreate(&image,
-                                    {cleanName,
-                                     resolveSnapshotCreateTimeNs(request.create_time_ns)},
+                                    {
+                                        .snapshotName = cleanName,
+                                        .createTimeNs =
+                                            resolveSnapshotCreateTimeNs(request.create_time_ns),
+                                    },
                                     &commit,
                                     &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
@@ -27280,8 +28030,11 @@ PartitionApfsImageCheckpointCommitResult PartitionApfsWriter::commitRawSnapshotC
     ApfsInPlaceCheckpointResult commit;
     QStringList commitBlockers;
     if (commitInPlaceSnapshotCreate(target.get(),
-                                    {cleanName,
-                                     resolveSnapshotCreateTimeNs(request.create_time_ns)},
+                                    {
+                                        .snapshotName = cleanName,
+                                        .createTimeNs =
+                                            resolveSnapshotCreateTimeNs(request.create_time_ns),
+                                    },
                                     &commit,
                                     &commitBlockers)) {
         result.previous_xid = commit.previous_xid;
@@ -27841,7 +28594,7 @@ bool PartitionApfsWriter::foreignIpBlockAvailableForTesting(const QString& image
         return false;
     }
     QByteArray bitmap(ctx.geometry.blockSize, '\0');
-    if (!readApfsRepairBlock(&image, ctx.geometry, ctx.liveIpBitmapBlock, &bitmap, blockers)) {
+    if (!readApfsRepairBlock(&image, ctx.geometry, ctx.live_ip_bitmap_block, &bitmap, blockers)) {
         return false;
     }
     const uint64_t relative = block - ctx.layout.ipBase;

@@ -212,7 +212,7 @@ private:
     void createFirewallRule(const QString& ruleName,
                             uint16_t port,
                             const QHostAddress& bind_address,
-                            FirewallRuleDone done);
+                            const FirewallRuleDone& done);
     void removeFirewallRule(const QString& ruleName);
     void executeFirewallDelete(const QString& ruleName);
     /// Starts an asynchronous sweep that deletes rules a crashed earlier server left behind.

@@ -286,7 +286,7 @@ bool windowRectByTitle(const QString& needle_lower, WindowRect& out, QString& er
 }
 
 bool foregroundWindowRect(WindowRect& out, QString& err) {
-    const HWND fg = GetForegroundWindow();
+    auto* const fg = GetForegroundWindow();
     if (fg == nullptr) {
         err = QStringLiteral("There is no foreground window.");
         return false;

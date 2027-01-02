@@ -61,13 +61,13 @@ public:
         int base_backoff_ms = kAiToolHealthDefaultBaseBackoffMs,
         int max_backoff_ms = kAiToolHealthDefaultMaxBackoffMs);
 
-    [[nodiscard]] AiToolAvailability check(const QString& key, QDateTime now_utc = {}) const;
-    void recordSuccess(const QString& key, qint64 latency_ms, QDateTime now_utc = {});
+    [[nodiscard]] AiToolAvailability check(const QString& key, const QDateTime& now_utc = {}) const;
+    void recordSuccess(const QString& key, qint64 latency_ms, const QDateTime& now_utc = {});
     void recordFailure(const QString& key,
                        const QString& failure_class,
                        const QString& error_message,
                        qint64 latency_ms,
-                       QDateTime now_utc = {});
+                       const QDateTime& now_utc = {});
     /// Forget every record: a new chat session starts with every tool available.
     void reset();
 
@@ -78,7 +78,7 @@ public:
     [[nodiscard]] static QString classifyResult(const QJsonObject& result);
 
 private:
-    [[nodiscard]] static QDateTime normalizedNow(QDateTime now_utc);
+    [[nodiscard]] static QDateTime normalizedNow(const QDateTime& now_utc);
     [[nodiscard]] int backoffMs(int consecutive_failures) const;
     /// The record to update for @p normalized_key, or nullptr when the key is unusable
     /// (blank or over-long) or the ledger is already at its record ceiling. Bounds the

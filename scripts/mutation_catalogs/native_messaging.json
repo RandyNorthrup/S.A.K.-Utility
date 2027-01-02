@@ -15,8 +15,8 @@
     {
       "id": "encode-length-bigendian",
       "file": "src/win32mcp/native_messaging.cpp",
-      "find": "const quint32 length = qToLittleEndian<quint32>(static_cast<quint32>(body.size()));",
-      "replace": "const quint32 length = qToBigEndian<quint32>(static_cast<quint32>(body.size()));",
+      "find": "const auto length = qToLittleEndian<quint32>(static_cast<quint32>(body.size()));",
+      "replace": "const auto length = qToBigEndian<quint32>(static_cast<quint32>(body.size()));",
       "expect": "killed",
       "why": "the length prefix is written little-endian; writing big-endian reverses the 4 length bytes. encode_prefixesLittleEndianLength reads the header back with qFromLittleEndian and asserts QCOMPARE(length, frame.size()-4) -- a byte-swapped header decodes to a huge value, not the body size, so it fails (also breaks roundTrip: the decoder then sees an oversized length)."
     },

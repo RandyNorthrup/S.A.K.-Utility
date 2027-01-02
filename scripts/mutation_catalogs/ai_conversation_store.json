@@ -71,8 +71,8 @@
     {
       "id": "session-manifest-byte-cap-doubled",
       "file": "src/ai/ai_conversation_store.cpp",
-      "find": "            .max_file_bytes = kMaxManifestBytes,",
-      "replace": "            .max_file_bytes = kMaxManifestBytes * 2,",
+      "find": "        .max_file_bytes = kMaxManifestBytes,",
+      "replace": "        .max_file_bytes = kMaxManifestBytes * 2,",
       "expect": "killed",
       "why": "listSessions_rejectsOversizedManifestWithoutPartialResults pads valid JSON to 64 KiB plus one byte and requires zero partial sessions."
     },

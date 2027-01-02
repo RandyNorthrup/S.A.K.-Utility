@@ -401,7 +401,7 @@ QString GenerateSystemReportAction::gatherOsAndHardwareInfo() {
     // (2026-10-31); the bound is 60 s because slow disks and old hardware take far longer and
     // the collector is cancellable, so a generous bound costs a user nothing.
     const ProcessResult proc_info = runPowerShell(
-        ps_cmd_info, sak::kTimeoutSystemInfoMs, true, true, [this]() { return isCancelled(); });
+        ps_cmd_info, sak::kTimeoutSystemInfoMs, true, true, [this] { return isCancelled(); });
     if (!proc_info.std_err.trimmed().isEmpty()) {
         Q_EMIT logMessage("System report OS warning: " + proc_info.std_err.trimmed());
     }
@@ -489,10 +489,8 @@ QString GenerateSystemReportAction::buildStorageInfoScript() {
 QString GenerateSystemReportAction::gatherStorageInfo() {
     const QString ps_cmd_storage = buildStorageInfoScript();
 
-    const ProcessResult proc_storage =
-        runPowerShell(ps_cmd_storage, sak::kTimeoutProcessMediumMs, true, true, [this]() {
-            return isCancelled();
-        });
+    const ProcessResult proc_storage = runPowerShell(
+        ps_cmd_storage, sak::kTimeoutProcessMediumMs, true, true, [this] { return isCancelled(); });
     if (!proc_storage.std_err.trimmed().isEmpty()) {
         Q_EMIT logMessage("System report storage warning: " + proc_storage.std_err.trimmed());
     }
@@ -551,10 +549,8 @@ QString GenerateSystemReportAction::buildNetworkInfoScript() {
 QString GenerateSystemReportAction::gatherNetworkInfo() {
     const QString ps_cmd_network = buildNetworkInfoScript();
 
-    const ProcessResult proc_network =
-        runPowerShell(ps_cmd_network, sak::kTimeoutProcessMediumMs, true, true, [this]() {
-            return isCancelled();
-        });
+    const ProcessResult proc_network = runPowerShell(
+        ps_cmd_network, sak::kTimeoutProcessMediumMs, true, true, [this] { return isCancelled(); });
     if (!proc_network.std_err.trimmed().isEmpty()) {
         Q_EMIT logMessage("System report network warning: " + proc_network.std_err.trimmed());
     }

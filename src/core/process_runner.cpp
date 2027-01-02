@@ -26,6 +26,7 @@
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <array>
 #include <expected>
 #include <limits>
 #include <memory>
@@ -178,8 +179,10 @@ struct DescendantWait {
 
 DescendantWait descendantWaitFor(const ProcessRunOptions& options, const CancelCheck& cancel) {
     if (options.child_policy == ChildProcessPolicy::WaitForJobEmpty) {
-        return {.wait_ms = std::max(options.job_wait_ms, kNormalDescendantGraceMs),
-                .should_cancel = cancel};
+        return {
+            .wait_ms = std::max(options.job_wait_ms, kNormalDescendantGraceMs),
+            .should_cancel = cancel,
+        };
     }
     return {};
 }
@@ -187,7 +190,7 @@ DescendantWait descendantWaitFor(const ProcessRunOptions& options, const CancelC
 enum class DescendantOutcome {
     Finished,
     Stopped,
-    Cancelled
+    Cancelled,
 };
 
 /// True once the Job is empty; false at @p deadline or as soon as @p should_cancel fires (then
@@ -602,8 +605,10 @@ ProcessResult runProcessInternal(const ProcessRunRequest& request) {
     }
     // Heap-owned so an unproven cleanup can transfer the live QProcess and its Job to custody
     // instead of destroying them here.
-    ContainedProcessRun run{.process = std::make_unique<QProcess>(),
-                            .job = std::move(*created_job)};
+    ContainedProcessRun run{
+        .process = std::make_unique<QProcess>(),
+        .job = std::move(*created_job),
+    };
     const auto started = startProcess(request, run.process.get(), *run.job);
     if (!started) {
         appendProcessFailure(&result, started.error());
@@ -644,11 +649,10 @@ bool onlyConsoleHostsRemain(const QStringList& member_images) {
     if (member_images.isEmpty() || console_host.isEmpty()) {
         return false;
     }
-    return std::all_of(
-        member_images.cbegin(), member_images.cend(), [&console_host](const QString& image) {
-            return !image.isEmpty() && QDir::fromNativeSeparators(QDir::cleanPath(image))
-                                               .compare(console_host, Qt::CaseInsensitive) == 0;
-        });
+    return std::ranges::all_of(member_images, [&console_host](const QString& image) {
+        return !image.isEmpty() && QDir::fromNativeSeparators(QDir::cleanPath(image))
+                                           .compare(console_host, Qt::CaseInsensitive) == 0;
+    });
 }
 
 bool appendCappedOutput(QString& target, const QString& chunk, qsizetype cap) {
@@ -781,34 +785,40 @@ ProcessResult runPowerShell(const QString& script,
             "powershell.exe");
         return result;
     }
-    return runProcessInternal({.program = powershell,
-                               .args = std::move(invocation.args),
-                               .timeout_ms = timeout_ms,
-                               .should_cancel = should_cancel,
-                               .on_output = {},
-                               .on_started = {},
-                               .std_in = std::move(invocation.std_in)});
+    return runProcessInternal({
+        .program = powershell,
+        .args = std::move(invocation.args),
+        .timeout_ms = timeout_ms,
+        .should_cancel = should_cancel,
+        .on_output = {},
+        .on_started = {},
+        .std_in = std::move(invocation.std_in),
+    });
 }
+
+namespace {
 
 // Reject anything that is not a bare, System32/Windows-relative name (subdirectories with
 // forward slashes -- "WindowsPowerShell/v1.0/powershell.exe" -- are fine). An empty name, a
 // ".." traversal, or an already-absolute/rooted path could escape the resolved system
 // directory once joined, so refuse it and let the caller fail closed on the empty return.
-static bool isContainedRelativeExe(const QString& relativeExe) {
-    return !relativeExe.isEmpty() && !relativeExe.contains(QStringLiteral("..")) &&
-           !QDir::isAbsolutePath(relativeExe);
+bool isContainedRelativeExe(const QString& relative_exe) {
+    return !relative_exe.isEmpty() && !relative_exe.contains(QStringLiteral("..")) &&
+           !QDir::isAbsolutePath(relative_exe);
 }
+
+}  // namespace
 
 QString system32Path(const QString& relativeExe) {
     if (!isContainedRelativeExe(relativeExe)) {
         return {};  // fail closed: an un-contained name must not be joined under System32
     }
-    wchar_t buffer[MAX_PATH];
-    const UINT len = GetSystemDirectoryW(buffer, MAX_PATH);
+    std::array<wchar_t, MAX_PATH> buffer{};
+    const UINT len = GetSystemDirectoryW(buffer.data(), MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
         return {};  // fail closed: cannot trust an unresolved system directory
     }
-    return QDir::cleanPath(QString::fromWCharArray(buffer, static_cast<int>(len)) +
+    return QDir::cleanPath(QString::fromWCharArray(buffer.data(), static_cast<int>(len)) +
                            QLatin1Char('/') + relativeExe);
 }
 
@@ -824,7 +834,7 @@ void applyElevatedChildDefaults(QProcess& process, const QProcessEnvironment* en
 }
 
 QString resolveBareExecutable(const QString& name) {
-    const QString system32 = system32Path(name);
+    QString system32 = system32Path(name);
     if (!system32.isEmpty() && QFileInfo(system32).isFile()) {
         return system32;
     }
@@ -866,13 +876,13 @@ ExecutableIdentity executableIdentity(const QString& absolute_path) {
     // Metadata only, and share everything: this is a WITNESS, not a lock. FILE_FLAG_
     // BACKUP_SEMANTICS is absent deliberately -- a directory is not a launch target, and
     // refusing to open one here is a check the caller gets for free.
-    const HANDLE handle = ::CreateFileW(wide.c_str(),
-                                        FILE_READ_ATTRIBUTES,
-                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                        nullptr,
-                                        OPEN_EXISTING,
-                                        FILE_ATTRIBUTE_NORMAL,
-                                        nullptr);
+    auto* const handle = ::CreateFileW(wide.c_str(),
+                                       FILE_READ_ATTRIBUTES,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                       nullptr,
+                                       OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL,
+                                       nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return identity;  // unreadable -> stays invalid, and every caller fails closed on that
     }
@@ -909,12 +919,12 @@ QString windowsDirPath(const QString& relativeExe) {
     if (!isContainedRelativeExe(relativeExe)) {
         return {};  // fail closed: an un-contained name must not be joined under %WINDIR%
     }
-    wchar_t buffer[MAX_PATH];
-    const UINT len = GetWindowsDirectoryW(buffer, MAX_PATH);
+    std::array<wchar_t, MAX_PATH> buffer{};
+    const UINT len = GetWindowsDirectoryW(buffer.data(), MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
         return {};  // fail closed: cannot trust an unresolved Windows directory
     }
-    return QDir::cleanPath(QString::fromWCharArray(buffer, static_cast<int>(len)) +
+    return QDir::cleanPath(QString::fromWCharArray(buffer.data(), static_cast<int>(len)) +
                            QLatin1Char('/') + relativeExe);
 }
 

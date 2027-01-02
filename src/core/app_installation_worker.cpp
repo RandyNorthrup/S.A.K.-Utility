@@ -72,9 +72,8 @@ QString appSignature(const AppScanner::AppInfo& app) {
 // and clear it on any hive/AppX enumeration failure.
 QSet<QString> snapshotMatchingApps(const MigrationJob& job, bool& reliable) {
     QSet<QString> present;
-    const AppScanner scanner;
     bool registry_ok = true;
-    for (const auto& app : scanner.scanRegistry(&registry_ok)) {
+    for (const auto& app : sak::AppScanner::scanRegistry(&registry_ok)) {
         if (AppInstallationWorker::nameIndicatesApp(app.name, job.appName)) {
             present.insert(appSignature(app));
         }
@@ -97,7 +96,7 @@ QSet<QString> snapshotMatchingApps(const MigrationJob& job, bool& reliable) {
 // (R5-P7-47).
 bool outputConfirmsInstall(const QString& output, const QString& packageId) {
     const auto lines = output.split(QChar(u'\n'), Qt::SkipEmptyParts);
-    return std::any_of(lines.cbegin(), lines.cend(), [&](const QString& line) {
+    return std::ranges::any_of(lines, [&](const QString& line) {
         return line.contains(packageId, Qt::CaseInsensitive) &&
                line.contains(QStringLiteral("was successful"), Qt::CaseInsensitive);
     });
@@ -114,9 +113,8 @@ bool chocoReportedZeroInstalled(const QString& output) {
 // Registry match that is NOT in the pre-install snapshot -- a new name or a
 // changed version -- so a pre-existing install cannot certify the job.
 bool newInstallInRegistry(const MigrationJob& job, const QSet<QString>& preInstallApps) {
-    const AppScanner scanner;
-    const auto apps = scanner.scanRegistry();
-    const auto new_app = std::find_if(apps.cbegin(), apps.cend(), [&](const auto& app) {
+    const auto apps = sak::AppScanner::scanRegistry();
+    const auto new_app = std::ranges::find_if(apps, [&](const auto& app) {
         return AppInstallationWorker::nameIndicatesApp(app.name, job.appName) &&
                !preInstallApps.contains(appSignature(app));
     });
@@ -220,7 +218,7 @@ bool AppInstallationWorker::systemStateCheckEligible(bool preInstallSnapshotReli
     return preInstallSnapshotReliable && !chocoReportedZero;
 }
 
-int AppInstallationWorker::startMigration(std::shared_ptr<MigrationReport> report,
+int AppInstallationWorker::startMigration(const std::shared_ptr<MigrationReport>& report,
                                           int maxConcurrent) {
     if (!report) {
         sak::logError("[AppInstallationWorker] startMigration: report must not be null");
@@ -231,7 +229,7 @@ int AppInstallationWorker::startMigration(std::shared_ptr<MigrationReport> repor
         return 0;
     }
 
-    int totalJobs;
+    int total_jobs = 0;
     QVector<QPair<int, QString>> skipped;
     {
         const QMutexLocker locker(&m_mutex);
@@ -249,7 +247,7 @@ int AppInstallationWorker::startMigration(std::shared_ptr<MigrationReport> repor
         m_activeJobs = 0;
 
         skipped = buildJobQueue();
-        totalJobs = static_cast<int>(m_jobs.size());
+        total_jobs = static_cast<int>(m_jobs.size());
 
         // Launch background processing (will wait for mutex release)
         m_processFuture = QtConcurrent::run([this] { processQueue(); });
@@ -258,9 +256,9 @@ int AppInstallationWorker::startMigration(std::shared_ptr<MigrationReport> repor
     for (const auto& item : skipped) {
         Q_EMIT jobProgress(item.first, QStringLiteral("Skipped: ") + item.second);
     }
-    Q_EMIT migrationStarted(totalJobs);
+    Q_EMIT migrationStarted(total_jobs);
 
-    return totalJobs;
+    return total_jobs;
 }
 
 QVector<QPair<int, QString>> AppInstallationWorker::buildJobQueue() {
@@ -689,13 +687,10 @@ bool AppInstallationWorker::isNewerVersionInstalled(const MigrationJob& job,
         return false;
     }
 
-    const AppScanner scanner;
-    const auto registry_apps = scanner.scanRegistry();
-    const auto newer_registry_app =
-        std::find_if(registry_apps.cbegin(), registry_apps.cend(), [&](const auto& app) {
-            return nameIndicatesApp(app.name, job.appName) &&
-                   isVersionNewer(app.version, *requested);
-        });
+    const auto registry_apps = sak::AppScanner::scanRegistry();
+    const auto newer_registry_app = std::ranges::find_if(registry_apps, [&](const auto& app) {
+        return nameIndicatesApp(app.name, job.appName) && isVersionNewer(app.version, *requested);
+    });
     if (newer_registry_app != registry_apps.cend()) {
         installed_version = newer_registry_app->version;
         return true;

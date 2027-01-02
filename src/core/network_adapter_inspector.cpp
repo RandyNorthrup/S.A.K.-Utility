@@ -18,6 +18,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -60,10 +61,10 @@ bool tryIpv4String(const sockaddr* sa, int sa_len, QString& out) {
         return false;
     }
 
-    char ipBuf[INET_ADDRSTRLEN] = {};
+    std::array<char, INET_ADDRSTRLEN> ip_buf{};
     const auto* sa4 = reinterpret_cast<const sockaddr_in*>(sa);
-    inet_ntop(AF_INET, &sa4->sin_addr, ipBuf, sizeof(ipBuf));
-    out = QString::fromLatin1(ipBuf);
+    inet_ntop(AF_INET, &sa4->sin_addr, ip_buf.data(), sizeof(ip_buf));
+    out = QString::fromLatin1(ip_buf.data());
     return true;
 }
 
@@ -73,10 +74,10 @@ bool tryIpv6String(const sockaddr* sa, int sa_len, QString& out) {
         return false;
     }
 
-    char ipBuf[INET6_ADDRSTRLEN] = {};
+    std::array<char, INET6_ADDRSTRLEN> ip_buf{};
     const auto* sa6 = reinterpret_cast<const sockaddr_in6*>(sa);
-    inet_ntop(AF_INET6, &sa6->sin6_addr, ipBuf, sizeof(ipBuf));
-    out = QString::fromLatin1(ipBuf);
+    inet_ntop(AF_INET6, &sa6->sin6_addr, ip_buf.data(), sizeof(ip_buf));
+    out = QString::fromLatin1(ip_buf.data());
     return true;
 }
 
@@ -176,14 +177,14 @@ void populateDhcpInfo(const IP_ADAPTER_ADDRESSES* addr, sak::NetworkAdapterInfo&
 
     QString ip;
     if (tryIpv4String(addr->Dhcpv4Server.lpSockaddr, addr->Dhcpv4Server.iSockaddrLength, ip)) {
-        info.dhcpServer = ip;
+        info.dhcpServer = std::move(ip);
     }
 }
 
 void populateUnicastAddresses(const IP_ADAPTER_ADDRESSES* addr, sak::NetworkAdapterInfo& info) {
     // Sole caller is buildAdapterInfo(), which is itself only reached with a non-null addr.
     Q_ASSERT(addr);
-    for (auto* ua = addr->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
+    for (const auto* ua = addr->FirstUnicastAddress; ua != nullptr; ua = ua->Next) {
         const auto* sa = ua->Address.lpSockaddr;
         const int sa_len = ua->Address.iSockaddrLength;
 
@@ -205,7 +206,7 @@ void populateUnicastAddresses(const IP_ADAPTER_ADDRESSES* addr, sak::NetworkAdap
 }
 
 void populateGateways(const IP_ADAPTER_ADDRESSES* addr, sak::NetworkAdapterInfo& info) {
-    for (auto* gw = addr->FirstGatewayAddress; gw != nullptr; gw = gw->Next) {
+    for (const auto* gw = addr->FirstGatewayAddress; gw != nullptr; gw = gw->Next) {
         const auto* sa = gw->Address.lpSockaddr;
         const int sa_len = gw->Address.iSockaddrLength;
 
@@ -221,7 +222,7 @@ void populateGateways(const IP_ADAPTER_ADDRESSES* addr, sak::NetworkAdapterInfo&
 }
 
 void populateDnsServers(const IP_ADAPTER_ADDRESSES* addr, sak::NetworkAdapterInfo& info) {
-    for (auto* dns = addr->FirstDnsServerAddress; dns != nullptr; dns = dns->Next) {
+    for (const auto* dns = addr->FirstDnsServerAddress; dns != nullptr; dns = dns->Next) {
         const auto* sa = dns->Address.lpSockaddr;
         const int sa_len = dns->Address.iSockaddrLength;
 

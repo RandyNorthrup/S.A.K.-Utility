@@ -157,7 +157,7 @@ private:
         None,
         Refresh,
         ApplyPreflight,
-        ApplyVerification
+        ApplyVerification,
     };
 
     struct PendingApplyRequest {

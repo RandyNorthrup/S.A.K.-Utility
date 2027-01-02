@@ -33,6 +33,15 @@ struct AppActionResult {
     QJsonObject data;
 };
 
+/// A failed result that carries nothing but its message.
+[[nodiscard]] inline AppActionResult appActionFailure(QString message) {
+    return {
+        .success = false,
+        .message = std::move(message),
+        .data = {},
+    };
+}
+
 /// Static metadata describing one invocable app action. The risk flags drive the
 /// assistant's guardrails: read_only actions never gate; mutating/destructive/
 /// requires_admin actions must pass the human-gate + restore-point path.

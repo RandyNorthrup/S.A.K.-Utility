@@ -141,9 +141,11 @@ QString EthernetConfigManager::lookupAdapterMac(const QString& adapterName) {
     const QList<QNetworkInterface> interfaces = QNetworkInterface::allInterfaces();
     identities.reserve(interfaces.size());
     std::ranges::transform(interfaces, std::back_inserter(identities), [](const auto& iface) {
-        return EthernetAdapterIdentity{.humanReadableName = iface.humanReadableName(),
-                                       .systemName = iface.name(),
-                                       .hardwareAddress = iface.hardwareAddress()};
+        return EthernetAdapterIdentity{
+            .humanReadableName = iface.humanReadableName(),
+            .systemName = iface.name(),
+            .hardwareAddress = iface.hardwareAddress(),
+        };
     });
     return lookupAdapterMac(adapterName, identities);
 }
@@ -416,7 +418,7 @@ QStringList EthernetConfigManager::listEthernetAdapters() {
 QStringList EthernetConfigManager::adapterNamesFromJson(const QString& json) {
     QStringList names;
     const QJsonArray entries = QJsonDocument::fromJson(json.toUtf8()).array();
-    for (const QJsonValue& entry : entries) {
+    for (const QJsonValue entry : entries) {
         const QString name = entry.toString().trimmed();
         if (!name.isEmpty()) {
             names.append(name);
@@ -512,12 +514,14 @@ QString runAdapterScanRaw(const QString& script, QString& error) {
         return {};
     }
     const auto result = sak::runProcess(ps_exe,
-                                        {QStringLiteral("-NoProfile"),
-                                         QStringLiteral("-NonInteractive"),
-                                         QStringLiteral("-ExecutionPolicy"),
-                                         QStringLiteral("Bypass"),
-                                         QStringLiteral("-Command"),
-                                         script},
+                                        {
+                                            QStringLiteral("-NoProfile"),
+                                            QStringLiteral("-NonInteractive"),
+                                            QStringLiteral("-ExecutionPolicy"),
+                                            QStringLiteral("Bypass"),
+                                            QStringLiteral("-Command"),
+                                            script,
+                                        },
                                         kAdapterScanTimeoutMs);
     if (result.timed_out || !result.succeeded()) {
         error = QStringLiteral("Adapter configuration scan failed");
@@ -549,7 +553,7 @@ QVector<EthernetConfigInfo> scanEthernetConfigs(bool* scan_ok) {
 
 QString EthernetConfigManager::runPowerShellCapture(const QString& script) {
     QString error;
-    const QString output = runAdapterScanRaw(script, error);
+    QString output = runAdapterScanRaw(script, error);
     if (!error.isEmpty()) {
         Q_EMIT errorOccurred(error);
         return {};

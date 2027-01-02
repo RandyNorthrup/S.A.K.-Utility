@@ -21,6 +21,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <array>
+
 namespace sak::ui {
 
 // -- Spacing & Margins -------------------------------------------------------
@@ -1221,7 +1223,7 @@ struct CssColorAlias {
     const char* css;
 };
 
-inline constexpr CssColorAlias kCssColorAliases[] = {
+inline constexpr auto kCssColorAliases = std::to_array<CssColorAlias>({
     {.token = kColorTextPrimary, .css = "palette(window-text)"},
     {.token = kColorTextHeading, .css = "palette(window-text)"},
     {.token = kColorTextBody, .css = "palette(text)"},
@@ -1236,14 +1238,14 @@ inline constexpr CssColorAlias kCssColorAliases[] = {
     {.token = kColorBgPageHover, .css = "palette(window)"},
     {.token = kColorBorderDefault, .css = "palette(mid)"},
     {.token = kColorBorderMuted, .css = "palette(mid)"},
-};
+});
 
 struct HtmlPaletteAlias {
     const char* token{};
     QPalette::ColorRole role{};
 };
 
-inline constexpr HtmlPaletteAlias kHtmlPaletteAliases[] = {
+inline constexpr auto kHtmlPaletteAliases = std::to_array<HtmlPaletteAlias>({
     {.token = kColorTextPrimary, .role = QPalette::WindowText},
     {.token = kColorTextHeading, .role = QPalette::WindowText},
     {.token = kColorTextBody, .role = QPalette::Text},
@@ -1257,14 +1259,14 @@ inline constexpr HtmlPaletteAlias kHtmlPaletteAliases[] = {
     {.token = kColorBgPageHover, .role = QPalette::Window},
     {.token = kColorBorderDefault, .role = QPalette::Mid},
     {.token = kColorBorderMuted, .role = QPalette::Mid},
-};
+});
 
 struct DarkHtmlAlias {
     const char* lightToken;
     const char* darkToken;
 };
 
-inline constexpr DarkHtmlAlias kDarkHtmlAliases[] = {
+inline constexpr auto kDarkHtmlAliases = std::to_array<DarkHtmlAlias>({
     {.lightToken = kColorNoteBlue, .darkToken = kColorDarkNoteBlue},
     {.lightToken = kColorNoteGreen, .darkToken = kColorDarkNoteGreen},
     {.lightToken = kColorNotePink, .darkToken = kColorDarkNotePink},
@@ -1272,12 +1274,12 @@ inline constexpr DarkHtmlAlias kDarkHtmlAliases[] = {
     {.lightToken = kColorNoteGray, .darkToken = kColorDarkNoteGray},
     {.lightToken = kColorBgWarningPanel, .darkToken = kColorDarkBgWarningPanel},
     {.lightToken = kColorBgErrorPanel, .darkToken = kColorDarkBgErrorPanel},
-};
+});
 
 /// Status text colors whose light value (darkened for WCAG AA on the light page) is too dark for
 /// the dark theme's surfaces. kStatusColorSuccess, kStatusColorError and kColorPrimaryDark share
 /// values listed here.
-inline constexpr DarkHtmlAlias kDarkStatusTextAliases[] = {
+inline constexpr auto kDarkStatusTextAliases = std::to_array<DarkHtmlAlias>({
     {.lightToken = kColorSuccess, .darkToken = kColorDarkStatusSuccess},
     {.lightToken = kStatusColorWarning, .darkToken = kColorDarkStatusWarning},
     {.lightToken = kColorWarning, .darkToken = kColorDarkWarning},
@@ -1285,7 +1287,7 @@ inline constexpr DarkHtmlAlias kDarkStatusTextAliases[] = {
     {.lightToken = kStatusColorRunning, .darkToken = kColorDarkStatusRunning},
     {.lightToken = kColorAccentPurple, .darkToken = kColorDarkAccentPurple},
     {.lightToken = kColorErrorText, .darkToken = kColorDarkErrorText},
-};
+});
 
 /// The dark theme's own value for a light-only token: a tint or panel fill (kDarkHtmlAliases) or
 /// a status text color (kDarkStatusTextAliases); any other value is returned as it is.

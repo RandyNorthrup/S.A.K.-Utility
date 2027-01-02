@@ -14,6 +14,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 
 namespace sak {
@@ -350,7 +351,7 @@ OptimizePowerSettingsAction::activePlanFromQuery(const ProcessResult& query) {
     if (!query.succeeded()) {
         return std::unexpected(powercfgFailure(QStringLiteral("powercfg -GETACTIVESCHEME"), query));
     }
-    const PowerPlan active = parseActivePowerPlan(query.std_out);
+    PowerPlan active = parseActivePowerPlan(query.std_out);
     if (active.guid.isEmpty()) {
         return std::unexpected(QStringLiteral("powercfg -GETACTIVESCHEME printed no scheme GUID"));
     }
@@ -482,11 +483,11 @@ void OptimizePowerSettingsAction::appendEffectiveTimeouts(const PowerTimeouts& t
         const char* label;
         const PowerTimeout* timeout;
     };
-    const Row rows[] = {
+    const auto rows = std::to_array<Row>({
         {.label = "Display off", .timeout = &timeouts.display},
         {.label = "Sleep after", .timeout = &timeouts.sleep},
         {.label = "Hibernate after", .timeout = &timeouts.hibernate},
-    };
+    });
     log += "EFFECTIVE IDLE TIMEOUTS (read back from powercfg):\n";
     for (const Row& row : rows) {
         if (!row.timeout->found) {

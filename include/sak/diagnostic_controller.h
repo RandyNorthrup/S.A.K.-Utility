@@ -74,7 +74,7 @@ public:
         MemoryBenchmark,
         StressTest,
         ReportGeneration,
-        Complete
+        Complete,
     };
     Q_ENUM(SuiteState)
 

@@ -31,8 +31,8 @@
     {
       "id": "apfs-family-string-changed",
       "file": "src/core/partition_file_system_detector.cpp",
-      "find": "    PartitionFileSystemDetection detection{.file_system = QStringLiteral(\"APFS\"),",
-      "replace": "    PartitionFileSystemDetection detection{.file_system = QStringLiteral(\"APFSX\"),",
+      "find": "        .file_system = QStringLiteral(\"APFS\"),",
+      "replace": "        .file_system = QStringLiteral(\"APFSX\"),",
       "expect": "killed",
       "why": "the family label routes which reader runs; emitting 'APFSX' mislabels every APFS container. detectsApfsContainerByNxsbMagic asserts file_system == \"APFS\" exactly, not merely non-empty (so the fuzz slot's non-empty check would miss this)"
     },

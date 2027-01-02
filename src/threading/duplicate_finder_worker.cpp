@@ -47,8 +47,8 @@ QString filesCount(qint64 count) {
 // collisions, so a locally planted colliding pair could form a false group; SHA-256's collision
 // resistance makes that infeasible. All three hashing sites (this sequential hasher, the parallel
 // task hasher, and the file-system-target buffer hash) use SHA-256 so a run is self-consistent.
-DuplicateFinderWorker::DuplicateFinderWorker(const Config& config, QObject* parent)
-    : WorkerBase(parent), m_config(config), m_hasher(sak::hash_algorithm::sha256) {}
+DuplicateFinderWorker::DuplicateFinderWorker(Config config, QObject* parent)
+    : WorkerBase(parent), m_config(std::move(config)), m_hasher(sak::hash_algorithm::sha256) {}
 
 DuplicateFinderWorker::~DuplicateFinderWorker() {
     // Join the worker thread HERE, while m_hash_stop / m_hasher / m_config are still alive.

@@ -181,7 +181,7 @@ void CpuBenchmarkWorker::updateDerivedMetrics() {
     m_result.aes_throughput_mbps = m_aes_throughput_mbps;
 
     const double elapsed_sec = m_result.matrix_multiply_time_ms / kBenchmarkMillisecondsPerSecond;
-    const double matrix_size = static_cast<double>(kDefaultMatrixSize);
+    const auto matrix_size = static_cast<double>(kDefaultMatrixSize);
     const double ops = kMatrixOperationMultiplier * matrix_size * matrix_size * matrix_size;
     m_matrix_gflops = (elapsed_sec > 0.0) ? (ops / elapsed_sec / kGigaScale) : 0.0;
     m_result.matrix_gflops = m_matrix_gflops;
@@ -231,7 +231,7 @@ double CpuBenchmarkWorker::runPrimeSieve(uint64_t limit) {
     std::vector<bool> sieve(limit + 1, true);
     sieve[0] = sieve[1] = false;
 
-    const uint64_t sqrt_limit = static_cast<uint64_t>(std::sqrt(static_cast<double>(limit)));
+    const auto sqrt_limit = static_cast<uint64_t>(std::sqrt(static_cast<double>(limit)));
 
     for (uint64_t i = kSmallestPrime; i <= sqrt_limit; ++i) {
         if (!sieve[i]) {
@@ -266,8 +266,8 @@ double CpuBenchmarkWorker::runMatrixMultiply(int size) {
     std::mt19937 rng(kMatrixRandomSeed);
     std::uniform_real_distribution<double> dist(-1.0, 1.0);
 
-    std::ranges::generate(a, [&]() { return dist(rng); });
-    std::ranges::generate(b, [&]() { return dist(rng); });
+    std::ranges::generate(a, [&] { return dist(rng); });
+    std::ranges::generate(b, [&] { return dist(rng); });
 
     QElapsedTimer timer;
     timer.start();
@@ -429,7 +429,7 @@ double CpuBenchmarkWorker::runMultiThreaded(int thread_count) {
     // number valid, the SAME workload is first timed once single-threaded as a reference,
     // then run thread_count times in parallel; runMultiThreadBenchmark compares the two
     // matched measurements.
-    const auto per_thread_workload = [this]() {
+    const auto per_thread_workload = [this] {
         (void)runPrimeSieve(kMultiThreadPrimeLimit);
         (void)runMatrixMultiply(kMultiThreadMatrixSize);
     };

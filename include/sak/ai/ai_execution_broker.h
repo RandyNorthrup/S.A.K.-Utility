@@ -228,15 +228,15 @@ private:
     void announceLaunch();
     /// @brief Tear down a launch that did not happen as planned and report @p result once the
     /// event loop turns, so a caller always gets `finished` after start* returns.
-    void failLaunch(AiCommandResult result);
+    void failLaunch(const AiCommandResult& result);
     /// @brief Stop the whole command: every member of its Job, then the primary process.
     void stopContainedProcess();
     /// @brief Hand the Job on once the run is over: close it when empty, otherwise terminate
     /// what is left and let SettlingJob prove it gone (or quarantine it).
     void releaseJob();
-    void completeWith(AiCommandResult result);
-    void emitDeferredFinish(AiCommandResult result);
-    void emitDeferredStandaloneFinish(const QString& command_id, AiCommandResult result);
+    void completeWith(const AiCommandResult& result);
+    void emitDeferredFinish(const AiCommandResult& result);
+    void emitDeferredStandaloneFinish(const QString& command_id, const AiCommandResult& result);
     void onReadyReadStdout();
     void onReadyReadStderr();
     void fillCappedOutput(AiCommandResult& result);

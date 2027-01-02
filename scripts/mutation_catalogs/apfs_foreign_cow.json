@@ -39,8 +39,8 @@
     {
       "id": "rebuilt-ip-free-queue-discarded",
       "file": "src/core/partition_apfs_writer.cpp",
-      "find": ".explicitIpFqEntries = ip.ipFqEntries},",
-      "replace": ".explicitIpFqEntries = {}},",
+      "find": ".explicitIpFqEntries = ip.ipFqEntries,",
+      "replace": ".explicitIpFqEntries = {},",
       "expect": "killed",
       "why": "The foreign finalize must publish the rebuilt IP free queue: the old live CIB/bitmap enter it and the newly consumed pair leave it. Dropping explicitIpFqEntries silently retains the source queue. apfsWriter_foreignMultiChunkCowInsertRoundTrips asserts the output queue contains both old live blocks and excludes both new live blocks, so this mutant fails."
     }

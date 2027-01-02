@@ -393,7 +393,7 @@ QString ResetNetworkAction::exportFirewallRules(QStringList& errors) {
         return {};
     }
 
-    const QString backup_path = folder->filePath(QStringLiteral("firewall_rules.wfw"));
+    QString backup_path = folder->filePath(QStringLiteral("firewall_rules.wfw"));
     const ProcessResult proc = runProcess(sak::system32Path(QStringLiteral("netsh.exe")),
                                           QStringList() << "advfirewall" << "export" << backup_path,
                                           sak::kTimeoutNetworkReadMs,

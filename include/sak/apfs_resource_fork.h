@@ -144,7 +144,7 @@ template <class EncodeChunkFn>
     }
 
     const int tableBytes = kApfsResourceForkDataPrefixBytes +
-                           chunkCount * kApfsResourceForkBlockEntryBytes;
+                           (chunkCount * kApfsResourceForkBlockEntryBytes);
     // File offset (from the blob start) of the first chunk's compressed bytes.
     const int firstChunkOffset = kApfsResourceForkDataOffset + tableBytes;
 
@@ -175,7 +175,7 @@ template <class EncodeChunkFn>
     int chunkOffset = firstChunkOffset;
     for (int i = 0; i < chunkCount; ++i) {
         char* entry = dataArea + kApfsResourceForkDataPrefixBytes +
-                      i * kApfsResourceForkBlockEntryBytes;
+                      (i * kApfsResourceForkBlockEntryBytes);
         // block[i].offs is measured from the `num` field (data_offs + 4): the
         // kernel reads block bytes at data_offs + offs + 4 == chunkOffset.
         qToLittleEndian<quint32>(
@@ -221,13 +221,13 @@ struct ApfsResourceForkLayout {
         dataSize < kApfsResourceForkDataPrefixBytes) {
         return std::nullopt;
     }
-    const quint32 num = qFromLittleEndian<quint32>(blob.constData() + dataOffs + 4);
+    const auto num = qFromLittleEndian<quint32>(blob.constData() + dataOffs + 4);
     const qint64 tableBytes = static_cast<qint64>(kApfsResourceForkDataPrefixBytes) +
-                              static_cast<qint64>(num) * kApfsResourceForkBlockEntryBytes;
+                              (static_cast<qint64>(num) * kApfsResourceForkBlockEntryBytes);
     if (num == 0 || tableBytes > dataSize) {
         return std::nullopt;
     }
-    return ApfsResourceForkLayout{dataOffs, num};
+    return ApfsResourceForkLayout{.data_offs = dataOffs, .num = num};
 }
 
 // Decode all @layout.num chunks of @blob into *out with @decodeChunk (bytes, expectedBytes) ->
@@ -242,9 +242,9 @@ template <class DecodeChunkFn>
     const char* dataArea = blob.constData() + layout.data_offs;
     for (quint32 i = 0; i < layout.num; ++i) {
         const char* entry = dataArea + kApfsResourceForkDataPrefixBytes +
-                            i * kApfsResourceForkBlockEntryBytes;
-        const quint32 offs = qFromLittleEndian<quint32>(entry);
-        const quint32 size = qFromLittleEndian<quint32>(entry + 4);
+                            (i * kApfsResourceForkBlockEntryBytes);
+        const auto offs = qFromLittleEndian<quint32>(entry);
+        const auto size = qFromLittleEndian<quint32>(entry + 4);
         const qint64 chunk_start = static_cast<qint64>(layout.data_offs) + offs + 4;
         if (chunk_start < 0 || chunk_start + size > blob.size()) {
             return false;

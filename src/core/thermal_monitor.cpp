@@ -302,10 +302,12 @@ ThermalPollResult ThermalMonitor::querySensors(const QStringList& quiet_identiti
         return poll;
     }
     const auto result = sak::runProcess(powershell,
-                                        {QStringLiteral("-NoProfile"),
-                                         QStringLiteral("-NoLogo"),
-                                         QStringLiteral("-Command"),
-                                         buildCombinedThermalScript(quiet_identities)},
+                                        {
+                                            QStringLiteral("-NoProfile"),
+                                            QStringLiteral("-NoLogo"),
+                                            QStringLiteral("-Command"),
+                                            buildCombinedThermalScript(quiet_identities),
+                                        },
                                         sak::kTimeoutThermalQueryMs);
     if (!result.succeeded()) {
         const QString detail =
@@ -421,7 +423,7 @@ enum class MissingReading {
     NotReported,
     NoAnswer,
     QueryFailed,
-    NeedsAdmin
+    NeedsAdmin,
 };
 
 [[nodiscard]] MissingReading missingReadingOf(const QString& status) {
@@ -513,9 +515,11 @@ QVector<ThermalReading> ThermalMonitor::parseThermalOutput(const QString& output
             if (!isDiskDeviceId(device_id)) {
                 continue;
             }
-            readings.append({.component = QString("Disk %1").arg(device_id),
-                             .temperature_celsius = temp,
-                             .timestamp = now});
+            readings.append({
+                .component = QString("Disk %1").arg(device_id),
+                .temperature_celsius = temp,
+                .timestamp = now,
+            });
         }
     }
     return readings;
@@ -551,16 +555,19 @@ double ThermalMonitor::queryCpuTemperature(const std::function<bool()>& should_c
     if (powershell.isEmpty()) {
         return -1.0;
     }
-    const auto result = sak::runProcess(powershell,
-                                        {QStringLiteral("-NoProfile"),
-                                         QStringLiteral("-NoLogo"),
-                                         QStringLiteral("-Command"),
-                                         QStringLiteral("Get-CimInstance -Namespace root/WMI "
-                                                        "-ClassName MSAcpi_ThermalZoneTemperature "
-                                                        "| Select-Object -First 1 "
-                                                        "-ExpandProperty CurrentTemperature")},
-                                        sak::kTimeoutProcessShortMs,
-                                        should_cancel);
+    const auto result =
+        sak::runProcess(powershell,
+                        {
+                            QStringLiteral("-NoProfile"),
+                            QStringLiteral("-NoLogo"),
+                            QStringLiteral("-Command"),
+                            QStringLiteral("Get-CimInstance -Namespace root/WMI "
+                                           "-ClassName MSAcpi_ThermalZoneTemperature "
+                                           "| Select-Object -First 1 "
+                                           "-ExpandProperty CurrentTemperature"),
+                        },
+                        sak::kTimeoutProcessShortMs,
+                        should_cancel);
 
     if (!result.succeeded()) {
         return -1.0;

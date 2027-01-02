@@ -11937,6 +11937,13 @@ add_test(NAME test_clang_tidy_ratchet
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_clang_tidy_ratchet.py")
 set_tests_properties(test_clang_tidy_ratchet PROPERTIES TIMEOUT 60)
 
+# The burn-down wave's tooling (scripts/clang_tidy_wave.py): the shards, their merge, which fixes
+# stay out, and the removed-token review.
+add_test(NAME test_clang_tidy_wave
+         COMMAND "${SAK_PYTHON_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_clang_tidy_wave.py")
+set_tests_properties(test_clang_tidy_wave PROPERTIES TIMEOUT 60)
+
 add_test(NAME test_ratchet_history
          COMMAND "${SAK_PYTHON_EXECUTABLE}"
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_ratchet_history.py")
@@ -12775,7 +12782,8 @@ set(_sak_labels_tooling_extended
 set(_sak_labels_mutation test_mutation_runner test_mutation_sweep)
 set(_sak_labels_coverage test_coverage_runners test_coverage_runners_windows_powershell
     test_coverage_ledger)
-set(_sak_labels_tidy test_run_clang_tidy test_clang_tidy_ratchet test_ratchet_history)
+set(_sak_labels_tidy test_run_clang_tidy test_clang_tidy_ratchet test_clang_tidy_wave
+    test_ratchet_history)
 set(_sak_labels_cert_tooling
     test_source_fingerprint
     test_partition_manager_live_certifier test_partition_filesystem_probe_certifier

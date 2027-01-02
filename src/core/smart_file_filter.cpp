@@ -10,6 +10,7 @@
 #include <QDir>
 
 #include <algorithm>
+#include <utility>
 
 namespace sak {
 
@@ -21,7 +22,7 @@ namespace {
 constexpr int kMaxExcludePatternLength = 1024;
 }  // namespace
 
-SmartFileFilter::SmartFileFilter(const SmartFilter& rules) : m_rules(rules) {
+SmartFileFilter::SmartFileFilter(SmartFilter rules) : m_rules(std::move(rules)) {
     compileRegexPatterns();
 
     // Convert lists to sets for faster lookup
@@ -88,44 +89,44 @@ void SmartFileFilter::compileRegexPatterns() {
     }
 }
 
-bool SmartFileFilter::shouldExcludeFile(const QFileInfo& fileInfo,
-                                        const QString& profilePath) const {
-    const QString fileName = fileInfo.fileName();
-    const QString absolutePath = fileInfo.absoluteFilePath();
+bool SmartFileFilter::shouldExcludeFile(const QFileInfo& file_info,
+                                        const QString& profile_path) const {
+    const QString file_name = file_info.fileName();
+    const QString absolute_path = file_info.absoluteFilePath();
 
     // 1. Check if it's a dangerous file (NTUSER.DAT, etc.)
-    if (isDangerousFile(fileName)) {
+    if (isDangerousFile(file_name)) {
         return true;
     }
 
     // 2. Check file size
-    if (exceedsSizeLimit(fileInfo.size())) {
+    if (exceedsSizeLimit(file_info.size())) {
         return true;
     }
 
     // 3. Check filename patterns (*.tmp, *.lock, etc.)
-    if (matchesPattern(fileName)) {
+    if (matchesPattern(file_name)) {
         return true;
     }
 
     // 4. Check if in excluded folder (Cache, Temp, etc.)
-    const QString relativePath = QDir(profilePath).relativeFilePath(absolutePath);
-    if (isInExcludedFolder(relativePath)) {
+    const QString relative_path = QDir(profile_path).relativeFilePath(absolute_path);
+    if (isInExcludedFolder(relative_path)) {
         return true;
     }
 
     // 5. Check if in cache directory
-    if (m_rules.exclude_cache_paths && isInCacheDirectory(absolutePath)) {
+    if (m_rules.exclude_cache_paths && isInCacheDirectory(absolute_path)) {
         return true;
     }
 
     return false;
 }
 
-bool SmartFileFilter::shouldExcludeFolder(const QFileInfo& folderInfo,
-                                          const QString& profilePath) const {
-    const QString folder_name = folderInfo.fileName();
-    const QString absolutePath = folderInfo.absoluteFilePath();
+bool SmartFileFilter::shouldExcludeFolder(const QFileInfo& folder_info,
+                                          const QString& profile_path) const {
+    const QString folder_name = folder_info.fileName();
+    const QString absolute_path = folder_info.absoluteFilePath();
 
     // Check if folder name is in exclusion list
     if (m_exclude_folders_set.contains(folder_name.toLower())) {
@@ -133,13 +134,13 @@ bool SmartFileFilter::shouldExcludeFolder(const QFileInfo& folderInfo,
     }
 
     // Check relative path for excluded folders
-    const QString relativePath = QDir(profilePath).relativeFilePath(absolutePath);
-    if (isInExcludedFolder(relativePath)) {
+    const QString relative_path = QDir(profile_path).relativeFilePath(absolute_path);
+    if (isInExcludedFolder(relative_path)) {
         return true;
     }
 
     // Exclude cache directories
-    if (m_rules.exclude_cache_paths && isInCacheDirectory(absolutePath)) {
+    if (m_rules.exclude_cache_paths && isInCacheDirectory(absolute_path)) {
         return true;
     }
 
@@ -154,25 +155,25 @@ bool SmartFileFilter::exceedsSizeLimit(qint64 size) const {
     return size > m_rules.max_single_file_size_bytes;
 }
 
-bool SmartFileFilter::isDangerousFile(const QString& fileName) const {
-    return m_dangerous_files_set.contains(fileName.toLower());
+bool SmartFileFilter::isDangerousFile(const QString& file_name) const {
+    return m_dangerous_files_set.contains(file_name.toLower());
 }
 
-bool SmartFileFilter::matchesPattern(const QString& fileName) const {
+bool SmartFileFilter::matchesPattern(const QString& file_name) const {
     return std::ranges::any_of(m_compiled_patterns,
 
-                               [&fileName](const QRegularExpression& regex) {
-                                   return regex.match(fileName).hasMatch();
+                               [&file_name](const QRegularExpression& regex) {
+                                   return regex.match(file_name).hasMatch();
                                });
 }
 
-bool SmartFileFilter::isInExcludedFolder(const QString& relativePath) const {
-    // relativePath is whatever QDir::relativeFilePath() returned for a caller's
+bool SmartFileFilter::isInExcludedFolder(const QString& relative_path) const {
+    // relative_path is whatever QDir::relativeFilePath() returned for a caller's
     // QFileInfo, so it can legitimately be empty; an empty path simply has no
     // components and is not in an excluded folder.
     // Split path into components
-    QStringList components = relativePath.split('/', Qt::SkipEmptyParts);
-    components.append(relativePath.split('\\', Qt::SkipEmptyParts));
+    QStringList components = relative_path.split('/', Qt::SkipEmptyParts);
+    components.append(relative_path.split('\\', Qt::SkipEmptyParts));
 
     return std::ranges::any_of(components, [this](const QString& component) {
         return m_exclude_folders_set.contains(component.toLower());
@@ -185,20 +186,22 @@ bool SmartFileFilter::isInCacheDirectory(const QString& path) {
     QString lower_path = path.toLower();
 
     // Common cache directory patterns
-    QStringList cache_patterns = {"\\cache\\",
-                                  "\\gpucache\\",
-                                  "\\code cache\\",
-                                  "\\shadercache\\",
-                                  "\\webcache\\",
-                                  "\\service worker\\",
-                                  "\\session storage\\",
-                                  "/cache/",
-                                  "/gpucache/",
-                                  "/code cache/",
-                                  "/shadercache/",
-                                  "/webcache/",
-                                  "/service worker/",
-                                  "/session storage/"};
+    QStringList cache_patterns = {
+        "\\cache\\",
+        "\\gpucache\\",
+        "\\code cache\\",
+        "\\shadercache\\",
+        "\\webcache\\",
+        "\\service worker\\",
+        "\\session storage\\",
+        "/cache/",
+        "/gpucache/",
+        "/code cache/",
+        "/shadercache/",
+        "/webcache/",
+        "/service worker/",
+        "/session storage/",
+    };
 
     return std::ranges::any_of(cache_patterns,
 
@@ -207,23 +210,23 @@ bool SmartFileFilter::isInCacheDirectory(const QString& path) {
                                });
 }
 
-QString SmartFileFilter::getExclusionReason(const QFileInfo& fileInfo) const {
-    const QString fileName = fileInfo.fileName();
+QString SmartFileFilter::getExclusionReason(const QFileInfo& file_info) const {
+    const QString file_name = file_info.fileName();
 
-    if (isDangerousFile(fileName)) {
-        return QString("Dangerous system file: %1 (would corrupt profile)").arg(fileName);
+    if (isDangerousFile(file_name)) {
+        return QString("Dangerous system file: %1 (would corrupt profile)").arg(file_name);
     }
 
-    if (exceedsSizeLimit(fileInfo.size()) && m_rules.enable_file_size_limit) {
+    if (exceedsSizeLimit(file_info.size()) && m_rules.enable_file_size_limit) {
         return QString("File too large: %1 (limit: %2)")
-            .arg(formatBytes(fileInfo.size()), formatBytes(m_rules.max_single_file_size_bytes));
+            .arg(formatBytes(file_info.size()), formatBytes(m_rules.max_single_file_size_bytes));
     }
 
-    if (matchesPattern(fileName)) {
-        return QString("Matches exclusion pattern: %1").arg(fileName);
+    if (matchesPattern(file_name)) {
+        return QString("Matches exclusion pattern: %1").arg(file_name);
     }
 
-    if (m_rules.exclude_cache_paths && isInCacheDirectory(fileInfo.absoluteFilePath())) {
+    if (m_rules.exclude_cache_paths && isInCacheDirectory(file_info.absoluteFilePath())) {
         return "Located in cache directory";
     }
 

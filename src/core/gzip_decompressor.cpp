@@ -38,7 +38,7 @@ void GzipDecompressor::cleanupStream() {
 }
 
 void GzipDecompressor::setInputFromBuffer(size_t bytes) {
-    m_zstream.next_in = m_inputBuffer;
+    m_zstream.next_in = m_input_buffer.data();
     m_zstream.avail_in = static_cast<unsigned int>(bytes);
 }
 

@@ -85,7 +85,7 @@ bool isWritableDirectory(const QString& path) {
 // empty root must stay empty so ConfigManager's mkpath fails and startup fails closed.
 QString joinDataPath(const QString& root, const QString& child) {
     if (root.trimmed().isEmpty()) {
-        return QString();
+        return {};
     }
     return QDir(root).filePath(child);
 }
@@ -125,7 +125,7 @@ std::expected<QString, QString> decideDataRoot(
             QStringLiteral("The program folder could not be determined, so there is no portable "
                            "data folder to use."));
     }
-    const QString portable_data = QDir(app_dir).filePath(QStringLiteral("data"));
+    QString portable_data = QDir(app_dir).filePath(QStringLiteral("data"));
     if (!writable || !writable(portable_data)) {
         // No fallback (owner rule): settings and logs silently moving to %LOCALAPPDATA% meant a
         // "portable" tool left data on the host and the user never knew where it went.
@@ -145,7 +145,7 @@ std::expected<QString, QString> initializeDataRoot() {
     // lookup, and a later lookup could land somewhere else than an earlier one.
     static std::once_flag once;
     static std::expected<QString, QString> decision = std::unexpected(QString());
-    std::call_once(once, []() {
+    std::call_once(once, [] {
         decision = decideDataRoot(isPackaged(),
                                   applicationDirectory(),
                                   writableAppLocalDataLocation(),

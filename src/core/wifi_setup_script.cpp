@@ -288,12 +288,14 @@ bool wifiSecurityUsesPassphrase(const QString& security) {
     return auth && auth->auth_type != QLatin1String("open");
 }
 
+namespace {
+
 // Fail closed on empty / unsafe (quote or control char) / over-length SSID and on
 // an unsupported enterprise/802.1X security type BEFORE touching a temp file or
 // running netsh. Returns the resolved auth, or nullopt with @p error set.
-static std::optional<WlanAuthConfig> validateConnectInputs(const QString& ssid,
-                                                           const QString& security,
-                                                           QString& error) {
+std::optional<WlanAuthConfig> validateConnectInputs(const QString& ssid,
+                                                    const QString& security,
+                                                    QString& error) {
     if (ssid.isEmpty() || !ssidIsBatchSafe(ssid)) {
         error = QStringLiteral("SSID is empty or contains a double quote / control character");
         return std::nullopt;
@@ -309,6 +311,8 @@ static std::optional<WlanAuthConfig> validateConnectInputs(const QString& ssid,
     }
     return auth;
 }
+
+}  // namespace
 
 // Write the profile XML into the open temp file, failing closed on a short write or flush error --
 // otherwise netsh would be handed a truncated profile (or none). Returns false with @p error set.

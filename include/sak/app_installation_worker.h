@@ -74,7 +74,7 @@ public:
     explicit AppInstallationWorker(std::shared_ptr<ChocolateyManager> chocoManager,
                                    QObject* parent = nullptr);
 
-    ~AppInstallationWorker();
+    ~AppInstallationWorker() override;
 
     /// @brief Upper bound on install concurrency. Chocolatey holds a global lock,
     ///        so installs run serially regardless; this only caps the requested
@@ -122,7 +122,7 @@ public:
      *
      * @return Number of jobs queued
      */
-    int startMigration(std::shared_ptr<MigrationReport> report,
+    int startMigration(const std::shared_ptr<MigrationReport>& report,
                        int maxConcurrent = kMaxConcurrentTransfers);
 
     /**
@@ -237,7 +237,7 @@ private:
     enum class QueueAction {
         Proceed,
         Wait,
-        Finish
+        Finish,
     };
     QueueAction checkQueueState();
 

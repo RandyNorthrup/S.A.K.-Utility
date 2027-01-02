@@ -31,16 +31,16 @@
     {
       "id": "untrusted-context-enters-instructions",
       "file": "src/ai/ai_prompt_assembler.cpp",
-      "find": "    return AiPromptAssembly{trusted_lines.join(QLatin1Char('\\n')),\n                            untrusted_lines.join(QLatin1Char('\\n')),\n                            {}};",
-      "replace": "    return AiPromptAssembly{(trusted_lines + untrusted_lines).join(QLatin1Char('\\n')),\n                            untrusted_lines.join(QLatin1Char('\\n')),\n                            {}};",
+      "find": "        .trusted_instructions = trusted_lines.join(QLatin1Char('\\n')),",
+      "replace": "        .trusted_instructions = (trusted_lines + untrusted_lines).join(QLatin1Char('\\n')),",
       "expect": "killed",
       "why": "assembleIncludesDynamicSections requires catalogs, context, stored memory, and steering to be absent from trusted instructions while remaining byte-visible in untrusted user context."
     },
     {
       "id": "untrusted-context-is-dropped",
       "file": "src/ai/ai_prompt_assembler.cpp",
-      "find": "                            untrusted_lines.join(QLatin1Char('\\n')),\n                            {}};",
-      "replace": "                            QString(),\n                            {}};",
+      "find": "        .untrusted_user_context = untrusted_lines.join(QLatin1Char('\\n')),",
+      "replace": "        .untrusted_user_context = QString(),",
       "expect": "killed",
       "why": "assembleIncludesDynamicSections requires role separation to preserve every dynamic section rather than silently deleting stored context."
     },

@@ -126,7 +126,7 @@ uint64_t probeApfsContainerBytes(const QString& root_path) {
         return 0;
     }
     const quint64 block_size = u32(kBlockSizeOffset);
-    const quint64 block_count = qFromLittleEndian<quint64>(block0.constData() + kBlockCountOffset);
+    const auto block_count = qFromLittleEndian<quint64>(block0.constData() + kBlockCountOffset);
     const bool sane_block_size = block_size >= 4096 && block_size <= 65'536 &&
                                  (block_size & (block_size - 1)) == 0;
     if (!sane_block_size || block_count == 0) {
@@ -507,17 +507,19 @@ FileManagementListResult fromExtResult(const PartitionExtFileReadResult& input) 
     result.warnings = input.warnings;
     result.entries.reserve(input.entries.size());
     for (const auto& item : input.entries) {
-        result.entries.append({.name = item.name,
-                               .path = item.path,
-                               .type = item.type,
-                               .size_bytes = item.size_bytes,
-                               .modified_time = {},
-                               .created_time = {},
-                               .identifier = QString::number(item.inode),
-                               .link_target = item.symlink_target,
-                               .directory = item.directory,
-                               .regular_file = item.regular_file,
-                               .symlink = item.symlink});
+        result.entries.append({
+            .name = item.name,
+            .path = item.path,
+            .type = item.type,
+            .size_bytes = item.size_bytes,
+            .modified_time = {},
+            .created_time = {},
+            .identifier = QString::number(item.inode),
+            .link_target = item.symlink_target,
+            .directory = item.directory,
+            .regular_file = item.regular_file,
+            .symlink = item.symlink,
+        });
     }
     return result;
 }
@@ -630,7 +632,7 @@ FileManagementReadResult readLocalFile(const QString& path, uint64_t maxBytes) {
         return result;
     }
 
-    result.data = data;
+    result.data = std::move(data);
     result.ok = true;
     return result;
 }
@@ -638,21 +640,25 @@ FileManagementReadResult readLocalFile(const QString& path, uint64_t maxBytes) {
 // ext and HFS+ both FAIL CLOSED above their read cap rather than returning a prefix, so a
 // successful read from either is complete by construction and truncated stays false.
 FileManagementReadResult fromExtReadResult(const PartitionExtFileReadResult& input) {
-    return {.ok = input.ok,
-            .file_system = input.file_system,
-            .blockers = input.blockers,
-            .warnings = input.warnings,
-            .data = input.data,
-            .truncated = false};
+    return {
+        .ok = input.ok,
+        .file_system = input.file_system,
+        .blockers = input.blockers,
+        .warnings = input.warnings,
+        .data = input.data,
+        .truncated = false,
+    };
 }
 
 FileManagementReadResult fromHfsReadResult(const PartitionHfsFileReadResult& input) {
-    return {.ok = input.ok,
-            .file_system = input.file_system,
-            .blockers = input.blockers,
-            .warnings = input.warnings,
-            .data = input.data,
-            .truncated = false};
+    return {
+        .ok = input.ok,
+        .file_system = input.file_system,
+        .blockers = input.blockers,
+        .warnings = input.warnings,
+        .data = input.data,
+        .truncated = false,
+    };
 }
 
 // APFS is the exception: it returns a PREFIX with truncated set instead of failing. That flag
@@ -661,23 +667,27 @@ FileManagementReadResult fromHfsReadResult(const PartitionHfsFileReadResult& inp
 // tell a complete 512 MiB file from a cut 700 MB one. Dropping it here is what let a hash
 // report itself uncapped over a prefix, and let a move delete the intact source.
 FileManagementReadResult fromApfsReadResult(const PartitionApfsFileReadResult& input) {
-    return {.ok = input.ok,
-            .file_system = input.file_system,
-            .blockers = input.blockers,
-            .warnings = input.warnings,
-            .data = input.data,
-            .truncated = input.truncated};
+    return {
+        .ok = input.ok,
+        .file_system = input.file_system,
+        .blockers = input.blockers,
+        .warnings = input.warnings,
+        .data = input.data,
+        .truncated = input.truncated,
+    };
 }
 
 FileManagementMutationResult fromHfsWriteResult(const PartitionHfsFileWriteResult& input) {
-    return {.ok = input.ok,
-            .file_system = input.file_system,
-            .path = input.path,
-            .bytes_written = input.bytes_written,
-            .before_sha256 = input.before_sha256,
-            .after_sha256 = input.after_sha256,
-            .blockers = input.blockers,
-            .warnings = input.warnings};
+    return {
+        .ok = input.ok,
+        .file_system = input.file_system,
+        .path = input.path,
+        .bytes_written = input.bytes_written,
+        .before_sha256 = input.before_sha256,
+        .after_sha256 = input.after_sha256,
+        .blockers = input.blockers,
+        .warnings = input.warnings,
+    };
 }
 
 // Map a raw in-place COW checkpoint commit result (the certified crash-safe engine,
@@ -686,12 +696,14 @@ FileManagementMutationResult fromApfsCommitResult(
     const PartitionApfsImageCheckpointCommitResult& input,
     const QString& path,
     uint64_t bytes_written) {
-    return {.ok = input.ok,
-            .file_system = QStringLiteral("APFS"),
-            .path = path,
-            .bytes_written = bytes_written,
-            .blockers = input.blockers,
-            .warnings = input.warnings};
+    return {
+        .ok = input.ok,
+        .file_system = QStringLiteral("APFS"),
+        .path = path,
+        .bytes_written = bytes_written,
+        .blockers = input.blockers,
+        .warnings = input.warnings,
+    };
 }
 
 // Route an APFS File Management file write onto the certified crash-safe in-place COW
@@ -712,16 +724,17 @@ FileManagementMutationResult writeApfsFile(const FileManagementTarget& target,
     // path at any depth (empty parent = container root).
     const auto [parent, name] = apfsParentAndName(cleanPath);
     return fromApfsCommitResult(
-        PartitionApfsWriter::commitRawFileWrite(
-            {.target_path = target.root_path,
-             .target_container_bytes = target.size_bytes,
-             .file_name = name,
-             .file_data = data,
-             .parent_directory_path = parent,
-             .target_mutation_confirmed = true,
-             .allow_raw_device_target =
-                 PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
-             .options = apfsRawWriteOptions(target)}),
+        PartitionApfsWriter::commitRawFileWrite({
+            .target_path = target.root_path,
+            .target_container_bytes = target.size_bytes,
+            .file_name = name,
+            .file_data = data,
+            .parent_directory_path = parent,
+            .target_mutation_confirmed = true,
+            .allow_raw_device_target =
+                PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
+            .options = apfsRawWriteOptions(target),
+        }),
         cleanPath,
         static_cast<uint64_t>(data.size()));
 }
@@ -743,17 +756,18 @@ FileManagementMutationResult writeApfsFileStreamed(const FileManagementTarget& t
     // One streaming create-or-replace under the file's parent path at any depth (empty = root).
     const auto [parent, name] = apfsParentAndName(cleanPath);
     return fromApfsCommitResult(
-        PartitionApfsWriter::commitRawFileWrite(
-            {.target_path = target.root_path,
-             .target_container_bytes = target.size_bytes,
-             .file_name = name,
-             .file_data_path = hostPath,
-             .file_data_stream_size = size,
-             .parent_directory_path = parent,
-             .target_mutation_confirmed = true,
-             .allow_raw_device_target =
-                 PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
-             .options = apfsRawWriteOptions(target)}),
+        PartitionApfsWriter::commitRawFileWrite({
+            .target_path = target.root_path,
+            .target_container_bytes = target.size_bytes,
+            .file_name = name,
+            .file_data_path = hostPath,
+            .file_data_stream_size = size,
+            .parent_directory_path = parent,
+            .target_mutation_confirmed = true,
+            .allow_raw_device_target =
+                PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
+            .options = apfsRawWriteOptions(target),
+        }),
         cleanPath,
         size);
 }
@@ -1023,10 +1037,10 @@ QString FileManagementFileSystemBridge::confinedHostName(const QString& raw_name
     // segment: QFileInfo::fileName reduces "../../evil" or "a\b" (backslash is a LEGAL byte in an
     // APFS/HFS+ name) to "evil"/"b", which then lands on -- and overwrites -- a real sibling of
     // that name. "."/".."/empty are rejected too (B8-02).
-    const QString base = QFileInfo(raw_name).fileName();
+    QString base = QFileInfo(raw_name).fileName();
     if (base.isEmpty() || base != raw_name || base == QStringLiteral(".") ||
         base == QStringLiteral("..")) {
-        return QString();
+        return {};
     }
     // Foreign (untrusted image) entry names must additionally be hardened against
     // Windows filename hazards before they name a host file (Codex-3): an NTFS
@@ -1038,10 +1052,10 @@ QString FileManagementFileSystemBridge::confinedHostName(const QString& raw_name
     // hiding the ADS separator from the reduced base.
     if (hasUnsafeHostNameChar(base) || raw_name.contains(QLatin1Char(':')) ||
         isWindowsReservedDeviceName(base)) {
-        return QString();
+        return {};
     }
     if (base.endsWith(QLatin1Char('.')) || base.endsWith(QLatin1Char(' '))) {
-        return QString();
+        return {};
     }
     return base;
 }
@@ -1245,7 +1259,7 @@ FileManagementHashResult FileManagementFileSystemBridge::hashFile(
     const FileManagementTarget& target,
     const QString& path,
     uint64_t max_bytes,
-    std::stop_token stop_token) {
+    const std::stop_token& stop_token) {
     FileManagementHashResult result;
     result.file_system = displayFileSystem(normalizedFileSystem(target.file_system));
 
@@ -1679,7 +1693,11 @@ FileManagementDirectoryExportResult FileManagementFileSystemBridge::exportDirect
         return result;
     }
     DirectoryExportContext ctx{
-        .target = target, .max_file_bytes = max_file_bytes, .result = result, .observer = observer};
+        .target = target,
+        .max_file_bytes = max_file_bytes,
+        .result = result,
+        .observer = observer,
+    };
     exportDirectoryLevel(ctx, source_path, QDir(destination_dir), 0);
     // ok == "the walk hit no hard blocker"; it is NOT a wholeness claim BY DESIGN.
     // A caller that must distinguish a whole transfer from a partial one reads
@@ -2020,15 +2038,16 @@ FileManagementMutationResult FileManagementFileSystemBridge::createDirectory(
                                              parts.mid(0, parts.size() - 1).join(QLatin1Char('/'))
                                        : QString();
         return fromApfsCommitResult(
-            PartitionApfsWriter::commitRawDirectoryCreate(
-                {.target_path = target.root_path,
-                 .target_container_bytes = target.size_bytes,
-                 .directory_name = parts.last(),
-                 .parent_directory_path = parentPath,
-                 .target_mutation_confirmed = true,
-                 .allow_raw_device_target =
-                     PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
-                 .options = apfsRawWriteOptions(target)}),
+            PartitionApfsWriter::commitRawDirectoryCreate({
+                .target_path = target.root_path,
+                .target_container_bytes = target.size_bytes,
+                .directory_name = parts.last(),
+                .parent_directory_path = parentPath,
+                .target_mutation_confirmed = true,
+                .allow_raw_device_target =
+                    PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
+                .options = apfsRawWriteOptions(target),
+            }),
             cleanPath,
             0);
     }
@@ -2133,15 +2152,16 @@ FileManagementMutationResult FileManagementFileSystemBridge::deleteDirectory(
                                              parts.mid(0, parts.size() - 1).join(QLatin1Char('/'))
                                        : QString();
         return fromApfsCommitResult(
-            PartitionApfsWriter::commitRawDirectoryDelete(
-                {.target_path = target.root_path,
-                 .target_container_bytes = target.size_bytes,
-                 .directory_name = parts.last(),
-                 .parent_directory_path = parentPath,
-                 .target_mutation_confirmed = true,
-                 .allow_raw_device_target =
-                     PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
-                 .options = apfsRawWriteOptions(target)}),
+            PartitionApfsWriter::commitRawDirectoryDelete({
+                .target_path = target.root_path,
+                .target_container_bytes = target.size_bytes,
+                .directory_name = parts.last(),
+                .parent_directory_path = parentPath,
+                .target_mutation_confirmed = true,
+                .allow_raw_device_target =
+                    PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
+                .options = apfsRawWriteOptions(target),
+            }),
             cleanPath,
             0);
     }
@@ -2313,7 +2333,7 @@ FileManagementMutationResult FileManagementFileSystemBridge::writeFileFromHostPa
         return mutationBlocked(
             fs, cleanPath, QStringLiteral("Source is not a readable file: %1").arg(host_file_path));
     }
-    const uint64_t size = static_cast<uint64_t>(srcInfo.size());
+    const auto size = static_cast<uint64_t>(srcInfo.size());
     // APFS and the local filesystem stream from the host file (peak RAM one window), so
     // an arbitrarily large copy is bounded only by the destination's free space.
     if (target.local_file_system) {
@@ -2385,15 +2405,16 @@ FileManagementMutationResult FileManagementFileSystemBridge::deleteFile(
         // any depth (empty parent = container root).
         const auto [parent, name] = apfsParentAndName(cleanPath);
         return fromApfsCommitResult(
-            PartitionApfsWriter::commitRawFileDelete(
-                {.target_path = target.root_path,
-                 .target_container_bytes = target.size_bytes,
-                 .file_name = name,
-                 .parent_directory_path = parent,
-                 .target_mutation_confirmed = true,
-                 .allow_raw_device_target =
-                     PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
-                 .options = apfsRawWriteOptions(target)}),
+            PartitionApfsWriter::commitRawFileDelete({
+                .target_path = target.root_path,
+                .target_container_bytes = target.size_bytes,
+                .file_name = name,
+                .parent_directory_path = parent,
+                .target_mutation_confirmed = true,
+                .allow_raw_device_target =
+                    PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
+                .options = apfsRawWriteOptions(target),
+            }),
             cleanPath,
             0);
     }
@@ -2553,17 +2574,18 @@ FileManagementMutationResult renameApfsEntry(const FileManagementTarget& target,
     // commitRawFileMove resolves both parents by full path, so a same-parent move is a plain
     // rename and a cross-parent move reparents the file, each at arbitrary directory depth.
     return fromApfsCommitResult(
-        PartitionApfsWriter::commitRawFileMove(
-            {.target_path = target.root_path,
-             .target_container_bytes = target.size_bytes,
-             .source_directory_name = sourceParent,
-             .file_name = sourceName,
-             .destination_directory_name = destParent,
-             .new_file_name = destName,
-             .target_mutation_confirmed = true,
-             .allow_raw_device_target =
-                 PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
-             .options = apfsRawWriteOptions(target)}),
+        PartitionApfsWriter::commitRawFileMove({
+            .target_path = target.root_path,
+            .target_container_bytes = target.size_bytes,
+            .source_directory_name = sourceParent,
+            .file_name = sourceName,
+            .destination_directory_name = destParent,
+            .new_file_name = destName,
+            .target_mutation_confirmed = true,
+            .allow_raw_device_target =
+                PartitionApfsWriter::acceptsRawDeviceTargetPath(target.root_path),
+            .options = apfsRawWriteOptions(target),
+        }),
         cleanDestination,
         0);
 }

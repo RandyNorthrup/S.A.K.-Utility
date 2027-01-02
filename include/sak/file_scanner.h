@@ -114,7 +114,7 @@ public:
     /// @return Expected containing statistics or error code
     [[nodiscard]] auto scan(const std::filesystem::path& root_path,
                             const scan_options& options,
-                            std::stop_token stop_token = {})
+                            const std::stop_token& stop_token = {})
         -> std::expected<scan_statistics, error_code>;
 
     /// @brief Scan directory and collect all matching paths
@@ -124,7 +124,7 @@ public:
     /// @return Expected containing list of paths or error code
     [[nodiscard]] auto scanAndCollect(const std::filesystem::path& root_path,
                                       const scan_options& options,
-                                      std::stop_token stop_token = {})
+                                      const std::stop_token& stop_token = {})
         -> std::expected<std::vector<std::filesystem::path>, error_code>;
 
     /// @brief Simple recursive file listing
@@ -185,21 +185,22 @@ private:
                                 const scan_options& options,
                                 scan_statistics& stats,
                                 std::size_t current_depth,
-                                std::stop_token stop_token) -> std::expected<void, error_code>;
+                                const std::stop_token& stop_token)
+        -> std::expected<void, error_code>;
 
     /// @brief Process a single directory entry during recursive scan
     auto processScannedEntry(const std::filesystem::directory_entry& entry,
                              const scan_options& options,
                              scan_statistics& stats,
                              std::size_t current_depth,
-                             std::stop_token stop_token) -> std::expected<void, error_code>;
+                             const std::stop_token& stop_token) -> std::expected<void, error_code>;
 
     /// @brief Recurse into a subdirectory, handling cancellation and errors
     auto recurseIntoDirectory(const std::filesystem::path& dir_path,
                               const scan_options& options,
                               scan_statistics& stats,
                               std::size_t current_depth,
-                              std::stop_token stop_token) -> std::expected<void, error_code>;
+                              const std::stop_token& stop_token) -> std::expected<void, error_code>;
 
     /// @brief Decide whether a directory entry may be descended into.
     /// @details Independent of the output type filter (so a files_only scan still
@@ -221,7 +222,7 @@ private:
                                        const scan_options& options,
                                        scan_statistics& stats,
                                        std::size_t current_depth,
-                                       std::stop_token stop_token)
+                                       const std::stop_token& stop_token)
         -> std::expected<void, error_code>;
 
     std::atomic<std::size_t> m_files_processed{0};    ///< Files processed counter

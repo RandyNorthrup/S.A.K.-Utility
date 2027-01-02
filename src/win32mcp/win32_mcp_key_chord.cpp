@@ -8,6 +8,7 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -40,10 +41,11 @@ WORD modifierVk(const QString& name) {
 }
 
 WORD namedKeyVk(const QString& low) {
-    static const struct {
+    struct NamedKey {
         const char* m_name{};
         WORD m_vk{};
-    } kKeys[] = {
+    };
+    static constexpr auto kKeys = std::to_array<NamedKey>({
         {.m_name = "enter", .m_vk = VK_RETURN},   {.m_name = "return", .m_vk = VK_RETURN},
         {.m_name = "tab", .m_vk = VK_TAB},        {.m_name = "escape", .m_vk = VK_ESCAPE},
         {.m_name = "esc", .m_vk = VK_ESCAPE},     {.m_name = "space", .m_vk = VK_SPACE},
@@ -59,7 +61,7 @@ WORD namedKeyVk(const QString& low) {
         {.m_name = "f7", .m_vk = VK_F7},          {.m_name = "f8", .m_vk = VK_F8},
         {.m_name = "f9", .m_vk = VK_F9},          {.m_name = "f10", .m_vk = VK_F10},
         {.m_name = "f11", .m_vk = VK_F11},        {.m_name = "f12", .m_vk = VK_F12},
-    };
+    });
     for (const auto& key : kKeys) {
         if (low == QLatin1String(key.m_name)) {
             return key.m_vk;
