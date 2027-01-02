@@ -215,6 +215,17 @@ repos:
         exclude: (tools/chocolatey|tools/uup|tools/iperf3|tools/smartmontools|browser/shared-extension|resources/web/chat|artifacts)/
 
       # -------------------------------------------------------------------
+      # Copyright and license lines - every source file names its holder and its license
+      # (scripts/license_headers.py; --fix adds what is missing). Changed files here, the whole
+      # tree in T2.
+      # -------------------------------------------------------------------
+      - id: license-headers
+        name: "Copyright and license lines (changed files)"
+        description: "Each source file has a copyright line and an SPDX license line"
+        entry: python scripts/license_headers.py
+        language: system
+
+      # -------------------------------------------------------------------
       # No raw hardware identifier in a report: a script under scripts/ or tests/ that writes a
       # drive's .SerialNumber or .UniqueId, or reads the BIOS serial, without hashing it fails
       # (2026-11-17). Changed files here; the whole tree with no files (T2, manual stage).

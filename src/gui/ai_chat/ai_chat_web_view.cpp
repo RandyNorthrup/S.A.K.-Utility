@@ -9,6 +9,7 @@
 #include "sak/logger.h"
 #include "sak/panel_chrome.h"
 #include "sak/style_constants.h"
+#include "sak/web_host_style_constants.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -16,6 +17,7 @@
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QLabel>
+#include <QPainter>
 #include <QPaintEvent>
 #include <QPalette>
 #include <QPushButton>
@@ -46,7 +48,6 @@ class PaintedPlaceholder final : public QWidget {
 public:
     PaintedPlaceholder(std::function<void()> first_painted, QWidget* parent)
         : QWidget(parent), m_first_painted(std::move(first_painted)), m_strip(new BusyStrip(this)) {
-        setAutoFillBackground(true);
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(
             ui::kMarginMedium, ui::kMarginMedium, ui::kMarginMedium, ui::kMarginMedium);
@@ -66,7 +67,10 @@ public:
 
 protected:
     void paintEvent(QPaintEvent* event) override {
-        QWidget::paintEvent(event);
+        // By hand: the theme makes a plain widget on an inner tab page transparent, and the page
+        // under this one is the chat's own dark start, near black in the light theme. The theme
+        // writes that into this widget's palette too, so the color is the application's.
+        QPainter(this).fillRect(event->rect(), QApplication::palette().window());
         if (m_first_painted) {
             // Once: the window has painted with the placeholder in it.
             std::exchange(m_first_painted, {})();
@@ -96,6 +100,7 @@ WebHostBundle aiChatBundle() {
     return WebHostBundle{
         .qrc_prefix = QLatin1String(kChatBundlePrefix),
         .entry = QLatin1String(kChatBundleEntry),
+        .page_rules = QLatin1String(web_host::kChatPageRules),
     };
 }
 
@@ -136,7 +141,10 @@ IWebHostView* AiChatWebView::webView() const {
 
 void AiChatWebView::buildPages() {
     auto* layout = new QGridLayout(this);
-    layout->setContentsMargins(ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
+    // A web page is a square window of its own: flush with the tab row's frame it covered the
+    // frame's rounded corners.
+    layout->setContentsMargins(
+        ui::kSpacingTight, ui::kSpacingTight, ui::kSpacingTight, ui::kSpacingTight);
     m_view_host = new QWidget(this);
     auto* host_layout = new QVBoxLayout(m_view_host);
     host_layout->setContentsMargins(
@@ -152,6 +160,7 @@ void AiChatWebView::buildPages() {
     m_error_text->setWordWrap(true);
     m_error_text->setTextFormat(Qt::PlainText);
     m_details = new QPushButton(tr("Details"), m_error);
+    m_details->setStyleSheet(ui::kSecondaryButtonStyle);  // Retry is the filled one
     m_details->setCheckable(true);
     m_error_detail = new QLabel(m_error);
     m_error_detail->setWordWrap(true);

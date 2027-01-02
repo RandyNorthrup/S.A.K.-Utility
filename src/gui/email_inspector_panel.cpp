@@ -25,6 +25,7 @@
 #include "sak/panel_chrome.h"
 #include "sak/pst_recurrence.h"
 #include "sak/ribbon_tool_button.h"
+#include "sak/section_separator.h"
 #include "sak/style_constants.h"
 #include "sak/view_empty_state.h"
 #include "sak/web_host_policy.h"
@@ -362,12 +363,6 @@ QString ribbonButtonStyle() {
              ui::cssColor(ui::kColorTextDisabled));
 }
 
-QString ribbonSeparatorStyle() {
-    return QString::fromLatin1(ui::kEmailRibbonSeparatorStyle)
-        .arg(ui::cssColor(ui::kColorBorderDefault))
-        .arg(ui::kSpacingSmall);
-}
-
 QToolButton* makeRibbonButton(const QString& text,
                               const QString& icon_path,
                               const QString& tooltip,
@@ -381,14 +376,6 @@ QToolButton* makeRibbonButton(const QString& text,
     button->setAccessibleName(text);
     button->setStyleSheet(ribbonButtonStyle());
     return button;
-}
-
-QFrame* makeRibbonSeparator(QWidget* parent) {
-    auto* sep = new QFrame(parent);
-    sep->setFrameShape(QFrame::VLine);
-    sep->setFixedWidth(ui::kUiSeparatorWidth);
-    sep->setStyleSheet(ribbonSeparatorStyle());
-    return sep;
 }
 
 }  // anonymous namespace
@@ -424,7 +411,7 @@ void EmailInspectorPanel::addRibbonFileGroup(QHBoxLayout* layout, QWidget* ribbo
     connect(m_close_button, &QToolButton::clicked, this, &EmailInspectorPanel::onCloseFileClicked);
     layout->addWidget(m_close_button);
 
-    layout->addWidget(makeRibbonSeparator(ribbon));
+    layout->addWidget(ui::makeSeparatorLine(ribbon, Qt::Vertical));
 }
 
 void EmailInspectorPanel::addRibbonSearchGroup(QHBoxLayout* layout, QWidget* ribbon) {
@@ -458,7 +445,7 @@ void EmailInspectorPanel::addRibbonSearchGroup(QHBoxLayout* layout, QWidget* rib
     m_filter_button->setStyleSheet(ui::kSecondaryButtonStyle);
     layout->addWidget(m_filter_button);
 
-    layout->addWidget(makeRibbonSeparator(ribbon));
+    layout->addWidget(ui::makeSeparatorLine(ribbon, Qt::Vertical));
 }
 
 QWidget* EmailInspectorPanel::createSearchFilterRow() {
@@ -547,7 +534,7 @@ void EmailInspectorPanel::addRibbonActionsGroup(QHBoxLayout* layout, QWidget* ri
             Qt::QueuedConnection);
     layout->addWidget(m_attachments_button);
 
-    layout->addWidget(makeRibbonSeparator(ribbon));
+    layout->addWidget(ui::makeSeparatorLine(ribbon, Qt::Vertical));
 }
 
 void EmailInspectorPanel::addRibbonPeopleGroup(QHBoxLayout* layout, QWidget* ribbon) {
@@ -597,8 +584,7 @@ QWidget* EmailInspectorPanel::createRibbon() {
 QWidget* EmailInspectorPanel::createFolderTreePanel() {
     auto* group = new QGroupBox(tr("Folders"), this);
     auto* layout = new QVBoxLayout(group);
-    layout->setContentsMargins(
-        ui::kMarginTight, ui::kMarginMedium, ui::kMarginTight, ui::kMarginTight);
+    useGroupBoxPadding(layout);
     layout->setSpacing(ui::kSpacingSmall);
     group->setMinimumWidth(email::kFolderTreeMinWidth);
 
@@ -754,8 +740,7 @@ void EmailInspectorPanel::configureItemListTable(QWidget* group) {
 QWidget* EmailInspectorPanel::createItemListPanel() {
     auto* group = new QGroupBox(tr("Items"), this);
     auto* layout = new QVBoxLayout(group);
-    layout->setContentsMargins(
-        ui::kMarginTight, ui::kMarginMedium, ui::kMarginTight, ui::kMarginTight);
+    useGroupBoxPadding(layout);
     layout->setSpacing(ui::kSpacingTight);
 
     layout->addLayout(createItemPagingRow(group));
@@ -767,8 +752,7 @@ QWidget* EmailInspectorPanel::createItemListPanel() {
 QWidget* EmailInspectorPanel::createDetailPanel() {
     auto* group = new QGroupBox(tr("Preview"), this);
     auto* layout = new QVBoxLayout(group);
-    layout->setContentsMargins(
-        ui::kMarginTight, ui::kMarginMedium, ui::kMarginTight, ui::kMarginTight);
+    useGroupBoxPadding(layout);
     group->setMinimumHeight(email::kDetailPanelMinHeight);
     group->setMinimumWidth(email::kDetailPanelMinWidth);
 
@@ -844,7 +828,8 @@ QWidget* EmailInspectorPanel::createAttachmentsTab() {
     m_attachments_table->verticalHeader()->setVisible(false);
     // Empty-only overlay (self-managed, parented to the table): attachments arrive with
     // the item detail, not via a separate scan.
-    new ui::ViewEmptyState(m_attachments_table, tr("This email has no attachments"));
+    m_attachments_empty_state =
+        new ui::ViewEmptyState(m_attachments_table, tr("Select an email to see its attachments"));
     layout->addWidget(m_attachments_table, 1);
 
     auto* button_row = new QHBoxLayout();
@@ -1754,6 +1739,9 @@ void EmailInspectorPanel::onFileClosed() {
     m_headers_browser->clear();
     m_properties_table->setRowCount(0);
     m_attachments_table->setRowCount(0);
+    m_attachments_empty_state->clearLoading();
+    // Not "This email has no attachments", which the last email may have left.
+    m_attachments_empty_state->setEmptyText(tr("Select an email to see its attachments"));
     // Nothing open is nothing to report: no "Ready" in the panel's status.
     PanelChrome::of(this)->clearStatus();
     m_current_items.clear();
@@ -1808,7 +1796,7 @@ void EmailInspectorPanel::onFolderItemsLoaded(uint64_t /*folder_id*/,
     if (total > items.size()) {
         showItemCount(tr("Showing %1\u2013%2 of %3").arg(first).arg(last).arg(total));
     } else {
-        showItemCount(tr("%1 items").arg(total));
+        showItemCount(countOf(total, tr("item"), tr("items")));
     }
     updatePageControls();
 }
@@ -1981,7 +1969,7 @@ void EmailInspectorPanel::onSearchCancelled(int partial_hits) {
 
 void EmailInspectorPanel::onExportStarted(int total) {
     Q_EMIT progressUpdate(0, total);
-    updateStatusBar(tr("Exporting %1 items...").arg(total));
+    updateStatusBar(tr("Exporting %1...").arg(countOf(total, tr("item"), tr("items"))));
 }
 
 void EmailInspectorPanel::onExportProgress(int done, int total, qint64 /*bytes*/) {
@@ -2062,11 +2050,12 @@ void EmailInspectorPanel::onMboxOpened(int message_count) {
     m_cached_folder_tree = {mailbox};
     m_folder_tree->clear();
     auto* root = new QTreeWidgetItem(m_folder_tree);
-    root->setText(0, tr("Inbox (%1 messages)").arg(message_count));
+    const QString messages = countOf(message_count, tr("message"), tr("messages"));
+    root->setText(0, tr("Inbox (%1)").arg(messages));
     root->setData(0, Qt::UserRole, QVariant::fromValue<uint64_t>(0));
     m_folder_tree->expandAll();
 
-    updateStatusBar(tr("Opened MBOX: %1 messages").arg(message_count));
+    updateStatusBar(tr("Opened MBOX: %1").arg(messages));
 }
 
 void EmailInspectorPanel::onMboxMessagesLoaded(QVector<sak::MboxMessage> messages, int total) {
@@ -2130,7 +2119,8 @@ void EmailInspectorPanel::onMboxMessagesLoaded(QVector<sak::MboxMessage> message
     // Blanks removed from THIS page only. `total` counts the whole store across every
     // page, so total-count would mislabel every other page's messages as "blank filtered".
     const int filtered = static_cast<int>(messages.size()) - count;
-    QString label = tr("%1 messages (showing %2)").arg(total).arg(count);
+    QString label =
+        tr("%1 (showing %2)").arg(countOf(total, tr("message"), tr("messages"))).arg(count);
     if (filtered > 0) {
         label += tr("  [%1 blank filtered]").arg(filtered);
     }
@@ -2638,6 +2628,7 @@ void EmailInspectorPanel::displayAttachments(const QVector<sak::PstAttachmentInf
     m_attachments_table->setUpdatesEnabled(false);
     const QSignalBlocker blocker(m_attachments_table);
     const int count = static_cast<int>(attachments.size());
+    m_attachments_empty_state->finishLoading(tr("This email has no attachments"));
     m_attachments_table->setRowCount(count);
     for (int row = 0; row < count; ++row) {
         const auto& att = attachments.at(row);
@@ -2674,10 +2665,10 @@ void EmailInspectorPanel::updateFileInfoBar(const sak::PstFileInfo& info) {
         m_item_empty_state->setEmptyText(tr("This file holds no messages"));
         return;
     }
-    updateStatusBar(QStringLiteral("%1 - %2 - %3 items")
-                        .arg(info.display_name)
-                        .arg(formatBytes(info.file_size_bytes))
-                        .arg(info.total_items));
+    updateStatusBar(QStringLiteral("%1 - %2 - %3")
+                        .arg(info.display_name,
+                             formatBytes(info.file_size_bytes),
+                             countOf(info.total_items, tr("item"), tr("items"))));
 }
 
 void EmailInspectorPanel::updateStatusBar(const QString& message, StatusTone tone) {

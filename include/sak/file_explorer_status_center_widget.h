@@ -90,7 +90,7 @@ public:
     explicit FileExplorerStatusCenterFlyout(FileExplorerStatusCenterModel* model,
                                             QWidget* parent = nullptr);
 
-    /// Shows the flyout with its top-right corner at @p top_right (Files
+    /// Shows the flyout with its top-right corner at @p top_right on the screen (Files
     /// Placement=BottomEdgeAlignedRight) and notifies the model.
     void openAt(const QPoint& top_right);
 

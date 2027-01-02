@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """What this repository no longer needs on GitHub Actions, and deleting it.
 
 .github/workflows/cleanup.yml runs this every hour. Every rule lives here, so the workflow, a

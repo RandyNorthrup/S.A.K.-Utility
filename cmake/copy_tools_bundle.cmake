@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 if(NOT DEFINED SAK_TOOLS_SOURCE)
     message(FATAL_ERROR "SAK_TOOLS_SOURCE is required")
 endif()

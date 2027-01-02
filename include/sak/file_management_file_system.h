@@ -279,6 +279,10 @@ public:
     /// enable + destructive/hardware certification-evidence attestations and the
     /// per-op mutation confirmation are all derived from this predicate.
     [[nodiscard]] static bool targetPermitsMutation(const FileManagementTarget& target);
+    /// What can be done with @p target's files, in a person's words: "read and write", "read only",
+    /// and "... through S.A.K." for a file system Windows itself cannot open.
+    [[nodiscard]] static QString accessSummary(const FileManagementTarget& target);
+    /// The file system and accessSummary(): "NTFS, read and write".
     [[nodiscard]] static QString capabilitySummary(const FileManagementTarget& target);
     /// File-system-specific label for an entry's on-disk identifier (APFS Object
     /// ID, HFS Catalog ID, ext Inode, else generic Identifier).

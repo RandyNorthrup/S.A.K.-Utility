@@ -48,10 +48,6 @@ namespace sak {
 namespace {
 constexpr int kOriginalIndexRole = Qt::UserRole + 100;
 constexpr int kProgramKeyRole = Qt::UserRole + 101;
-constexpr int kLeftoverCheckColumnWidth = 30;
-constexpr int kLeftoverRiskColumnWidth = 70;
-constexpr int kLeftoverTypeColumnWidth = 100;
-constexpr int kLeftoverSizeColumnWidth = 80;
 constexpr int kProgramTableStretch = 3;
 constexpr int kLeftoverSectionStretch = 2;
 constexpr qint64 kEstimatedSizeBytesPerKb = sak::kBytesPerKB;
@@ -234,6 +230,7 @@ struct LeftoverTableColumns {
     int type = 0;
     int path = 0;
     int size = 0;
+    int details = 0;
     int count = 0;
 };
 
@@ -246,19 +243,6 @@ struct LeftoverSectionUi {
     QPushButton* delete_selected_button = nullptr;
 };
 
-void configureLeftoverTableHeader(QTableWidget* table, const LeftoverTableColumns& cols) {
-    auto* header = table->horizontalHeader();
-    header->setSectionResizeMode(cols.check, QHeaderView::Fixed);
-    header->resizeSection(cols.check, kLeftoverCheckColumnWidth);
-    header->setSectionResizeMode(cols.risk, QHeaderView::Interactive);
-    header->resizeSection(cols.risk, kLeftoverRiskColumnWidth);
-    header->setSectionResizeMode(cols.type, QHeaderView::Interactive);
-    header->resizeSection(cols.type, kLeftoverTypeColumnWidth);
-    header->setSectionResizeMode(cols.path, QHeaderView::Stretch);
-    header->setSectionResizeMode(cols.size, QHeaderView::Interactive);
-    header->resizeSection(cols.size, kLeftoverSizeColumnWidth);
-}
-
 void addLeftoverTable(AdvancedUninstallPanel* panel,
                       QVBoxLayout* section_layout,
                       const LeftoverTableColumns& cols,
@@ -269,10 +253,11 @@ void addLeftoverTable(AdvancedUninstallPanel* panel,
                                           QObject::tr("Risk"),
                                           QObject::tr("Type"),
                                           QObject::tr("Path"),
-                                          QObject::tr("Size")});
+                                          QObject::tr("Size"),
+                                          QObject::tr("Details")});
     configureStandardTable(ui->table, QAbstractItemView::ExtendedSelection);
     ui->table->setSortingEnabled(true);
-    configureLeftoverTableHeader(ui->table, cols);
+    fitColumnsToContents(ui->table->horizontalHeader(), cols.path);
     setAccessible(
         ui->table,
         QObject::tr("Leftover items"),
@@ -326,6 +311,7 @@ LeftoverSectionUi buildLeftoverSectionUi(AdvancedUninstallPanel* panel,
 
     ui.section = new QGroupBox(QObject::tr("Leftover Items"), panel);
     auto* section_layout = new QVBoxLayout(ui.section);
+    useGroupBoxPadding(section_layout);
     section_layout->setSpacing(ui::kSpacingSmall);
 
     // The section's name is its group box's title, as Installed Programs' is: a bold label of
@@ -604,7 +590,7 @@ void AdvancedUninstallPanel::createProgramTable(QVBoxLayout* layout) {
     // Designed empty state over the table body; the loading message is raised/cleared from the
     // enumeration handlers. The QTableWidget's model exists as soon as the widget is built.
     m_program_empty_state = new sak::ui::ViewEmptyState(
-        m_program_table, tr("No programs found - click Refresh to scan"));
+        m_program_table, tr("Click Refresh to list the installed programs"));
 
     layout->addWidget(group, kProgramTableStretch);
 
@@ -631,6 +617,7 @@ void AdvancedUninstallPanel::createLeftoverSection(QVBoxLayout* layout) {
         .type = kLeftoverColType,
         .path = kLeftoverColPath,
         .size = kLeftoverColSize,
+        .details = kLeftoverColDetails,
         .count = kLeftoverColumnCount,
     };
 
@@ -818,7 +805,7 @@ void AdvancedUninstallPanel::onEnumerationFinished(QVector<ProgramInfo> programs
     }
     m_ticked_programs = still_there;
     applyFilter();
-    m_program_empty_state->clearLoading();
+    m_program_empty_state->finishLoading(tr("No programs match"));
     setOperationRunning(false);
     endStatusBarProgress();
     Q_EMIT statusMessage(tr("Ready"), sak::kTimerStatusMessageMs);
@@ -869,7 +856,8 @@ void AdvancedUninstallPanel::onUninstallProgress(int percent, const QString& pha
 
 void AdvancedUninstallPanel::onLeftoverScanFinished(QVector<LeftoverItem> leftovers) {
     displayLeftovers(leftovers);
-    logMessage(QString("Leftover scan complete: %1 items found.").arg(leftovers.size()));
+    logMessage(QString("Leftover scan complete: %1 found.")
+                   .arg(countOf(leftovers.size(), tr("item"), tr("items"))));
 }
 
 void AdvancedUninstallPanel::onLeftoversUpdated(QVector<LeftoverItem> leftovers) {
@@ -964,8 +952,10 @@ void AdvancedUninstallPanel::onCleanupStarted(int total_items) {
     m_cleanup_progress = 0;
     m_cleanup_total = total_items;
     Q_EMIT progressUpdate(0, total_items);
-    Q_EMIT statusMessage(tr("Cleaning %1 items...").arg(total_items), 0);
-    logMessage(QString("Cleanup started: %1 items to remove.").arg(total_items));
+    Q_EMIT statusMessage(tr("Cleaning %1...").arg(countOf(total_items, tr("item"), tr("items"))),
+                         0);
+    logMessage(QString("Cleanup started: %1 to remove.")
+                   .arg(countOf(total_items, tr("item"), tr("items"))));
 }
 
 void AdvancedUninstallPanel::onItemCleaned(LeftoverItem item, bool success) {
@@ -1223,6 +1213,18 @@ void AdvancedUninstallPanel::onDeselectAll() {
     onLeftoverSelectionChanged();
 }
 
+namespace {
+
+/// What a delete means for the items, with "Use Recycle Bin" on or off.
+QString deletionConsequence(bool use_recycle_bin) {
+    return use_recycle_bin ? QObject::tr(
+                                 "Files and folders go to the Recycle Bin. Registry entries, "
+                                 "services, scheduled tasks and firewall rules do not.")
+                           : QObject::tr("This action cannot be undone.");
+}
+
+}  // namespace
+
 void AdvancedUninstallPanel::onDeleteSelectedLeftovers() {
     bool all_resolved = true;
     auto leftovers = selectedLeftovers(&all_resolved);
@@ -1257,14 +1259,14 @@ void AdvancedUninstallPanel::onDeleteSelectedLeftovers() {
     }
 
     QString msg = tr("Delete %1?\n\n"
-                     "Safe: %2  |  Review: %3  |  Risky: %4\n\n"
-                     "This action cannot be undone.")
+                     "Safe: %2  |  Review: %3  |  Risky: %4\n\n%5")
                       .arg(countOf(leftovers.size(),
                                    tr("selected leftover item"),
                                    tr("selected leftover items")))
                       .arg(safe)
                       .arg(review)
-                      .arg(risky);
+                      .arg(risky)
+                      .arg(deletionConsequence(m_controller->useRecycleBin()));
 
     if (risky > 0) {
         msg += risky == 1 ? tr("\n\nWARNING: 1 item is classified as RISKY. "
@@ -1301,10 +1303,13 @@ QStringList AdvancedUninstallPanel::confirmAccounts(const QVector<LeftoverItem>&
         const auto answer = sak::showQuestionLogged(
             this,
             tr("Another Account's Leftovers"),
-            tr("%1 of the selected items belong to the account %2, not to you. Delete them "
-               "too?\n\nNo leaves them in place; the rest are still cleaned.")
-                .arg(it.value().second)
-                .arg(it.value().first),
+            it.value().second == 1
+                ? tr("1 of the selected items belongs to the account %1, not to you. Delete it "
+                     "too?\n\nNo leaves it in place; the rest are still cleaned.")
+                      .arg(it.value().first)
+                : tr("%1 of the selected items belong to the account %2, not to you. Delete them "
+                     "too?\n\nNo leaves them in place; the rest are still cleaned.")
+                      .arg(QString::number(it.value().second), it.value().first),
             QMessageBox::Yes | QMessageBox::No,
             QMessageBox::No);
         if (answer == QMessageBox::Yes) {
@@ -1520,7 +1525,9 @@ void AdvancedUninstallPanel::populateLeftoverTable(const QVector<LeftoverItem>& 
         QStringLiteral("leftovers"),
         leftovers.isEmpty()
             ? QString()
-            : tr("%1 leftover items (%2 safe)").arg(leftovers.size()).arg(safe_count));
+            : tr("%1 (%2 safe)")
+                  .arg(countOf(leftovers.size(), tr("leftover item"), tr("leftover items")))
+                  .arg(safe_count));
 }
 
 QString AdvancedUninstallPanel::leftoverTypeText(LeftoverItem::Type type) const {
@@ -1603,6 +1610,15 @@ void AdvancedUninstallPanel::populateLeftoverRow(int row, const LeftoverItem& it
     size_item->setData(Qt::UserRole, item.sizeBytes);
     size_item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_leftover_table->setItem(row, kLeftoverColSize, size_item);
+
+    // What it is, whose account it is in, and why it cannot be ticked or was not (owner,
+    // 2026-11-17: show which account each leftover belongs to).
+    const QString details =
+        QString(item.description).replace(QLatin1String(" -- "), QLatin1String(" - "));
+    auto* details_item = new QTableWidgetItem(details);
+    details_item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    details_item->setToolTip(ui::asLiteralRichText(details));
+    m_leftover_table->setItem(row, kLeftoverColDetails, details_item);
 }
 
 void AdvancedUninstallPanel::clearLeftoverTable() {

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """What scripts/check_web_host_test_labels.py catches, on planted trees and on this repository."""
 
 from __future__ import annotations

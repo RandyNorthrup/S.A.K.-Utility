@@ -62,7 +62,7 @@ tool, so they hold only if a human notices.
 | Guideline | Target | Enforced by |
 |---|---|---|
 | Function body length | <=70 lines in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree (`MAX_FUNC_LENGTH` in `scripts/run_lizard.py`) |
-| Cyclomatic complexity | CCN <=10 in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree (`MAX_CCN`) |
+| Cyclomatic complexity | CCN <=10 in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree (`MAX_COMPLEXITY`) |
 | Magic numbers | Named `constexpr` constants | `magic-numbers` -- T2 whole tree (`scripts/check_magic_numbers.py`); `0`, `1`, `-1` stay bare |
 | Line length | <=100 columns | `clang-format` -- T1 changed files, T2 whole tree |
 | Single-letter variables | Avoid, except tiny lambda predicates | `readability-identifier-naming`, held by the clang-tidy ratchet -- T2 / T4 |
@@ -147,8 +147,8 @@ QString local_variable;              // Local variables are snake_case
 ### File Organization
 
 - Headers: `include/sak/*.h` -- `#pragma once`, public API with `///` Doxygen docs
-- Sources: `src/core/`, `src/gui/`, `src/actions/`, `src/threading/`
-- Tests: `tests/test_*.cpp` -- one test file per unit
+- Sources: one folder per area under `src/` (see *Directory Structure* below)
+- Tests: `tests/unit/test_*.cpp` -- one test file per unit
 - Project headers before Qt headers before STL headers
 
 ### Product Platform
@@ -212,7 +212,8 @@ that enforces each. Lizard rejects at 71 lines; there is no "slightly over".
 ### Every Feature Gets Tests
 
 When adding a new feature, panel, action, or core component, you **must** add
-corresponding tests in `tests/`:
+corresponding tests in `tests/unit/`, in the same change. A bug fix comes with a test that
+fails without the fix:
 
 1. **Unit tests for core logic** -- Test the controller/worker/manager, not the GUI.
 2. **Happy path** -- The normal successful case.
@@ -222,7 +223,7 @@ corresponding tests in `tests/`:
 ### Test File Naming
 
 ```
-tests/test_<component_name>.cpp
+tests/unit/test_<component_name>.cpp
 ```
 
 Each test file uses Qt Test:
@@ -262,8 +263,12 @@ always pass.**
 ### Build Commands
 
 ```powershell
-# Configure (first time)
-cmake -B build -G "Visual Studio 17 2022" -A x64
+# Configure (first time). vcpkg installs zlib, bzip2 and liblzma at the versions in vcpkg.json.
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_PREFIX_PATH="C:/Qt/6.11.3/msvc2022_64" `
+  -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+  -DVCPKG_TARGET_TRIPLET=x64-windows `
+  -DVCPKG_APPLOCAL_DEPS=OFF
 
 # Build
 cmake --build build --config Release
@@ -287,6 +292,9 @@ the top of this file says which tier enforces each rule and which rely on review
 
 ## Architecture Quick Reference
 
+[ARCHITECTURE.md](ARCHITECTURE.md) has the whole picture: the programs, how they talk to each other, the data folder and
+the servers. This is what you need while writing code.
+
 ### Directory Structure
 
 ```
@@ -294,8 +302,14 @@ include/sak/          -- Public headers (one .h per class)
 include/sak/actions/  -- Action headers
 src/core/             -- Core business logic, workers, parsers, managers
 src/gui/              -- Qt widget panels, dialogs, and themes
+src/gui/web_host/     -- The web view for the AI chat, Workflows and email
 src/actions/          -- Quick action workers (one file per action)
 src/threading/        -- Thread workers (backup, scan, hash, flash)
+src/ai/               -- The AI assistant without a window: models, keys, approvals, tools
+src/flow/             -- Workflows: storing, checking and running them
+src/win32mcp/         -- The assistant's Windows and browser tools (an MCP server)
+src/elevated/         -- The elevated helper
+src/tools/            -- The APFS and HFS+ command line writers
 src/third_party/      -- Bundled third-party source (qrcodegen)
 tests/unit/           -- Qt Test unit tests
 tests/unit/actions/   -- Action validation tests
@@ -310,8 +324,8 @@ cmake/                -- CMake modules and build config
 
 - **Panel + Controller** -- GUI panels delegate logic to controllers.
   `FooPanel` (UI) -> `FooController` (logic). Keep panels thin.
-- **Worker threads** -- Long operations use `WorkerBase` subclasses moved to
-  `QThread`. Communicate via signals/slots only. Never touch GUI from a worker.
+- **Worker threads** -- Long operations use `WorkerBase` subclasses (each is a
+  `QThread`). Communicate via signals/slots only. Never touch GUI from a worker.
 - **Modal dialog isolation** -- Modal dialogs that share a controller with the
   parent panel must disconnect overlapping signals before `dialog.exec()` and
   reconnect after. Use `disconnectDialogSignals()` / `reconnectDialogSignals()`
@@ -319,27 +333,27 @@ cmake/                -- CMake modules and build config
 - **Action system** -- Quick actions inherit `QuickAction` and implement `execute()`.
   Actions are registered with `QuickActionController` in the panels that host them.
 - **Logging** -- `sak::logInfo`, `sak::logWarning`, `sak::logError` write to
-  `_logs/` with rotation. Uses `std::vformat` -- all args must be `std::string`.
+  `data/logs/` with rotation. Uses `std::vformat` -- all args must be `std::string`.
 - **Product libraries** -- every first-party source is compiled once into one of the static
   libraries in the root `CMakeLists.txt`: `sak_foundation` (logging, paths, ProcessRunner and
   its Job, elevation queries, hashing, WorkerBase), `sak_partition_fs` (filesystem drivers,
-  raw I/O, decompressors), `sak_core`, `sak_secret_redaction` (the one secret catalog and its
-  redactors, shared by `sak_ai_core` and `sak_win32mcp`), `sak_html_scanner` (the one tag
-  scanner for untrusted html, QtCore only, shared by the web host and `sak_core`), `sak_win32mcp`,
-  `sak_ai_core` and `sak_gui`. A new source goes into its library's list; the app, the helpers and the tests link
-  the library, so no test target needs editing. `sak_utility` itself is only `main.cpp` and its
-  resources.
+  raw I/O, decompressors), `sak_core`, `sak_flow_placeholders` (a workflow step's placeholders),
+  `sak_secret_redaction` (the one secret catalog and its redactors, shared by `sak_ai_core` and
+  `sak_win32mcp`), `sak_html_scanner` (the one tag scanner for untrusted html, QtCore only, shared
+  by the web host and `sak_core`), `sak_win32mcp`, `sak_ai_core`, `sak_flow` and `sak_gui`. The web
+  view is in two DLLs, `sak_web_host_policy` and `sak_web_host`, and the library
+  `sak_web_host_loader`, which loads the second one when a page is shown. A new source goes into
+  its library's list; the app, the helpers and the tests link the library, so no test target needs
+  editing. `sak_utility` itself is only `main.cpp` and its resources.
 
 ### Important Conventions
 
-- **Portable mode** -- Detected by a WRITABLE `data/` directory beside the executable
-  (`dataRoot()` in `src/core/app_paths.cpp`), and only when the build is not running as a
-  packaged (MSIX) app. All paths relative to exe, no registry writes; if that directory is
-  absent or not writable the app falls back to the OS per-user writable location.
-  (Corrected 2026-08-30: this said "Detected by `portable.ini` in the exe directory".
-  Nothing in `src/` or `include/` reads, writes, or mentions `portable.ini` -- the only
-  reference in the repo is `scripts/stage_portable_release.ps1`, which CREATES the file
-  into the release package as a marker nothing consumes.)
+- **Portable** -- Settings, logs and temporary files live in the `data/` folder beside the
+  executable (`decideDataRoot()` in `src/core/app_paths.cpp`). When that folder is not writable the
+  app says so and does not start: there is no fallback to another place. Only a build running as a
+  packaged (MSIX) app uses its per-user folder. S.A.K. keeps nothing of its own in the registry,
+  except what browser control needs while it is turned on; those values are listed in
+  [SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md).
 - **Signal naming** -- Terminal outcome signals use event/past-tense names such as
   `scanFinished` and `errorOccurred`. Streaming state and presentation signals use the
   established noun/update convention such as `statusMessage` and `progressUpdate`. Preserve a

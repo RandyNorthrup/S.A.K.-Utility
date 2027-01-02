@@ -30,7 +30,6 @@
 
 #include <windows.h>
 
-#include <aclapi.h>
 #include <appmodel.h>
 #include <sddl.h>
 
@@ -209,8 +208,8 @@ namespace {
 // Elevated: SYSTEM and Administrators only. Not elevated: the person running it as well. Either
 // way no other account can create a link or a file in it on a volume that keeps ACLs (owner,
 // 2026-11-11: nothing of ours lives outside the program's folder, so this is where TEMP goes).
-const QString kElevatedRunSddl = QStringLiteral("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-const QString kRunFolderPrefix = QStringLiteral("run-%1-");
+constexpr QLatin1StringView kElevatedRunSddl{"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"};
+constexpr QLatin1StringView kRunFolderPrefix{"run-%1-"};
 // The run folder's random part: 8 hex digits, not 32, so the paths DISM works with inside it stay
 // short (windows_image::kMaxMountPathChars). The process ID before it is what tells a stale folder.
 constexpr int kRunFolderRandomHexDigits = 8;
@@ -235,6 +234,8 @@ struct RunTempState {
     std::optional<no_follow::HeldDirectory> temp_root;  ///< data\temp, held for the whole run
     std::optional<no_follow::HeldDirectory> run;        ///< this run's folder, held until exit
     std::vector<RunMount> mounts;                       ///< this run's mount folders in data\temp
+    /// The folders in the run's folder this run made by name and holds (establishRunSubfolder).
+    std::map<QString, no_follow::HeldDirectory> subfolders;
 };
 
 // A mount folder's record in its run's folder: "<name>.mount" (createRunMountFolder).
@@ -328,16 +329,20 @@ std::expected<RunFolders, QString> runFoldersLocked() {
     if (!sddl) {
         return std::unexpected(sddl.error());
     }
-    auto run = (*root)->createUniqueChild(kRunFolderPrefix.arg(QCoreApplication::applicationPid()),
-                                          *sddl,
-                                          kRunFolderRandomHexDigits);
+    auto run = (*root)->createUniqueChild(
+        QString(kRunFolderPrefix).arg(QCoreApplication::applicationPid()),
+        *sddl,
+        kRunFolderRandomHexDigits);
     if (!run) {
         return std::unexpected(run.error());
     }
     if (!pointTempVariablesAt(run->path())) {
         const QString failed = run->path();
         run = std::unexpected(QString());
-        (void)no_follow::removeTree(failed);
+        if (const auto removed = no_follow::removeTree(failed); !removed) {
+            sak::logWarning("Could not remove the unused temporary folder: {}",
+                            removed.error().toStdString());
+        }
         return std::unexpected(QStringLiteral("Cannot point TMP and TEMP at %1").arg(failed));
     }
     return RunFolders{.temp_root = *root, .run = &state.run.emplace(std::move(*run))};
@@ -449,7 +454,9 @@ void removeSessionTempDirectory() {
         return;
     }
     const QString folder = state.run->path();
-    state.run.reset();  // let go of it; data\temp stays held, so the path still lands there
+    // Let go of it and of what is held in it; data\temp stays held, so the path still lands there.
+    state.subfolders.clear();
+    state.run.reset();
     if (auto removed = no_follow::removeTree(folder); !removed) {
         // Something still holds a file there (a program started from S.A.K. that outlived it):
         // the next start removes what is left.
@@ -458,212 +465,27 @@ void removeSessionTempDirectory() {
     }
 }
 
-namespace {
-
-/// The empty data folders this run made and holds (establishEmptyDataFolder), by name.
-struct EmptyDataFolders {
-    std::mutex mutex;
-    std::map<QString, no_follow::HeldDirectory> held;
-};
-
-EmptyDataFolders& emptyDataFolders() {
-    static EmptyDataFolders folders;
-    return folders;
-}
-
-/// The data folder itself, held: the program's folder (or, packaged, the per-user location) is
-/// the anchor, as for openDataSubdirectory.
-std::expected<no_follow::HeldDirectory, QString> holdDataRoot() {
-    const QString root = dataRoot();
-    if (root.isEmpty()) {
-        return std::unexpected(QStringLiteral("There is no data folder"));
+std::expected<QString, QString> establishRunSubfolder(const QString& name,
+                                                      const QStringList& extra_aces) {
+    const std::scoped_lock lock(runTempMutex());
+    const auto folders = runFoldersLocked();
+    if (!folders) {
+        return std::unexpected(folders.error());
     }
-    const bool packaged = isPackaged();
-    auto anchor = no_follow::HeldDirectory::openAnchor(packaged ? root : applicationDirectory());
-    if (!anchor || packaged) {
-        return anchor;
-    }
-    return anchor->descend(QStringLiteral("data"), true);
-}
-
-bool isEmptyFolder(const QString& path) {
-    return QDir(path).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System |
-                              QDir::NoDotAndDotDot);
-}
-
-/// True when another process holds @p path open without letting it be deleted: what a program
-/// an earlier run started does while the folder is its working directory (W-D9 (B)).
-bool heldOpenByAnotherProcess(const QString& path) {
-    const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
-    HANDLE probe = CreateFileW(native.c_str(),
-                               DELETE,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                               nullptr,
-                               OPEN_EXISTING,
-                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
-                               nullptr);
-    if (probe == INVALID_HANDLE_VALUE) {
-        return GetLastError() == ERROR_SHARING_VIOLATION;
-    }
-    CloseHandle(probe);
-    return false;
-}
-
-/// One ACE of each DACL is the same entry: an allow entry with the same flags, rights and account.
-bool sameAce(void* actual, void* expected) {
-    const auto* actual_header = static_cast<const ACE_HEADER*>(actual);
-    const auto* expected_header = static_cast<const ACE_HEADER*>(expected);
-    if (actual_header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
-        expected_header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
-        actual_header->AceFlags != expected_header->AceFlags) {
-        return false;
-    }
-    auto* actual_ace = static_cast<ACCESS_ALLOWED_ACE*>(actual);
-    auto* expected_ace = static_cast<ACCESS_ALLOWED_ACE*>(expected);
-    return actual_ace->Mask == expected_ace->Mask &&
-           EqualSid(&actual_ace->SidStart, &expected_ace->SidStart) != 0;
-}
-
-/// Both descriptors' DACLs are protected, or neither is.
-bool sameProtection(PSECURITY_DESCRIPTOR actual, PSECURITY_DESCRIPTOR expected) {
-    SECURITY_DESCRIPTOR_CONTROL actual_control = 0;
-    SECURITY_DESCRIPTOR_CONTROL expected_control = 0;
-    DWORD revision = 0;
-    return GetSecurityDescriptorControl(actual, &actual_control, &revision) != 0 &&
-           GetSecurityDescriptorControl(expected, &expected_control, &revision) != 0 &&
-           (actual_control & SE_DACL_PROTECTED) == (expected_control & SE_DACL_PROTECTED);
-}
-
-/// @p actual (a DACL as Windows keeps it) has exactly @p expected_descriptor's entries, in
-/// order, with the same protection.
-bool sameDacl(PSECURITY_DESCRIPTOR actual_descriptor,
-              PACL actual,
-              PSECURITY_DESCRIPTOR expected_descriptor) {
-    BOOL present = FALSE;
-    BOOL defaulted = FALSE;
-    PACL expected = nullptr;
-    if (actual == nullptr ||
-        GetSecurityDescriptorDacl(expected_descriptor, &present, &expected, &defaulted) == 0 ||
-        expected == nullptr || !sameProtection(actual_descriptor, expected_descriptor) ||
-        actual->AceCount != expected->AceCount) {
-        return false;
-    }
-    for (DWORD index = 0; index < actual->AceCount; ++index) {
-        void* actual_ace = nullptr;
-        void* expected_ace = nullptr;
-        if (GetAce(actual, index, &actual_ace) == 0 ||
-            GetAce(expected, index, &expected_ace) == 0 || !sameAce(actual_ace, expected_ace)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-/// The folder @p held has exactly the DACL @p sddl describes. On a volume that keeps no
-/// permissions (FAT), where S.A.K. writes none, there is nothing to compare.
-bool hasExactly(const no_follow::HeldDirectory& held, const QString& sddl) {
-    if (!no_follow::volumeKeepsAcls(held.handle())) {
-        return true;
-    }
-    PACL actual = nullptr;
-    PSECURITY_DESCRIPTOR actual_descriptor = nullptr;
-    if (GetSecurityInfo(held.handle(),
-                        SE_FILE_OBJECT,
-                        DACL_SECURITY_INFORMATION,
-                        nullptr,
-                        nullptr,
-                        &actual,
-                        nullptr,
-                        &actual_descriptor) != ERROR_SUCCESS) {
-        return false;
-    }
-    PSECURITY_DESCRIPTOR expected_descriptor = nullptr;
-    const std::wstring text = sddl.toStdWString();
-    const bool same = ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                          text.c_str(), SDDL_REVISION_1, &expected_descriptor, nullptr) != 0 &&
-                      sameDacl(actual_descriptor, actual, expected_descriptor);
-    LocalFree(expected_descriptor);
-    LocalFree(actual_descriptor);
-    return same;
-}
-
-/// W-D9 (B), the one case an earlier run's data\<name> is kept: a program that run started still
-/// has it as its working directory, so it cannot be removed. Reused when it is still empty, not
-/// a link, and has exactly the permissions @p sddl describes; refused otherwise.
-std::expected<no_follow::HeldDirectory, QString> reuseFolderStillInUse(
-    const no_follow::HeldDirectory& data, const QString& name, const QString& sddl) {
-    auto existing = data.child(name, false);
-    if (!existing) {
-        return std::unexpected(existing.error());
-    }
-    if (!isEmptyFolder(existing->path())) {
-        return std::unexpected(
-            QStringLiteral("%1 is in use by another program and is no longer empty; S.A.K. does "
-                           "not use it.")
-                .arg(existing->path()));
-    }
-    if (!hasExactly(*existing, sddl)) {
-        return std::unexpected(
-            QStringLiteral("%1 is in use by another program and its permissions are not the ones "
-                           "S.A.K. gives it; S.A.K. does not use it.")
-                .arg(existing->path()));
-    }
-    return existing;
-}
-
-/// Make data\<name> this run's own empty folder with the DACL @p sddl: one an earlier run left
-/// is removed first, or reused when a program still runs in it (reuseFolderStillInUse). Refused
-/// when it is a link or holds anything.
-std::expected<no_follow::HeldDirectory, QString> freshEmptyFolder(
-    const no_follow::HeldDirectory& data, const QString& name, const QString& sddl) {
-    const QString path = data.filePath(name);
-    const QFileInfo info(path);
-    if (!info.exists() && !info.isSymLink() && !info.isJunction()) {
-        return data.createChild(name, sddl);
-    }
-    auto existing = data.child(name, false);
-    if (!existing) {
-        return std::unexpected(existing.error());
-    }
-    if (!isEmptyFolder(existing->path())) {
-        return std::unexpected(
-            QStringLiteral("%1 is not empty; S.A.K. keeps nothing there, so it is left alone "
-                           "and not used.")
-                .arg(existing->path()));
-    }
-    existing = std::unexpected(QString());  // let go of it before probing or removing it
-    if (heldOpenByAnotherProcess(path)) {
-        return reuseFolderStillInUse(data, name, sddl);
-    }
-    if (const auto removed = no_follow::removeTree(path); !removed) {
-        return std::unexpected(removed.error());
-    }
-    return data.createChild(name, sddl);
-}
-
-}  // namespace
-
-std::expected<QString, QString> establishEmptyDataFolder(const QString& name,
-                                                         const QStringList& extra_aces) {
-    EmptyDataFolders& folders = emptyDataFolders();
-    const std::scoped_lock lock(folders.mutex);
-    if (const auto found = folders.held.find(name); found != folders.held.end()) {
+    RunTempState& state = runTempState();
+    if (const auto found = state.subfolders.find(name); found != state.subfolders.end()) {
         return found->second.path();
-    }
-    const auto data = holdDataRoot();
-    if (!data) {
-        return std::unexpected(data.error());
     }
     const auto sddl = runFolderSddl();
     if (!sddl) {
         return std::unexpected(sddl.error());
     }
-    auto created = freshEmptyFolder(*data, name, *sddl + extra_aces.join(QString()));
+    auto created = folders->run->createChild(name, *sddl + extra_aces.join(QString()));
     if (!created) {
         return std::unexpected(created.error());
     }
     QString path = created->path();
-    folders.held.emplace(name, std::move(*created));
+    state.subfolders.emplace(name, std::move(*created));
     return path;
 }
 

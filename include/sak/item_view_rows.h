@@ -76,6 +76,8 @@ inline constexpr const char* kCheckBoxesFollowSelectionProperty = "sakCheckBoxes
 [[nodiscard]] QColor rowStripeColor();
 [[nodiscard]] QColor rowSelectionColor();
 [[nodiscard]] QColor rowSubtleSelectionColor();
+/// The subtle selection over a view of color @p base whose hover band is @p hover.
+[[nodiscard]] QColor subtleSelectionColor(const QColor& hover, const QColor& base);
 
 /// Installs the band for every QTableView, QTreeView and QListView in the application.
 ///
@@ -92,9 +94,8 @@ inline constexpr const char* kCheckBoxesFollowSelectionProperty = "sakCheckBoxes
 /// pointer (hoverable rows only), and over that the selection band on every row with a selected
 /// index (not in a check-box view; the subtle shade in a view with hasSubtleSelection()). The
 /// theme makes the cells' alternate fill transparent and draws a selected cell in the same opaque
-/// color as the band (transparent, with the normal text color, in a view carrying
-/// kSubtleSelectionProperty), so the band is the row's one fill. Only the rows in the area being
-/// painted are visited.
+/// color as the band (with the normal text color in a view carrying kSubtleSelectionProperty), so
+/// the band is the row's one fill. Only the rows in the area being painted are visited.
 void installItemViewRows(QApplication& app);
 
 }  // namespace sak::ui

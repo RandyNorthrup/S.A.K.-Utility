@@ -19,8 +19,9 @@ private Q_SLOTS:
     void visibleWhenTableEmpty();
     void hiddenWhenRowsPresent();
     void reappearsAfterRowsCleared();
-    void loadingOverridesRowCount();
+    void loadingNeverLiesOverRows();
     void clearLoadingRestoresRowDrivenState();
+    void aFinishedRunSaysItsResultUntilTheNext();
     void emptyTextIsShownAndUpdatable();
     void worksOnListWidget();
     void survivesViewDestruction();
@@ -49,33 +50,64 @@ void ViewEmptyStateTests::reappearsAfterRowsCleared() {
     QVERIFY(empty.isOverlayVisible());
 }
 
-void ViewEmptyStateTests::loadingOverridesRowCount() {
+// Advanced Search printed "Searching..." across the results as they came in (screen check,
+// 2027-01-01).
+void ViewEmptyStateTests::loadingNeverLiesOverRows() {
     QTableWidget table(0, 3);
     sak::ui::ViewEmptyState empty(&table, QStringLiteral("No disks scanned"));
-    table.insertRow(0);
-    QVERIFY(!empty.isOverlayVisible());  // rows present, not loading
-
     empty.setLoading(QStringLiteral("Scanning disks..."));
-    QVERIFY(empty.isOverlayVisible());  // loading shows even with rows
+    QVERIFY(empty.isOverlayVisible());
     QCOMPARE(empty.overlayText(), QStringLiteral("Scanning disks..."));
 
-    // An empty loading string is documented as equivalent to clearLoading(), so
-    // the row-count-driven state must come straight back (rows present -> hidden).
+    table.insertRow(0);
+    QVERIFY(!empty.isOverlayVisible());  // the first row is in, the scan goes on
+    table.setRowCount(0);
+    QVERIFY(empty.isOverlayVisible());
+    QCOMPARE(empty.overlayText(), QStringLiteral("Scanning disks..."));
+
+    // An empty loading string is documented as equivalent to clearLoading().
     empty.setLoading(QString());
-    QVERIFY(!empty.isOverlayVisible());
+    QVERIFY(empty.isOverlayVisible());
     QCOMPARE(empty.overlayText(), QStringLiteral("No disks scanned"));
 }
 
 void ViewEmptyStateTests::clearLoadingRestoresRowDrivenState() {
     QTableWidget table(0, 3);
     sak::ui::ViewEmptyState empty(&table, QStringLiteral("No disks scanned"));
-    table.insertRow(0);
     empty.setLoading(QStringLiteral("Scanning disks..."));
-    QVERIFY(empty.isOverlayVisible());
+    QCOMPARE(empty.overlayText(), QStringLiteral("Scanning disks..."));
 
     empty.clearLoading();
-    QVERIFY(!empty.isOverlayVisible());  // rows present again -> hidden
+    QVERIFY(empty.isOverlayVisible());
     QCOMPARE(empty.overlayText(), QStringLiteral("No disks scanned"));
+    table.insertRow(0);
+    QVERIFY(!empty.isOverlayVisible());
+}
+
+// An empty view said "nothing found" before anything had been looked for (screen check,
+// 2027-01-01): the result is said only after a run, and never outlives the next one.
+void ViewEmptyStateTests::aFinishedRunSaysItsResultUntilTheNext() {
+    const QString invitation = QStringLiteral("Enter a host and click Scan");
+    const QString result = QStringLiteral("No open ports found");
+    QTableWidget table(0, 3);
+    sak::ui::ViewEmptyState empty(&table, invitation);
+    QCOMPARE(empty.overlayText(), invitation);
+    empty.setLoading(QStringLiteral("Scanning..."));
+    empty.finishLoading(result);
+    QVERIFY(empty.isOverlayVisible());
+    QCOMPARE(empty.overlayText(), result);
+    // Rows hide it, and it is still the result when they go.
+    table.insertRow(0);
+    QVERIFY(!empty.isOverlayVisible());
+    table.setRowCount(0);
+    QCOMPARE(empty.overlayText(), result);
+    // A new run drops it: one that is stopped (clearLoading) says nothing was looked for.
+    empty.setLoading(QStringLiteral("Scanning..."));
+    empty.clearLoading();
+    QCOMPARE(empty.overlayText(), invitation);
+    empty.finishLoading(result);
+    empty.setEmptyText(QStringLiteral("Choose a host"));
+    QCOMPARE(empty.overlayText(), QStringLiteral("Choose a host"));
 }
 
 void ViewEmptyStateTests::emptyTextIsShownAndUpdatable() {

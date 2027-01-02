@@ -128,6 +128,9 @@ private:
     // -- File Explorer Helpers --
     /// The target the location row names (sak::LocationPicker), or an empty target.
     [[nodiscard]] FileManagementTarget currentSearchTarget() const;
+    /// The folder the location row names, or "/" in a raw disk or an image; empty when it names
+    /// none.
+    [[nodiscard]] QString locationRootPath() const;
     void populateFileExplorerRoot();
     void populateDirectoryChildren(QTreeWidgetItem* parent_item, const QString& dir_path);
     void addPlaceholderChild(QTreeWidgetItem* parent_item);

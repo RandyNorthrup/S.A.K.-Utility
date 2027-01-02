@@ -12,6 +12,7 @@ Backup, partitions, diagnostics, USB imaging, app deployment, network and email 
 [![Downloads](https://img.shields.io/github/downloads/RandyNorthrup/S.A.K.-Utility/total?label=downloads&color=16a34a)](https://github.com/RandyNorthrup/S.A.K.-Utility/releases)
 [![GitHub stars](https://img.shields.io/github/stars/RandyNorthrup/S.A.K.-Utility?style=flat&label=stars&color=eab308)](https://github.com/RandyNorthrup/S.A.K.-Utility/stargazers)
 [![CI](https://github.com/RandyNorthrup/S.A.K.-Utility/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/RandyNorthrup/S.A.K.-Utility/actions/workflows/ci.yml)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17768/badge)](https://www.bestpractices.dev/projects/17768)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-2563eb)](LICENSE)
 [![Windows 11 and 10](https://img.shields.io/badge/Windows-11%20%7C%2010-0078d4)](#requirements)
 [![Discord](https://img.shields.io/badge/Discord-join-5865f2)](https://discord.gg/pMh2n9kSK3)
@@ -187,16 +188,31 @@ The full list is on the [feature guide](https://sakutility.com/features).
 | | |
 |---|---|
 | **Windows** | 64-bit Windows 11. Windows 10 version 1809 or later meets the minimum, but is not part of release testing |
-| **Disk** | About 200 MB, plus working room for the job |
+| **Disk** | About 430 MB, plus working room for the job |
 | **Rights** | Standard user. Some tasks ask for administrator rights |
 | **Location** | A writable folder. It keeps settings in a `data` folder beside the program, so it will not start from a read-only location such as Program Files |
 | **Internet** | Only for tasks that download or look something up |
+
+## Updating and removing
+
+**To update:**
+
+1. If browser control is on, turn it off. Close S.A.K.
+2. Extract the new ZIP to a **new folder**. Do not extract it over the old one: files left from the old version stop S.A.K. from starting as administrator.
+3. Copy the `data` folder from the old folder into the new one. It holds your settings, chats, workflows and saved keys.
+4. Start the new version. Delete the old folder when everything is as you expect.
+
+Only the latest release gets fixes, so please stay up to date. The [changelog](CHANGELOG.md) says what changed. An older version may not read the `data` folder of a newer one, so keep the old folder until you are sure.
+
+**To remove:** turn off browser control if it is on, close S.A.K. and delete its folder. There is nothing to uninstall. Backups, reports and downloads stay where you saved them.
 
 ## Good to know
 
 - **Signed releases.** Official downloads are on [GitHub Releases](https://github.com/RandyNorthrup/S.A.K.-Utility/releases), with a `SHA256SUMS.txt` to check against. To verify, right-click `sak_utility.exe`, then **Properties > Digital Signatures**. The publisher should read Randy Northrup. Windows SmartScreen can still warn about a new release until it builds a reputation.
 - **Your data stays local.** Settings, chats, and reports stay in the `data` folder. There is no telemetry. The AI Assistant sends what you give it to the AI provider you choose. With a model running on your own PC, your chats stay on the PC; only what you let it use, such as a command, a download, or browser control, reaches the internet. Saved keys and sign-ins are kept in the app folder's key vault, so they travel with the drive. By default the vault has no passphrase, so anyone with the drive can read the saved keys. When you upgrade from v0.9.3 or v0.9.4, the OpenAI key it saved moves into the vault the first time S.A.K. starts on the PC and Windows account that saved it, or, if the vault already has a passphrase, when you unlock the vault in AI Accounts there (anywhere else it is left as it is, until you save a new OpenAI key, which replaces it); without a passphrase, anyone with the drive can then read it. You can set a passphrase in **AI Accounts**: the vault is then encrypted with AES-256-CBC and HMAC-SHA256 under a key derived from the passphrase with PBKDF2 (600,000 iterations), and S.A.K. asks for it once a run. A forgotten passphrase cannot be recovered; Reset Vault deletes the saved keys. A key kept for this session only is never saved.
-- **Encryption.** Backups use AES-256-CBC with HMAC-SHA256 authentication and PBKDF2 key derivation. See the [security threat model](docs/SECURITY_THREAT_MODEL.md).
+- **Encryption.** Backups use AES-256-CBC with HMAC-SHA256 authentication and PBKDF2 key derivation. See [what the program uses and where](docs/CRYPTOGRAPHY.md) and the [assurance case](docs/ASSURANCE_CASE.md), which says what you can rely on and what the limits are.
+- **Accessibility.** Every control has a name for screen readers, which a test checks in each build. The goal is that everything works with the keyboard alone and that text is easy to read (a contrast of at least 4.5 to 1) in the light and the dark theme. It has not been tested with people who use a screen reader yet. If something does not work for you, please [tell us](https://github.com/RandyNorthrup/S.A.K.-Utility/issues).
+- **Language.** The program is in US English only.
 
 ## Build from source
 
@@ -220,18 +236,26 @@ ctest --test-dir build -C Release -L product -j 6
 
 Bundled tools live under `tools/`. If one is missing, the `scripts/bundle_*.ps1` scripts fetch it, pinned by hash. Local builds are unsigned; the [release workflow](.github/workflows/release.yml) signs official ones. The AI Assistant is on by default; add `-DSAK_ENABLE_AI_ASSISTANT=OFF` to leave it out.
 
-More for contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [tests/README.md](tests/README.md), and [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md).
+More for contributors: [how to contribute](CONTRIBUTING.md), [small tasks for a start](https://github.com/RandyNorthrup/S.A.K.-Utility/labels/good%20first%20issue), [architecture](docs/ARCHITECTURE.md), [what a review checks](docs/CODE_REVIEW.md), [the tests](tests/README.md), and [what a release must pass](docs/RELEASE_READINESS.md).
+
+## The project
+
+- **[Roadmap](docs/ROADMAP.md):** what comes next, and what is not planned
+- **[Governance](GOVERNANCE.md):** who decides, and what happens if the maintainer stops
+- **[Code of Conduct](CODE_OF_CONDUCT.md)**
+- **[Security](SECURITY.md):** report a vulnerability in private, supported versions, and how to check a download
 
 ## Get help
 
 - **How do I...?** Start with the [wiki](https://sakutility.com/wiki).
 - **Found a bug or want a feature?** [Open an issue](https://github.com/RandyNorthrup/S.A.K.-Utility/issues).
+- **Found a security problem?** [Report it in private](SECURITY.md).
 - **Want to talk?** Join the [Discord](https://discord.gg/pMh2n9kSK3).
 - **Want to support it?** [Buy me a coffee](https://www.paypal.com/donate/?hosted_button_id=Q9VC7B42R7K82) through PayPal.
 
 ## License and credits
 
-S.A.K. Utility is copyright (c) 2025-2026 Randy Northrup and licensed under the [GNU Affero General Public License v3.0](LICENSE).
+S.A.K. Utility is copyright (c) 2025-2027 Randy Northrup and licensed under the [GNU Affero General Public License v3.0](LICENSE).
 
 It stands on [Qt](https://www.qt.io/), [zlib](https://www.zlib.net/), [bzip2](https://sourceware.org/bzip2/), [XZ Utils](https://tukaani.org/xz/), [qrcodegen](https://www.nayuki.io/page/qr-code-generator-library), [smartmontools](https://www.smartmontools.org/), [iPerf3](https://iperf.fr/), [Chocolatey](https://chocolatey.org/), [aria2](https://aria2.github.io/), [UUPMediaCreator](https://github.com/OSTooling/UUPMediaCreator), [wimlib](https://wimlib.net/), and [Icons8](https://icons8.com/) icons, among others. Versions and license texts are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 

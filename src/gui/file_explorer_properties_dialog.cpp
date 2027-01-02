@@ -13,6 +13,7 @@
 #include <QCheckBox>
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -23,6 +24,8 @@
 
 #include <atomic>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include <zlib.h>
 
@@ -35,20 +38,68 @@ namespace sak {
 
 namespace {
 
-// Per-file raw read window for hashing, matching the explorer's on-demand
-// hash cap (a larger raw file reports a capped digest).
+// Read window for hashing a file inside a raw disk or an image, matching the explorer's on-demand
+// hash cap (a larger one reports a capped digest): its readers hand over one buffer. A file on
+// this PC is read in chunks to its end.
 constexpr uint64_t kPropertiesHashMaxBytes = 512ULL * 1024 * 1024;
+constexpr qint64 kHashChunkBytes = 1024LL * 1024;
 // Tree-size walk bounds, shared spirit with the bridge directory walks.
 constexpr int kSizeWalkMaxDepth = 32;
 constexpr int kSizeWalkMaxEntriesPerDirectory = 10'000;
 constexpr int kCrc32HexDigits = 8;  // a 32-bit CRC prints as eight hex digits
 constexpr int kHexBase = 16;        // base for the arg() hex formatting
 
-QString crc32Hex(const QByteArray& data) {
-    const auto value = static_cast<quint32>(crc32(
-        0L, reinterpret_cast<const Bytef*>(data.constData()), static_cast<uInt>(data.size())));
-    return QStringLiteral("%1").arg(value, kCrc32HexDigits, kHexBase, QLatin1Char('0'));
-}
+/// The digests asked for, all of them over one reading of the file.
+class FileDigests {
+public:
+    explicit FileDigests(const QStringList& algorithms) {
+        static const QMap<QString, QCryptographicHash::Algorithm> kQtAlgorithms = {
+            {QStringLiteral("MD5"), QCryptographicHash::Md5},
+            {QStringLiteral("SHA-1"), QCryptographicHash::Sha1},
+            {QStringLiteral("SHA-256"), QCryptographicHash::Sha256},
+            {QStringLiteral("SHA-384"), QCryptographicHash::Sha384},
+            {QStringLiteral("SHA-512"), QCryptographicHash::Sha512},
+        };
+        for (const QString& algorithm : algorithms) {
+            if (const auto it = kQtAlgorithms.constFind(algorithm); it != kQtAlgorithms.cend()) {
+                m_hashes.emplace_back(algorithm, std::make_unique<QCryptographicHash>(*it));
+            } else {
+                m_crc_name = algorithm;  // CRC32, the one Qt does not have
+            }
+        }
+    }
+
+    void addData(const QByteArray& data) {
+        for (const auto& [name, hash] : m_hashes) {
+            hash->addData(data);
+        }
+        if (!m_crc_name.isEmpty()) {
+            m_crc = crc32(m_crc,
+                          reinterpret_cast<const Bytef*>(data.constData()),
+                          static_cast<uInt>(data.size()));
+        }
+    }
+
+    [[nodiscard]] QMap<QString, QString> results() const {
+        QMap<QString, QString> results;
+        for (const auto& [name, hash] : m_hashes) {
+            results.insert(name, QString::fromLatin1(hash->result().toHex()));
+        }
+        if (!m_crc_name.isEmpty()) {
+            results.insert(m_crc_name,
+                           QStringLiteral("%1").arg(static_cast<quint32>(m_crc),
+                                                    kCrc32HexDigits,
+                                                    kHexBase,
+                                                    QLatin1Char('0')));
+        }
+        return results;
+    }
+
+private:
+    std::vector<std::pair<QString, std::unique_ptr<QCryptographicHash>>> m_hashes;
+    QString m_crc_name;
+    uLong m_crc{0};
+};
 
 // True once the shared cancel flag has been set (dialog closing). Cheap wrapper
 // so the size/hash workers can bail cooperatively.
@@ -69,11 +120,29 @@ std::shared_ptr<std::atomic_bool> scanCancelFlag(QObject* owner) {
     return flag;
 }
 
-// Compute the enabled digests over one bridge read of the file. Reads are capped
-// at kPropertiesHashMaxBytes, so a larger file is hashed from a prefix only; those
-// digests are marked so they are never taken for the whole-file hash. A set cancel
-// flag short-circuits before the read and between digests so a closing dialog is
-// not held hostage by a 512 MB hash.
+// Every byte of the file on this PC at @p path into @p digests. False when it cannot be read to
+// its end; a set cancel flag ends it between two chunks.
+bool digestLocalFile(const QString& path,
+                     const std::shared_ptr<const std::atomic_bool>& cancel,
+                     FileDigests* digests) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    while (!scanCancelled(cancel)) {
+        const QByteArray chunk = file.read(kHashChunkBytes);
+        if (chunk.isEmpty()) {
+            return file.error() == QFileDevice::NoError;
+        }
+        digests->addData(chunk);
+    }
+    return false;
+}
+
+// Compute the enabled digests over one read of the file. A file inside a raw disk or an image is
+// read up to kPropertiesHashMaxBytes, so a larger one is hashed from a prefix only; those
+// digests are marked so they are never taken for the whole-file hash. A set cancel flag ends the
+// work, so a closing dialog is not held hostage by a large hash.
 QMap<QString, QString> computeHashes(const FileManagementTarget& target,
                                      const QString& path,
                                      const QStringList& algorithms,
@@ -83,36 +152,33 @@ QMap<QString, QString> computeHashes(const FileManagementTarget& target,
     if (scanCancelled(cancel)) {
         return hashes;
     }
-    const FileManagementReadResult read =
-        FileManagementFileSystemBridge::readFile(target, path, kPropertiesHashMaxBytes);
-    if (!read.ok) {
+    const auto read_failed = [&algorithms, &hashes] {
         for (const QString& algorithm : algorithms) {
             hashes.insert(algorithm, QStringLiteral("(read failed)"));
         }
         return hashes;
+    };
+    FileDigests digests(algorithms);
+    if (target.local_file_system) {
+        if (!digestLocalFile(path, cancel, &digests)) {
+            return scanCancelled(cancel) ? hashes : read_failed();
+        }
+        return digests.results();
+    }
+    const FileManagementReadResult read =
+        FileManagementFileSystemBridge::readFile(target, path, kPropertiesHashMaxBytes);
+    if (!read.ok) {
+        return read_failed();
     }
     // Truncation is decided by the bytes actually read, not just the entry's claimed size:
     // if the capped read came back full, the digest covers a prefix and must never be
     // labeled whole-file, even when (untrusted) metadata under-reports the real length.
     const bool truncated = hashInputTruncated(full_size, kPropertiesHashMaxBytes) ||
                            static_cast<uint64_t>(read.data.size()) >= kPropertiesHashMaxBytes;
-    static const QMap<QString, QCryptographicHash::Algorithm> kQtAlgorithms = {
-        {QStringLiteral("MD5"), QCryptographicHash::Md5},
-        {QStringLiteral("SHA-1"), QCryptographicHash::Sha1},
-        {QStringLiteral("SHA-256"), QCryptographicHash::Sha256},
-        {QStringLiteral("SHA-384"), QCryptographicHash::Sha384},
-        {QStringLiteral("SHA-512"), QCryptographicHash::Sha512},
-    };
-    for (const QString& algorithm : algorithms) {
-        if (scanCancelled(cancel)) {
-            break;
-        }
-        const QString digest =
-            algorithm == QStringLiteral("CRC32")
-                ? crc32Hex(read.data)
-                : QString::fromLatin1(
-                      QCryptographicHash::hash(read.data, kQtAlgorithms.value(algorithm)).toHex());
-        hashes.insert(algorithm, formatHashValue(digest, truncated, kPropertiesHashMaxBytes));
+    digests.addData(read.data);
+    const QMap<QString, QString> results = digests.results();
+    for (auto it = results.cbegin(); it != results.cend(); ++it) {
+        hashes.insert(it.key(), formatHashValue(it.value(), truncated, kPropertiesHashMaxBytes));
     }
     return hashes;
 }

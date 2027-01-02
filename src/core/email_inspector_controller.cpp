@@ -808,7 +808,9 @@ void EmailInspectorController::onPstFileOpened(const sak::PstFileInfo& info) {
     m_cached_file_info = info;
     Q_EMIT fileOpened(info);
     Q_EMIT logOutput(
-        QStringLiteral("Opened: %1 (%2 items)").arg(info.display_name).arg(info.total_items));
+        QStringLiteral("Opened: %1 (%2)")
+            .arg(info.display_name,
+                 sak::countOf(info.total_items, QStringLiteral("item"), QStringLiteral("items"))));
 }
 
 void EmailInspectorController::onPstFolderTreeLoaded(const sak::PstFolderTree& tree) {

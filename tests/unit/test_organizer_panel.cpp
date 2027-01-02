@@ -13,6 +13,7 @@
 #include "sak/organizer_panel.h"
 #include "sak/panel_chrome.h"
 #include "sak/style_constants.h"
+#include "sak/view_empty_state.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -155,7 +156,51 @@ private Q_SLOTS:
     void theSettingsAreFooterOptions();
     void theCategoryEditsShareTheActionRow();
     void eachPageHasOneLocationRow();
-    void aNewDuplicateFinderTargetEmptiesTheList();
+    void onlyARawDiskOrImageEmptiesTheDuplicateFinderList();
+    void browseAddsTheFolderToTheDuplicateFinderList();
+    // Remove Selected, Clear All and Find Duplicates were live with an empty list and only said so
+    // when pressed (screen check, 2027-01-01).
+    void theDuplicateFinderButtonsFollowItsList() {
+        sak::OrganizerPanel panel;
+        const auto live = [&panel] {
+            return QList<bool>{panel.m_dedup_remove_button->isEnabled(),
+                               panel.m_dedup_clear_button->isEnabled(),
+                               panel.m_dedup_scan_button->isEnabled()};
+        };
+        panel.m_dedup_directory_list->clear();
+        panel.updateDedupDirectorySummary();
+        QCOMPARE(live(), (QList<bool>{false, false, false}));
+        const auto* empty = panel.m_dedup_directory_list->findChild<sak::ui::ViewEmptyState*>();
+        QVERIFY(empty != nullptr && empty->isOverlayVisible());
+        QCOMPARE(empty->overlayText(),
+                 QStringLiteral("Add a folder to scan with Browse or Add Directory"));
+        panel.m_dedup_directory_list->addItem(QDir::tempPath());
+        panel.updateDedupDirectorySummary();
+        QCOMPARE(live(), (QList<bool>{false, true, true}));
+        panel.m_dedup_directory_list->item(0)->setSelected(true);
+        QCOMPARE(live(), (QList<bool>{true, true, true}));
+        panel.setDedupRunning(true);
+        QCOMPARE(live(), (QList<bool>{false, false, false}));
+        panel.setDedupRunning(false);
+        QCOMPARE(live(), (QList<bool>{true, true, true}));
+    }
+    // Category was the wide column, half the table empty beside extension lists cut short (screen
+    // check, 2027-01-01).
+    void theExtensionListsTakeTheCategoryTablesRoom() {
+        sak::OrganizerPanel panel;
+        panel.resize(1100, 700);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* tabs = panel.findChild<QTabWidget*>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(tabs != nullptr);
+        tabs->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+        const QHeaderView* header = panel.m_category_table->horizontalHeader();
+        QVERIFY2(header->sectionSize(1) > 2 * header->sectionSize(0),
+                 qPrintable(QStringLiteral("Category %1 px, Extensions %2 px")
+                                .arg(header->sectionSize(0))
+                                .arg(header->sectionSize(1))));
+    }
 };
 
 namespace {
@@ -523,17 +568,75 @@ void OrganizerPanelTests::eachPageHasOneLocationRow() {
              panel.m_organizer_location->targets().size());
 }
 
-// The Duplicate Finder empties its folder list when its target changes: folders on one target
-// mean nothing on another (onDedupTargetChanged, as with the target list).
-void OrganizerPanelTests::aNewDuplicateFinderTargetEmptiesTheList() {
+// Folders on this PC name their drive, so a list of them holds whichever drive the row shows. A
+// folder inside a raw disk or an image means nothing outside it: going into one, out of one, or
+// from one to another empties the list. Before, going from C: to D: emptied it, so folders on two
+// drives could not be compared (code read for the website, 2027-01-01).
+void OrganizerPanelTests::onlyARawDiskOrImageEmptiesTheDuplicateFinderList() {
+    const auto raw_target = [](const QString& id) {
+        sak::FileManagementTarget target;
+        target.id = id;
+        target.label = QStringLiteral("Disk 9 - ") + id;
+        target.root_path = QStringLiteral("disk:9:partition:") + id;
+        target.file_system = QStringLiteral("ext4");
+        target.kind = sak::FileManagementTargetKind::Partition;
+        target.local_file_system = false;
+        return target;
+    };
+    QTemporaryDir one;
+    QTemporaryDir two;
+    QVERIFY(one.isValid() && two.isValid());
     sak::OrganizerPanel panel;
-    const QString start = panel.m_dedup_location->location();
+    panel.m_dedup_location->setFastTargets(
+        {sak::FileManagementFileSystemBridge::localTarget(one.path()),
+         sak::FileManagementFileSystemBridge::localTarget(two.path()),
+         raw_target(QStringLiteral("a")),
+         raw_target(QStringLiteral("b"))});
+    const auto listed = [&panel] {
+        return panel.m_dedup_directory_list->count();
+    };
+    panel.m_dedup_location->chooseTarget(0);
     panel.m_dedup_directory_list->addItem(QStringLiteral("C:\\Somewhere"));
-    // Another folder on the same target keeps the list.
-    panel.m_dedup_location->setLocation(start + QStringLiteral("\\"));
-    QCOMPARE(panel.m_dedup_directory_list->count(), 1);
+    panel.m_dedup_location->chooseTarget(1);
+    QVERIFY(panel.currentDedupTarget().local_file_system);
+    QCOMPARE(listed(), 1);
     panel.m_dedup_location->setLocation(QString());
-    QCOMPARE(panel.m_dedup_directory_list->count(), 0);
+    QCOMPARE(listed(), 1);
+
+    panel.m_dedup_location->chooseTarget(2);
+    QVERIFY(!panel.currentDedupTarget().local_file_system);
+    QCOMPARE(listed(), 0);
+    panel.m_dedup_directory_list->addItem(QStringLiteral("/inside-a"));
+    panel.m_dedup_location->chooseTarget(3);
+    QCOMPARE(listed(), 0);
+    panel.m_dedup_directory_list->addItem(QStringLiteral("/inside-b"));
+    panel.m_dedup_location->chooseTarget(0);
+    QCOMPARE(listed(), 0);
+}
+
+// Browse beside the location chose a folder and put it nowhere: the list stayed empty and Find
+// Duplicates stayed gray. It adds the folder, once.
+void OrganizerPanelTests::browseAddsTheFolderToTheDuplicateFinderList() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    sak::OrganizerPanel panel;
+    panel.m_dedup_directory_list->clear();
+    Q_EMIT panel.m_dedup_location->locationBrowsed(folder.path());
+    QCOMPARE(panel.m_dedup_directory_list->count(), 1);
+    QCOMPARE(panel.m_dedup_directory_list->item(0)->text(),
+             QDir::toNativeSeparators(folder.path()));
+    QVERIFY(panel.m_dedup_scan_button->isEnabled());
+
+    QString said;
+    QTimer::singleShot(0, &panel, [&said] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            said = box->text();
+            box->accept();
+        }
+    });
+    Q_EMIT panel.m_dedup_location->locationBrowsed(folder.path());
+    QCOMPARE(panel.m_dedup_directory_list->count(), 1);
+    QCOMPARE(said, QStringLiteral("This directory is already in the scan list."));
 }
 
 QTEST_MAIN(OrganizerPanelTests)

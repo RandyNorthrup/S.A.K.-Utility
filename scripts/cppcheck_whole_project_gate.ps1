@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Whole-project cppcheck regression gate (R5-G10-3), plus a stale-inline-suppression reveal.

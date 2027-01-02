@@ -495,7 +495,7 @@ void TestFlashCoordinator::testStartFlashRefusesAVentoyOnlyImage() {
     QCOMPARE(spy.count(), 1);
     const QString said = spy.first().first().toString();
     QVERIFY2(said.contains(QStringLiteral("Hiren's BootCD PE")) &&
-                 said.contains(QStringLiteral("Add to a Ventoy drive")),
+                 said.contains(QStringLiteral("Select it in Image Flasher with one USB drive")),
              qPrintable(said));
     QCOMPARE(m_coord->state(), sak::FlashState::Failed);
 

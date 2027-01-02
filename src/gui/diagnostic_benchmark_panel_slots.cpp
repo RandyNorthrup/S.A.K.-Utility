@@ -113,6 +113,7 @@ void DiagnosticBenchmarkPanel::onHardwareScanComplete(const HardwareInventory& i
     Q_ASSERT(m_hw_cpu_label);
     Q_ASSERT(m_hw_memory_label);
     setOperationRunning(false);
+    m_hw_copy_button->setEnabled(true);
 
     m_hw_cpu_label->setText(QString("%1 (%2C/%3T) @ %4 MHz")
                                 .arg(inventory.cpu.name)
@@ -745,6 +746,7 @@ void DiagnosticBenchmarkPanel::onRunFullSuiteClicked() {
     // Reset step labels and per-step skip flags
     for (int i = 0; i < kSuiteStepCount; ++i) {
         m_suite_step_skipped[i] = false;
+        m_suite_step_refused[i] = false;
         showSuiteStep(i,
                       kSuitePendingMark,
                       m_suite_step_names[i],
@@ -777,8 +779,10 @@ void DiagnosticBenchmarkPanel::onSkipStepClicked() {
     m_controller->skipCurrentStep();
 }
 
-void DiagnosticBenchmarkPanel::onSuiteStateChanged(DiagnosticController::SuiteState state) {
-    // Map state to step index
+namespace {
+
+/// The row of the suite's step list that @p state is, or -1 for a state with no row.
+int suiteStepOf(DiagnosticController::SuiteState state) {
     static constexpr std::array<int, 9> kStateToStep = {
         -1,  // Idle
         0,   // HardwareScan
@@ -790,12 +794,43 @@ void DiagnosticBenchmarkPanel::onSuiteStateChanged(DiagnosticController::SuiteSt
         6,   // ReportGeneration
         -1,  // Complete
     };
-
     const int state_idx = static_cast<int>(state);
     if (state_idx < 0 || std::cmp_greater_equal(state_idx, std::size(kStateToStep))) {
-        return;  // Invalid state -- ignore
+        return -1;  // Invalid state -- ignore
     }
-    const int step = kStateToStep[state_idx];
+    return kStateToStep[state_idx];
+}
+
+}  // namespace
+
+void DiagnosticBenchmarkPanel::onSuiteStepRefused(DiagnosticController::SuiteState state) {
+    if (const int step = suiteStepOf(state); step >= 0) {
+        m_suite_step_refused[step] = true;
+    }
+}
+
+void DiagnosticBenchmarkPanel::showPassedSuiteStep(int step) {
+    Q_ASSERT(step >= 0 && step < kSuiteStepCount);
+    if (m_suite_step_skipped[step] || m_suite_step_refused[step]) {
+        // Neither may read as a completed step.
+        showSuiteStep(step,
+                      kSuiteSkippedMark,
+                      m_suite_step_names[step] + (m_suite_step_refused[step]
+                                                      ? QStringLiteral(" (not started)")
+                                                      : QStringLiteral(" (skipped)")),
+                      sak::ui::fontWeightAndColorStyle(sak::ui::kFontWeightSemibold,
+                                                       sak::ui::kStatusColorWarning));
+        return;
+    }
+    showSuiteStep(step,
+                  kSuiteDoneMark,
+                  m_suite_step_names[step],
+                  sak::ui::fontWeightAndColorStyle(sak::ui::kFontWeightSemibold,
+                                                   sak::ui::kStatusColorSuccess));
+}
+
+void DiagnosticBenchmarkPanel::onSuiteStateChanged(DiagnosticController::SuiteState state) {
+    const int step = suiteStepOf(state);
     if (step >= 0) {
         m_current_suite_step = step;
     }
@@ -803,21 +838,7 @@ void DiagnosticBenchmarkPanel::onSuiteStateChanged(DiagnosticController::SuiteSt
     // Mark completed steps with a checkmark, skipped steps distinctly, current with arrow
     for (int i = 0; i < kSuiteStepCount; ++i) {
         if (step >= 0 && i < step) {
-            if (m_suite_step_skipped[i]) {
-                // Skipped -- must not read as a completed/passed step.
-                showSuiteStep(i,
-                              kSuiteSkippedMark,
-                              m_suite_step_names[i] + QStringLiteral(" (skipped)"),
-                              sak::ui::fontWeightAndColorStyle(sak::ui::kFontWeightSemibold,
-                                                               sak::ui::kStatusColorWarning));
-            } else {
-                // Completed -- reconstruct label from stored step name
-                showSuiteStep(i,
-                              kSuiteDoneMark,
-                              m_suite_step_names[i],
-                              sak::ui::fontWeightAndColorStyle(sak::ui::kFontWeightSemibold,
-                                                               sak::ui::kStatusColorSuccess));
-            }
+            showPassedSuiteStep(i);
         } else if (i == step) {
             // Current \u2014 the running mark (one outlined chevron, U+203A)
             showSuiteStep(i,
@@ -858,19 +879,7 @@ void DiagnosticBenchmarkPanel::onSuiteComplete() {
     // Mark steps done, but keep any skipped step reported as skipped rather than
     // overwriting it with a completed checkmark.
     for (int i = 0; i < kSuiteStepCount; ++i) {
-        if (m_suite_step_skipped[i]) {
-            showSuiteStep(i,
-                          kSuiteSkippedMark,
-                          m_suite_step_names[i] + QStringLiteral(" (skipped)"),
-                          sak::ui::fontWeightAndColorStyle(sak::ui::kFontWeightSemibold,
-                                                           sak::ui::kStatusColorWarning));
-        } else {
-            showSuiteStep(i,
-                          kSuiteDoneMark,
-                          m_suite_step_names[i],
-                          sak::ui::fontWeightAndColorStyle(sak::ui::kFontWeightSemibold,
-                                                           sak::ui::kStatusColorSuccess));
-        }
+        showPassedSuiteStep(i);
     }
 
     logMessage("Full diagnostic suite complete");

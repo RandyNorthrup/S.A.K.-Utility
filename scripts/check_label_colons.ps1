@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Lists every form label that still ends with a colon, and fails on one that is not in the

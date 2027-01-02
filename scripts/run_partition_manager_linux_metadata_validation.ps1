@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Validates S.A.K. XFS/Btrfs raw metadata detection against Linux-created images.

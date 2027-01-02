@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Turns text files into a C++ source of char arrays, so a script can stay a real file that a parser and
 # the syntax gate read, and still reach the program with nothing beside it on disk that an unelevated
 # process could change before an elevated PowerShell ran it.

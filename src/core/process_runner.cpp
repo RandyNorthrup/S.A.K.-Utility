@@ -418,8 +418,8 @@ bool isWindowsPowerShell(const QString& program) {
 
 /// The working directory the child is given (W-D9): the one a run asked for, which must be an
 /// absolute path to a directory or the run is refused before anything starts; otherwise
-/// app_paths::childWorkingDirectory(), never this process's own of the moment (data\webwd while
-/// the web host makes a page's QtWebEngine objects, W-D7).
+/// app_paths::childWorkingDirectory(), never this process's own of the moment (the run folder's
+/// webwd while the web host makes a page's QtWebEngine objects, W-D7).
 std::expected<QString, QString> childDirectoryFor(const QString& requested) {
     if (requested.isEmpty()) {
         return app_paths::childWorkingDirectory();

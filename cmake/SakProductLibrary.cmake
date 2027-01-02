@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # First-party product code is compiled ONCE into the static libraries declared in the root
 # CMakeLists.txt, and the application, the helper executables and every test link those
 # libraries instead of recompiling the same sources per target.

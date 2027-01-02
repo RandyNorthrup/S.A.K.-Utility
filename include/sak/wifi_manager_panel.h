@@ -288,6 +288,9 @@ private:
     /** Set the header's tri-state box from the row totals (no rows / none / some / all checked) */
     /** Enable and label the Save and Add-to-Windows buttons from the row totals */
     void updateSaveAndInstallButtons(int total, int checked);
+    /// Add to Table and the buttons that share or export a network, live only when a network is
+    /// typed in the form or checked in the table.
+    void updateShareButtons(int checked);
     /**
      * Read the machine's known WiFi networks through the shared headless scanner.
      * @return the configs, and whether the scan was COMPLETE -- an empty list with a false flag

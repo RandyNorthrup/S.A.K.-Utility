@@ -52,6 +52,12 @@ Q_SIGNALS:
 protected:
     void showEvent(QShowEvent* event) override;
 
+private:
+    /// The status line while the vendors are asked for their current releases.
+    [[nodiscard]] static QString lookingUpText();
+    /// The status line with nothing selected yet.
+    [[nodiscard]] static QString selectAnImageText();
+
 private Q_SLOTS:
     // UI action handlers
     void onCategoryChanged(int index);

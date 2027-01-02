@@ -10,6 +10,7 @@
         <file>icons/tux_logo.svg</file>
         <file>icons/tux_logo-dark.svg</file>
         <file>icons/backup.svg</file>
+        <file>icons/backup-dark.svg</file>
         <file>icons/restore.svg</file>
         <file>icons/features.svg</file>
         <file>icons/bugs.svg</file>
@@ -29,6 +30,8 @@
         <file>icons/panel_network-dark.svg</file>
         <file>icons/panel_organizer.svg</file>
         <file>icons/panel_organizer-dark.svg</file>
+        <file>icons/panel_file_explorer.svg</file>
+        <file>icons/panel_file_explorer-dark.svg</file>
         <file>icons/panel_search.svg</file>
         <file>icons/panel_search-dark.svg</file>
         <file>icons/panel_uninstall.svg</file>
@@ -84,6 +87,10 @@
         <file>icons/icons8-selector-chevron-down-dark.svg</file>
         <file>icons/icons8-selector-chevron-up.svg</file>
         <file>icons/icons8-selector-chevron-up-dark.svg</file>
+        <file>icons/icons8-selector-chevron-down-disabled.svg</file>
+        <file>icons/icons8-selector-chevron-down-disabled-dark.svg</file>
+        <file>icons/icons8-selector-chevron-up-disabled.svg</file>
+        <file>icons/icons8-selector-chevron-up-disabled-dark.svg</file>
         <file>icons/icons8-selector-chevron-up-on-tone.svg</file>
         <file>icons/icons8-selector-chevron-down-on-tone.svg</file>
         <file>icons/icons8-selector-chevron-left.svg</file>
@@ -167,5 +174,6 @@
         <file>icons/fluent/copy.svg</file>
         <file>icons/fluent/paste.svg</file>
         <file>icons/fluent/cut.svg</file>
+        <file>icons/fluent/settings.svg</file>
     </qresource>
 </RCC>

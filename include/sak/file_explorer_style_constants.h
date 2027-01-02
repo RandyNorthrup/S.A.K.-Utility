@@ -198,7 +198,9 @@ inline QString addressInputStyles() {
 /// the tab's end and the text 4 px before it, so the button's own end margin
 /// (kExplorerTabCloseMarginEndPx) is what sets the X's distance from the tab's edge. The X is the
 /// palette-tinted close icon (FileExplorerIconRegistry), not a fixed-color image: the mid-gray
-/// close.svg the style sheet drew was 2.2:1 on a dark tab.
+/// close.svg the style sheet drew was 2.2:1 on a dark tab. The button label layout draws such an
+/// icon in the button's text color, so the button has the tab's: with none of its own it was the
+/// theme's white, lost on a light tab.
 inline QString tabStyles() {
     return QStringLiteral(
                "QTabBar#fileExplorerTabBar { background: transparent; }"
@@ -211,6 +213,7 @@ inline QString tabStyles() {
                "color: palette(window-text); }"
                "QTabBar#fileExplorerTabBar::tab:hover:!selected { background: %2; }"
                "QToolButton#fileExplorerTabCloseButton { background: transparent; border: none; "
+               "color: palette(window-text); "
                "border-radius: 4px; padding: 0px; margin: 0px %7px 0px 0px; }"
                "QToolButton#fileExplorerTabCloseButton:hover { background: %2; }"
                "QToolButton#fileExplorerTabCloseButton:pressed { background: %8; }")
@@ -345,6 +348,19 @@ inline QString omnibarSuggestionPopupStyleSheet() {
         "border: 1px solid palette(mid); } "
         "QListWidget#fileExplorerOmnibarSuggestions { border: none; padding: 0px; "
         "background: palette(base); }");
+}
+
+/// The status center's flyout: an opaque surface with one line around it; its card list shows it.
+/// Each card, and the speed graph in it, has the same line: Qt's own is near-black on Windows 10.
+inline QString statusCenterFlyoutStyleSheet() {
+    return QStringLiteral(
+        "QFrame#fileExplorerStatusCenterFlyout { background: palette(base); "
+        "border: 1px solid palette(mid); } "
+        "QFrame#fileExplorerStatusCard, QFrame#fileExplorerStatusCardGraphFrame { "
+        "border: 1px solid palette(mid); } "
+        "QScrollArea#fileExplorerStatusCardScroll, "
+        "QScrollArea#fileExplorerStatusCardScroll > QWidget > QWidget { "
+        "background: transparent; }");
 }
 
 /// The accent-bordered frame drawn around the active pane in dual-pane mode.

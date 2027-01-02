@@ -617,6 +617,9 @@ private Q_SLOTS:
         QCOMPARE(Registry::groupName(sak::FileExplorerCommandGroup::Navigation),
                  QStringLiteral("Navigation"));
         QCOMPARE(Registry::groupName(sak::FileExplorerCommandGroup::File), QStringLiteral("File"));
+        // The command palette lists it with no "New" above it, where a bare "File" says nothing.
+        QCOMPARE(Registry::command(sak::FileExplorerCommandId::CreateEmptyFile).text,
+                 QStringLiteral("New File"));
         QCOMPARE(Registry::groupName(sak::FileExplorerCommandGroup::View), QStringLiteral("View"));
         QCOMPARE(Registry::groupName(sak::FileExplorerCommandGroup::Pane), QStringLiteral("Pane"));
         QCOMPARE(Registry::groupName(sak::FileExplorerCommandGroup::Target),

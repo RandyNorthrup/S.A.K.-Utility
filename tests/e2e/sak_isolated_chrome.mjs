@@ -166,14 +166,14 @@ export async function openTarget(port, url, { background = true, newWindow = fal
       socket.onopen = resolve;
       socket.onerror = () => reject(new Error("the browser's DevTools socket failed"));
     });
-    const targetId = await browserCall(socket, 1, "Target.createTarget", {
+    const { targetId } = await browserCall(socket, 1, "Target.createTarget", {
       url,
       background,
       newWindow,
     });
     return {
-      id: targetId.targetId,
-      webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${targetId.targetId}`,
+      id: targetId,
+      webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/${encodeURIComponent(targetId)}`,
     };
   } finally {
     socket.close();

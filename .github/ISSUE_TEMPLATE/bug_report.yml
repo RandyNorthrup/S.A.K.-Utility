@@ -8,6 +8,9 @@ body:
       value: |
         Thanks for reporting a bug! Please fill out the form below so we can investigate.
 
+        **Is it a security problem?** Please do not report it here. Use the
+        [private form](https://github.com/RandyNorthrup/S.A.K.-Utility/security/advisories/new) instead.
+
   - type: textarea
     id: description
     attributes:
@@ -52,7 +55,7 @@ body:
     attributes:
       label: S.A.K. Utility Version
       description: The version of S.A.K. Utility you're using (shown in About tab).
-      placeholder: "e.g. 0.8.8"
+      placeholder: "e.g. 0.10.0"
     validations:
       required: true
 

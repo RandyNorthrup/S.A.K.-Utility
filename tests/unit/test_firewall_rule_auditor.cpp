@@ -35,6 +35,7 @@ private Q_SLOTS:
     void rulesConflict_scopeSelectorsNarrowTheMatch();
     void rulesConflict_profileAndProtocolArms();
     void localPortsCoverPort_emptyAndWildcardCoverAllPorts();
+    void conflictPorts_readAsWords();
 };
 
 namespace {
@@ -673,6 +674,22 @@ void TestFirewallRuleAuditor::portsOverlap_unknownExpressionOverlapsConservative
     // ... while an under-cap expression is still expanded and proven disjoint, so the
     // cap is a real boundary and not a blanket "long expressions overlap".
     QVERIFY(!FirewallRuleAuditor::portsOverlap(under_cap, QStringLiteral("1000")));
+}
+
+// A conflict read "on ports /*" or "on ports */80": an empty or "*" field means every port, and the
+// same ports are said once (screen check, 2027-01-01).
+void TestFirewallRuleAuditor::conflictPorts_readAsWords() {
+    const QString any;
+    const QString star = QStringLiteral("*");
+    const QString web = QStringLiteral("80");
+    const QString range = QStringLiteral("80-90");
+    QCOMPARE(FirewallRuleAuditor::conflictPortsText(any, star), QStringLiteral("every port"));
+    QCOMPARE(FirewallRuleAuditor::conflictPortsText(any, any), QStringLiteral("every port"));
+    QCOMPARE(FirewallRuleAuditor::conflictPortsText(any, web), QStringLiteral("local ports 80"));
+    QCOMPARE(FirewallRuleAuditor::conflictPortsText(web, star), QStringLiteral("local ports 80"));
+    QCOMPARE(FirewallRuleAuditor::conflictPortsText(web, web), QStringLiteral("local ports 80"));
+    QCOMPARE(FirewallRuleAuditor::conflictPortsText(web, range),
+             QStringLiteral("local ports 80 and 80-90"));
 }
 
 void TestFirewallRuleAuditor::rulesConflict_requiresAllSelectorsToOverlap() {

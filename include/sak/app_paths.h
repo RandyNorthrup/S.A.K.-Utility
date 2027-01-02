@@ -78,18 +78,18 @@ void leaveDataFolderAsWorkingDirectory();
 void captureChildWorkingDirectory();
 /// The working directory every program S.A.K. starts is given explicitly (W-D9): the one
 /// captureChildWorkingDirectory recorded, or the Windows system folder before that. Never
-/// S.A.K.'s own working directory of the moment, which is data\webwd while a page's QtWebEngine
-/// objects are made (W-D7).
+/// S.A.K.'s own working directory of the moment, which is the run folder's webwd while a page's
+/// QtWebEngine objects are made (W-D7).
 [[nodiscard]] QString childWorkingDirectory();
-/// The folder data\<name>, EMPTY and made by this run: one already there is removed first, and
-/// refused when it holds anything or is a link. The one exception (W-D9 (B)): while another
-/// program holds it open (one an earlier run started, with it as its working directory) it is
-/// reused when it is empty, not a link, and has exactly the DACL below; otherwise refused. It gets
-/// the run folder's protected DACL (SYSTEM and Administrators, plus the person running it when not
-/// elevated) followed by @p extra_aces (SDDL allow entries; the caller's to keep read-only). Held
-/// for the rest of the run; a later call returns the same path.
-[[nodiscard]] std::expected<QString, QString> establishEmptyDataFolder(
-    const QString& name, const QStringList& extra_aces);
+/// The folder @p name in this run's temporary folder (established on demand), made by the first
+/// call and refused when that name is already taken there, by a link too. It gets the run folder's
+/// protected DACL (SYSTEM and Administrators, plus the person running it when not elevated)
+/// followed by @p extra_aces (SDDL allow entries; the caller's to keep read-only). Held for the
+/// rest of the run and removed with the run folder; a later call returns the same path. Nothing of
+/// it outlives the run, so a run as administrator, by another account or on another PC never
+/// leaves a folder behind that this one cannot open.
+[[nodiscard]] std::expected<QString, QString> establishRunSubfolder(const QString& name,
+                                                                    const QStringList& extra_aces);
 /// Pure: the run folders in @p entries ("run-<pid>-<hex>", and 0.9.2's "session-<pid>") whose
 /// process is gone (never @p own_pid).
 [[nodiscard]] QStringList staleSessionTempDirectories(const QStringList& entries,

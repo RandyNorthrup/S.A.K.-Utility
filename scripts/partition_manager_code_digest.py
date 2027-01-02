@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """The digest Partition Manager certification evidence is bound to.
 
 The freeze rule is one sentence: docs and the site may change after a freeze, and code may not. So
@@ -30,6 +33,7 @@ EXCLUDED_PREFIXES = (
 )
 EXCLUDED_NAMES = frozenset(
     {
+        ".bestpractices.json",
         ".gitattributes",
         ".gitignore",
         ".gitleaks.toml",

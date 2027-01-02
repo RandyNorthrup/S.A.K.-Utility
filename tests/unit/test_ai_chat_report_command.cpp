@@ -16,6 +16,7 @@
 #include "sak/ai_chat/ai_chat_report_bar.h"
 #include "sak/ai_chat/ai_webview_protocol.h"
 #include "sak/panel_chrome.h"
+#include "sak/style_constants.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -388,6 +389,7 @@ void TestAiChatReportCommand::actions_areFooterActions_andFailuresAreTheViewsSta
         QVERIFY(chrome->footerActions()->isAncestorOf(button));
         QCOMPARE(button->property(sak::kFooterRoleProperty).toInt(),
                  static_cast<int>(sak::FooterRole::Action));
+        QCOMPARE(button->styleSheet(), sak::ui::kSecondaryButtonStyle);
         QVERIFY(button->isHidden());
     }
 

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Refuses a button or menu action that opens a dialog inside its own press.
 
 Qt's accessibility press on a button or menu item runs what it does inside the UI Automation call.
@@ -30,8 +33,12 @@ CONNECT = re.compile(
     r"\bconnect\(\s*(?P<sender>[^,]+?),\s*&\s*(?P<type>QPushButton|QToolButton|QAbstractButton|"
     r"QCommandLinkButton|QAction)::(?P<signal>clicked|triggered)\b"
 )
+# What stands before the name is one run: it starts at the line's first character and ends at a
+# blank, '*' or '&'. Written as repeated words and separators, '*' and '&' fit both, and a line of
+# '&&&&' took time exponential in its length.
 FUNCTION = re.compile(
-    r"^(?:[\w:<>\*&,]+[ \t\*&]+)*(?:\w+::)*(?P<name>\w+)\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{",
+    r"^(?:[\w:<>*&,][\w:<>*&, \t]*[ \t*&])?(?:\w+::)*(?P<name>\w+)"
+    r"\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{",
     re.M,
 )
 SLOT = re.compile(r"&\s*(?:\w+::)*(?P<name>\w+)\s*(?:,\s*Qt::\w+\s*)?\)$")

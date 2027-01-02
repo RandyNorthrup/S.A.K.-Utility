@@ -727,6 +727,8 @@ private Q_SLOTS:
     void handshake_mountsTheChatWithinItsDeadline();
     void scriptedTurn_reachesTheSessionAndRenders();
     void edge_isThePanelBackground_inBothThemes();
+    void focusedComposer_hasOneRingInTheAccentColor();
+    void scrollBars_areTheAppsOwnPill();
     void composer_overlapsNothing_at150();
     void accessibility_everyControlHasAName();
     void brand_markIsTheAppIcon_atItsDrawnSize();
@@ -828,6 +830,58 @@ void AiChatPagesTest::edge_isThePanelBackground_inBothThemes() {
     setTheme(ui::AppThemeMode::Light);
     QTRY_VERIFY_WITH_TIMEOUT(
         edgesAre(view, QColor(web_host::windowColor(web_host::ThemeMode::Light))), kPaintTimeoutMs);
+}
+
+// The page's own focus ring was black and stood 2 px outside the composer's border, a second frame
+// around it (screen check, 2027-01-01). S.A.K.'s rules for the page put one ring on the border, in
+// the accent color, in both themes.
+void AiChatPagesTest::focusedComposer_hasOneRingInTheAccentColor() {
+    const QString ring = QStringLiteral(R"JS((function () {
+      const box = document.querySelector('.composer');
+      if (!box || !box.matches(':focus-within')) { return ''; }
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--ms-focus)';
+      box.appendChild(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      const style = getComputedStyle(box);
+      return [style.outlineOffset, style.outlineStyle, style.outlineColor === accent,
+              accent].join(' | ');
+    })())JS");
+    for (const ui::AppThemeMode mode : {ui::AppThemeMode::Light, ui::AppThemeMode::Dark}) {
+        setTheme(mode);
+        ChatHost host = makeChat();
+        waitReady(host);
+        focusComposer(host);
+        QString seen;
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !(seen = runInPage(engineView(host)->page(), ring).toString()).isEmpty(),
+            kPaintTimeoutMs);
+        qInfo().noquote() << "composer ring:" << seen;
+        QVERIFY2(seen.startsWith(QStringLiteral("-1px | solid | true | ")), qPrintable(seen));
+    }
+    setTheme(ui::AppThemeMode::Light);
+}
+
+// The command list's bar was Chromium's thick gray one with a filled triangle at either end (screen
+// check, 2027-01-01). A box that always scrolls gives the bar's thickness away.
+void AiChatPagesTest::scrollBars_areTheAppsOwnPill() {
+    ChatHost host = makeChat();
+    waitReady(host);
+    const QString probe = QStringLiteral(R"JS((function () {
+      const box = document.createElement('div');
+      box.style.cssText = 'width: 100px; height: 100px; overflow: scroll';
+      document.body.appendChild(box);
+      const thumb = getComputedStyle(box, '::-webkit-scrollbar-thumb').backgroundColor;
+      const seen = [box.offsetWidth - box.clientWidth, box.offsetHeight - box.clientHeight,
+                    thumb !== 'rgba(0, 0, 0, 0)'].join(' | ');
+      box.remove();
+      return seen;
+    })())JS");
+    const QString expected = QStringLiteral("%1 | %1 | true").arg(ui::kUiScrollBarThickness);
+    QTRY_COMPARE_WITH_TIMEOUT(runInPage(engineView(host)->page(), probe).toString(),
+                              expected,
+                              kPaintTimeoutMs);
 }
 
 void AiChatPagesTest::composer_overlapsNothing_at150() {
@@ -1814,6 +1868,13 @@ void AiChatPagesTest::historyPalette_offersNoArchiveAndNoSave_whileHistoryShows(
             .toString();
     QVERIFY2(!keys.contains(QStringLiteral("Delete")), qPrintable(keys));
     QVERIFY2(!historyHeaderOffersSave(host), "the history header offers Save");
+    // "Show Archived" filters by something S.A.K. never does (screen check, 2027-01-01).
+    QVERIFY2(!runInPage(engineView(host)->page(),
+                        QStringLiteral("[...document.querySelectorAll('.palette.history "
+                                       ".palette-header input[type=checkbox]')].some(b => "
+                                       "b.getClientRects().length > 0)"))
+                  .toBool(),
+             "the history header shows a Show Archived check box");
     // Delete in the palette's search, on the active row: no archive is asked for.
     QWidget* target = engineView(host)->focusProxy();
     QVERIFY(target != nullptr);

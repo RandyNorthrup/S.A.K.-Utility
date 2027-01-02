@@ -334,17 +334,16 @@ void NetworkDiagnosticController::connectWorkerSignals() {
 void NetworkDiagnosticController::connectAdapterInspectorSignals() {
     // The constructor make_unique's every worker before it calls connectWorkerSignals().
     Q_ASSERT(m_adapter_inspector);
-    connect(
-        m_adapter_inspector.get(),
-        &NetworkAdapterInspector::scanComplete,
-        this,
-        [this](QVector<NetworkAdapterInfo> adapters) {
-            m_cachedAdapters = adapters;
-            Q_EMIT adaptersScanComplete(adapters);
-            Q_EMIT logOutput(
-                QStringLiteral("Adapter scan complete: %1 adapters found").arg(adapters.size()));
-            removeOperation(State::ScanningAdapters);
-        });
+    connect(m_adapter_inspector.get(),
+            &NetworkAdapterInspector::scanComplete,
+            this,
+            [this](QVector<NetworkAdapterInfo> adapters) {
+                m_cachedAdapters = adapters;
+                Q_EMIT adaptersScanComplete(adapters);
+                Q_EMIT logOutput(QStringLiteral("Adapter scan complete: %1 found")
+                                     .arg(countOf(adapters.size(), tr("adapter"), tr("adapters"))));
+                removeOperation(State::ScanningAdapters);
+            });
     connect(m_adapter_inspector.get(),
             &NetworkAdapterInspector::errorOccurred,
             this,
@@ -381,9 +380,9 @@ void NetworkDiagnosticController::connectConnectivityTesterSignals() {
             [this](TracerouteResult result) {
                 m_cachedTraceroute = result;
                 Q_EMIT tracerouteComplete(result);
-                Q_EMIT logOutput(QStringLiteral("Traceroute to %1 complete: %2 hops")
-                                     .arg(result.target)
-                                     .arg(result.hops.size()));
+                Q_EMIT logOutput(
+                    QStringLiteral("Traceroute to %1 complete: %2")
+                        .arg(result.target, countOf(result.hops.size(), tr("hop"), tr("hops"))));
                 removeOperation(State::RunningTraceroute);
             });
 
@@ -429,10 +428,9 @@ void NetworkDiagnosticController::connectDnsToolSignals() {
             [this](DnsServerComparison comparison) {
                 Q_EMIT dnsComparisonComplete(comparison);
                 Q_EMIT logOutput(
-                    QStringLiteral("DNS comparison complete: %1 servers, "
-                                   "agreement: %2")
-                        .arg(comparison.results.size())
-                        .arg(comparison.allAgree ? QStringLiteral("YES") : QStringLiteral("NO")));
+                    QStringLiteral("DNS comparison complete: %1, agreement: %2")
+                        .arg(countOf(comparison.results.size(), tr("server"), tr("servers")),
+                             comparison.allAgree ? QStringLiteral("YES") : QStringLiteral("NO")));
                 removeOperation(State::RunningDnsQuery);
             });
     connect(m_dns_tool.get(),
@@ -472,8 +470,8 @@ void NetworkDiagnosticController::connectPortScannerSignals() {
                         ++openCount;
                     }
                 }
-                Q_EMIT logOutput(QStringLiteral("Port scan complete: %1 ports scanned, %2 open")
-                                     .arg(results.size())
+                Q_EMIT logOutput(QStringLiteral("Port scan complete: %1 scanned, %2 open")
+                                     .arg(countOf(results.size(), tr("port"), tr("ports")))
                                      .arg(openCount));
                 removeOperation(State::ScanningPorts);
             });
@@ -597,8 +595,8 @@ void NetworkDiagnosticController::connectWifiAnalyzerSignals() {
                 auto channels = WiFiAnalyzer::calculateChannelUtilization(networks);
                 Q_EMIT wifiChannelUtilization(channels);
 
-                Q_EMIT logOutput(
-                    QStringLiteral("Wi-Fi scan complete: %1 networks found").arg(networks.size()));
+                Q_EMIT logOutput(QStringLiteral("Wi-Fi scan complete: %1 found")
+                                     .arg(countOf(networks.size(), tr("network"), tr("networks"))));
                 removeOperation(State::ScanningWiFi);
             });
     connect(m_wifi_analyzer.get(),
@@ -634,10 +632,11 @@ void NetworkDiagnosticController::connectFirewallAuditorSignals() {
                 m_cachedFirewallConflicts = conflicts;
                 m_cachedFirewallGaps = gaps;
                 Q_EMIT firewallAuditComplete(rules, conflicts, gaps);
-                Q_EMIT logOutput(QStringLiteral("Firewall audit: %1 rules, %2 conflicts, %3 gaps")
-                                     .arg(rules.size())
-                                     .arg(conflicts.size())
-                                     .arg(gaps.size()));
+                Q_EMIT logOutput(
+                    QStringLiteral("Firewall audit: %1, %2, %3")
+                        .arg(countOf(rules.size(), tr("rule"), tr("rules")),
+                             countOf(conflicts.size(), tr("conflict"), tr("conflicts")),
+                             countOf(gaps.size(), tr("gap"), tr("gaps"))));
                 removeOperation(State::AuditingFirewall);
             });
     connect(m_firewall_auditor.get(),
@@ -655,8 +654,8 @@ void NetworkDiagnosticController::connectShareBrowserSignals() {
             [this](QVector<NetworkShareInfo> shares) {
                 m_cachedShares = shares;
                 Q_EMIT sharesDiscovered(shares);
-                Q_EMIT logOutput(
-                    QStringLiteral("Share discovery: %1 shares found").arg(shares.size()));
+                Q_EMIT logOutput(QStringLiteral("Share discovery: %1 found")
+                                     .arg(countOf(shares.size(), tr("share"), tr("shares"))));
                 removeOperation(State::BrowsingShares);
             });
     // A discovery that did NOT complete must not populate the share cache: m_cachedShares feeds

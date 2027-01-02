@@ -120,11 +120,43 @@ private Q_SLOTS:
     void teardownLeavesARunningOfflineInstallToCustody();
     void uninstallSelectedFollowsTheSelectionAndAnyRunningOperation();
     void noElevationBannerAboveTheTabs();
+    void aPublisherIsNamedByTheWholePackageId_data();
+    void aPublisherIsNamedByTheWholePackageId();
 };
 
 void AppInstallationPanelTests::cleanup() {
     qApp->setProperty("sakStartupSmokeTest", QVariant());
     qApp->setProperty("sakAccessibilityAudit", QVariant());
+}
+
+// A publisher was guessed from an id's first letters, so KeePassXC was by KeePass's author and
+// TeamSpeak by Microsoft (screen check, 2027-01-01). It is named for the package itself and for
+// Chocolatey's own variants of it; for any other it is left empty.
+void AppInstallationPanelTests::aPublisherIsNamedByTheWholePackageId_data() {
+    QTest::addColumn<QString>("package_id");
+    QTest::addColumn<QString>("publisher");
+    const auto row = [](const char* id, const char* publisher) {
+        QTest::newRow(id) << QString::fromLatin1(id) << QString::fromLatin1(publisher);
+    };
+    row("keepass", "Dominik Reichl");
+    row("keepassxc", "KeePassXC Team");
+    row("teamspeak", "TeamSpeak Systems");
+    row("GoogleChrome", "Google");
+    row("vlc.install", "VideoLAN");
+    row("7zip.portable", "Igor Pavlov");
+    row("python313", "Python Software Foundation");
+    row("sublimetext4", "Sublime HQ");
+    row("git-cola", "");
+    row("vlc-nightly", "");
+    row("steamcmd", "");
+    row("313", "");
+    row("", "");
+}
+
+void AppInstallationPanelTests::aPublisherIsNamedByTheWholePackageId() {
+    QFETCH(QString, package_id);
+    QFETCH(QString, publisher);
+    QCOMPARE(sak::AppInstallationPanel::lookupPublisher(package_id), publisher);
 }
 
 void AppInstallationPanelTests::startupWorkRunsInEveryMode_data() {

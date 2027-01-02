@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 param(
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^[1-9][0-9]{0,3}$')]

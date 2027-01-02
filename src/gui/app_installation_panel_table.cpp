@@ -8,13 +8,12 @@
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
 
-#include <QApplication>
 #include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMessageBox>
-#include <QStyle>
+#include <QRegularExpression>
 
 #include <algorithm>
 
@@ -57,122 +56,108 @@ enum ResultColumn {
     RColCount
 };
 
-// Well-known publisher map: package-id prefix -> publisher name
-QHash<QString, QString> AppInstallationPanel::s_publisherMap = {
+// The publisher of each well-known package, from its page on community.chocolatey.org (read
+// 2027-01-01); where the page lists people or a link, the project or company they stand for.
+// Chocolatey's search itself answers with an id and a version only.
+const QHash<QString, QString> AppInstallationPanel::s_publisherMap = {
     {"googlechrome", "Google"},
-    {"google-chrome", "Google"},
-    {"google-", "Google"},
     {"firefox", "Mozilla"},
+    {"firefoxesr", "Mozilla"},
     {"thunderbird", "Mozilla"},
     {"vlc", "VideoLAN"},
     {"vscode", "Microsoft"},
-    {"visualstudio", "Microsoft"},
-    {"microsoft-", "Microsoft"},
+    {"vscode-insiders", "Microsoft"},
+    {"microsoft-edge", "Microsoft"},
+    {"microsoft-teams", "Microsoft"},
+    {"microsoft-teams-new-bootstrapper", "Microsoft"},
     {"dotnet", "Microsoft"},
+    {"dotnetfx", "Microsoft"},
+    {"dotnetcore", "Microsoft"},
+    {"dotnet-sdk", "Microsoft"},
+    {"dotnet-runtime", "Microsoft"},
     {"powershell", "Microsoft"},
-    {"notepadplusplus", "Don Ho"},
-    {"7zip", "Igor Pavlov"},
-    {"gimp", "GIMP Team"},
-    {"git", "Git SCM"},
-    {"python", "Python Software Foundation"},
-    {"nodejs", "OpenJS Foundation"},
-    {"java", "Oracle"},
-    {"openjdk", "Eclipse Adoptium"},
-    {"steam", "Valve"},
-    {"discord", "Discord Inc."},
-    {"slack", "Salesforce"},
-    {"zoom", "Zoom Video Communications"},
-    {"obs", "OBS Project"},
-    {"putty", "Simon Tatham"},
-    {"winscp", "Martin Prikryl"},
-    {"filezilla", "FileZilla Project"},
-    {"libreoffice", "The Document Foundation"},
-    {"audacity", "Audacity Team"},
-    {"inkscape", "Inkscape Project"},
-    {"blender", "Blender Foundation"},
-    {"cmake", "Kitware"},
-    {"curl", "Daniel Stenberg"},
-    {"wget", "GNU Project"},
-    {"winrar", "RARLAB"},
-    {"adobe", "Adobe"},
-    {"spotify", "Spotify AB"},
-    {"dropbox", "Dropbox Inc."},
-    {"postman", "Postman Inc."},
-    {"docker", "Docker Inc."},
-    {"virtualbox", "Oracle"},
-    {"vim", "Bram Moolenaar"},
-    {"neovim", "Neovim Team"},
-    {"atom", "GitHub"},
-    {"sublimetext", "Sublime HQ"},
-    {"brave", "Brave Software"},
-    {"opera", "Opera Software"},
-    {"vivaldi", "Vivaldi Technologies"},
-    {"edge", "Microsoft"},
-    {"teams", "Microsoft"},
+    {"powershell-core", "Microsoft"},
+    {"microsoft-windows-terminal", "Microsoft"},
+    {"visualstudio2022community", "Microsoft"},
+    {"zoomit", "Microsoft"},
     {"skype", "Microsoft"},
     {"onedrive", "Microsoft"},
     {"sysinternals", "Microsoft"},
+    {"notepadplusplus", "Don Ho"},
+    {"7zip", "Igor Pavlov"},
+    {"gimp", "GIMP Team"},
+    {"git", "Git Development Community"},
+    {"git-lfs", "GitHub"},
+    {"github-desktop", "GitHub"},
+    {"python", "Python Software Foundation"},
+    {"nodejs", "OpenJS Foundation"},
+    {"nodejs-lts", "OpenJS Foundation"},
+    {"javaruntime", "Oracle"},
+    {"jre8", "Oracle"},
+    {"openjdk", "Oracle"},
+    {"virtualbox", "Oracle"},
+    {"steam", "Valve"},
+    {"discord", "Discord Inc."},
+    {"slack", "Slack Technologies"},
+    {"zoom", "Zoom Video Communications"},
+    {"obs-studio", "OBS Project"},
+    {"putty", "Simon Tatham"},
+    {"winscp", "Martin Prikryl"},
+    {"filezilla", "FileZilla Project"},
+    {"libreoffice-fresh", "LibreOffice developers"},
+    {"libreoffice-still", "LibreOffice developers"},
+    {"audacity", "Audacity Developers"},
+    {"blender", "Blender Foundation"},
+    {"cmake", "Kitware"},
+    {"curl", "Daniel Stenberg"},
+    {"winrar", "win.rar GmbH"},
+    {"adobereader", "Adobe"},
+    {"spotify", "Spotify"},
+    {"dropbox", "Dropbox"},
+    {"postman", "Postman Inc."},
+    {"docker-desktop", "Docker Inc."},
+    {"vim", "Vim Community"},
+    {"neovim", "Neovim contributors"},
+    {"sublimetext", "Sublime HQ"},
+    {"brave", "Brave Software"},
+    {"inkscape", "Inkscape developers"},
+    {"opera", "Opera"},
+    {"opera-gx", "Opera"},
+    {"vivaldi", "Vivaldi Technologies"},
+    {"wget", "GNU Project"},
+    {"atom", "GitHub"},
+    {"everything", "voidtools"},
+    {"temurin", "Adoptium"},
+    {"teamviewer", "TeamViewer"},
     {"wireshark", "Wireshark Foundation"},
     {"nmap", "Nmap Project"},
     {"keepass", "Dominik Reichl"},
+    {"keepassxc", "KeePassXC Team"},
     {"bitwarden", "Bitwarden Inc."},
     {"1password", "AgileBits"},
     {"handbrake", "HandBrake Team"},
-    {"ffmpeg", "FFmpeg Team"},
+    {"ffmpeg", "FFmpeg contributors"},
     {"winmerge", "WinMerge Team"},
-    {"everything", "voidtools"},
     {"autohotkey", "AutoHotkey Foundation"},
+    {"teamspeak", "TeamSpeak Systems"},
 };
 
 // ============================================================================
 // Publisher lookup
 // ============================================================================
 
-namespace {
-QIcon iconForPublisher(const QString& publisher) {
-    if (publisher == "Microsoft") {
-        return QApplication::style()->standardIcon(QStyle::SP_ComputerIcon);
-    }
-    if (publisher == "Google" || publisher == "Mozilla") {
-        return QApplication::style()->standardIcon(QStyle::SP_DriveNetIcon);
-    }
-    return QApplication::style()->standardIcon(QStyle::SP_FileIcon);
-}
-}  // namespace
-
-QIcon AppInstallationPanel::publisherIcon(const QString& package_id) const {
-    if (package_id.isEmpty()) {
-        return QApplication::style()->standardIcon(QStyle::SP_FileIcon);
-    }
-    const QString lower_pkg = package_id.toLower();
-
-    // Try exact match first
-    if (s_publisherMap.contains(lower_pkg)) {
-        return iconForPublisher(s_publisherMap[lower_pkg]);
-    }
-
-    // Try prefix match
-    for (auto it = s_publisherMap.constBegin(); it != s_publisherMap.constEnd(); ++it) {
-        if (lower_pkg.startsWith(it.key())) {
-            return iconForPublisher(it.value());
-        }
-    }
-
-    // Fallback: generic application icon
-    return QApplication::style()->standardIcon(QStyle::SP_FileIcon);
-}
-
 QString AppInstallationPanel::lookupPublisher(const QString& package_id) {
-    const QString lower = package_id.toLower();
-    if (s_publisherMap.contains(lower)) {
-        return s_publisherMap[lower];
+    // The same program under Chocolatey's own variants of its id: "vlc.install", "python313",
+    // "sublimetext4". Any longer id is another program: "keepassxc" is not KeePass's author's, and
+    // by its first letters "teamspeak" was Microsoft's.
+    static const QRegularExpression kVariant(
+        QStringLiteral("(\\.(install|portable|commandline)|[0-9.]+)$"));
+    const QString id = package_id.toLower();
+    const auto exact = s_publisherMap.constFind(id);
+    if (exact != s_publisherMap.cend()) {
+        return *exact;
     }
-    for (auto it = s_publisherMap.constBegin(); it != s_publisherMap.constEnd(); ++it) {
-        if (lower.startsWith(it.key())) {
-            return it.value();
-        }
-    }
-    return {};
+    return s_publisherMap.value(QString(id).remove(kVariant));
 }
 
 // ============================================================================
@@ -186,9 +171,7 @@ void AppInstallationPanel::updateResultsFromSearch(const QString& output) {
 
     int row = 0;
     for (const auto& pkg : packages) {
-        auto* pkg_item = new QStandardItem(pkg.package_id);
-        pkg_item->setIcon(publisherIcon(pkg.package_id));
-        m_onlineResultsModel->setItem(row, RColPackage, pkg_item);
+        m_onlineResultsModel->setItem(row, RColPackage, new QStandardItem(pkg.package_id));
 
         m_onlineResultsModel->setItem(row, RColVersion, new QStandardItem(pkg.version));
 
@@ -223,8 +206,7 @@ void AppInstallationPanel::updateQueueDisplay() {
         if (!entry.publisher.isEmpty()) {
             text += QString("  -  %1").arg(entry.publisher);
         }
-        auto* item = new QListWidgetItem(publisherIcon(entry.package_id), text);
-        m_queueList->addItem(item);
+        m_queueList->addItem(text);
     }
 
     const bool has_items = !m_installQueue.isEmpty();

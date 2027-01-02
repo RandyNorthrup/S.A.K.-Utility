@@ -1,0 +1,52 @@
+# Copyright (c) 2027 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: OpenSSF Scorecard
+
+# The OpenSSF's checks of how this repository is run (branch protection, pinned actions, token
+# permissions and more). The result is public at
+# https://scorecard.dev/viewer/?uri=github.com/RandyNorthrup/S.A.K.-Utility and its findings are in
+# the repository's code scanning. Scorecard accepts a published result only from the default branch
+# and only from a workflow without run steps, environment or defaults of its own.
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # Mondays, 07:29 UTC.
+    - cron: '29 7 * * 1'
+  # The Branch-Protection check looks again when a rule changes.
+  branch_protection_rule:
+
+permissions: read-all
+
+jobs:
+  scorecard:
+    name: Scorecard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write  # the findings, to code scanning
+      id-token: write  # signs the published result
+      contents: read
+      actions: read
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Run Scorecard
+      uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5  # v2.6.0
+      with:
+        results_file: scorecard.sarif
+        results_format: sarif
+        publish_results: true
+
+    - name: Upload to code scanning
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        sarif_file: scorecard.sarif
+        category: scorecard

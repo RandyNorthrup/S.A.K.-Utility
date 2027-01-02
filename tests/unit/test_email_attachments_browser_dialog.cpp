@@ -4,6 +4,7 @@
 #include "sak/email_attachments_browser_dialog.h"
 #include "sak/email_inspector_controller.h"
 #include "sak/thread_custody.h"
+#include "sak/widget_helpers.h"
 
 #include <QApplication>
 #include <QElapsedTimer>
@@ -248,6 +249,8 @@ void EmailAttachmentsBrowserDialogTests::everyHeaderFitsItsColumn() {
     EmailInspectorController controller;
     sak::EmailAttachmentsBrowserDialog dialog(&controller, {});
     QHeaderView* header = dialog.m_table->horizontalHeader();
+    QVERIFY(sak::hasReadableColumns(header));
+    QApplication::processEvents();
     for (int section = 0; section + 1 < header->count(); ++section) {
         QVERIFY2(header->sectionSize(section) >= header->sectionSizeHint(section),
                  qPrintable(QStringLiteral("column %1: %2 px, header needs %3")

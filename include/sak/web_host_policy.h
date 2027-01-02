@@ -47,6 +47,9 @@ enum class WebHostProfile : std::uint8_t {
 struct WebHostBundle {
     QString qrc_prefix;  ///< "/web/<name>/": loaded as qrc:/web/<name>/..., never a file
     QString entry;       ///< "index.html": a file name directly under the prefix
+    /// S.A.K.'s own CSS rules for a page whose files are pinned and cannot carry them (the chat's);
+    /// empty for a page of S.A.K.'s making. Constant text of the program, never made from data.
+    QString page_rules;
 };
 
 /// One image an email carries, as the consumer read it from the message.
@@ -428,8 +431,8 @@ struct InlineContent {
 /// (or contentAsText of its html when it has none), escaped, as preformatted text.
 [[nodiscard]] SAK_WEB_HOST_POLICY_API QByteArray textOnlyDocument(const WebHostContent& content);
 
-/// "<!DOCTYPE html><html><head>", the CSP meta element, the light color scheme, "</head><body>":
-/// how every content document starts.
+/// "<!DOCTYPE html><html><head>", the CSP meta element, the light color scheme, S.A.K.'s scroll
+/// bar style, "</head><body>": how every content document starts.
 [[nodiscard]] SAK_WEB_HOST_POLICY_API QByteArray contentDocumentHead();
 
 // ======================================================================================
@@ -501,10 +504,10 @@ inline constexpr auto kChromiumFlagsVariable = "QTWEBENGINE_CHROMIUM_FLAGS";
     const QString& restore_to,
     const std::function<std::expected<void, QString>()>& create);
 
-/// The empty folder below the data folder QtWebEngine starts in (W-D7), data\webwd.
+/// The folder in this run's temporary folder QtWebEngine starts in (W-D7): data\temp\run-...\webwd.
 inline constexpr auto kEngineFolderName = "webwd";
 
-/// The SDDL allow entries data\webwd gets after the run folder's own (SYSTEM, Administrators and,
+/// The SDDL allow entries that folder gets after the run folder's own (SYSTEM, Administrators and,
 /// when not elevated, the person running it). None today (P0: the renderer needs none); the
 /// seam for a read-and-traverse entry a page may need one day, never a write.
 [[nodiscard]] SAK_WEB_HOST_POLICY_API QStringList engineFolderReaderAces();
@@ -630,6 +633,11 @@ struct ThemeInputs {
 /// and body painted with the window color and no margin, so the page meets the panel without a
 /// seam. Set through the CSSOM, which a style-src without 'unsafe-inline' does not block.
 [[nodiscard]] SAK_WEB_HOST_POLICY_API QString themeUpdateScript(const ThemeInputs& inputs);
+
+/// The script that gives a TRUSTED page @p rules (S.A.K.'s scroll bars, then
+/// WebHostBundle::page_rules) as a style sheet after its own, once per document. A constructed
+/// sheet, which the page's style-src does not block.
+[[nodiscard]] SAK_WEB_HOST_POLICY_API QString pageRulesScript(const QString& rules);
 
 /// The window color of @p mode, which the view also paints behind a TRUSTED page.
 [[nodiscard]] SAK_WEB_HOST_POLICY_API QString windowColor(ThemeMode mode);

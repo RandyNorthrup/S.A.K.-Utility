@@ -82,13 +82,13 @@ FileExplorerSidebar::FileExplorerSidebar(QWidget* parent)
     footer_layout->addWidget(m_add_manual_button);
     footer_layout->addStretch(1);
 
-    // Files MainPage SettingsButton (SidebarView.Footer): the gear opens the
-    // explorer settings.
+    // Files MainPage SettingsButton (SidebarView.Footer): opens the explorer settings. Not the
+    // "more" dots, which are the command palette's beside the address box.
     m_settings_button = new QPushButton(footer);
     m_settings_button->setObjectName(QStringLiteral("fileExplorerSettingsButton"));
     m_settings_button->setAccessibleName(tr("Open File Explorer settings"));
     m_settings_button->setToolTip(tr("Explorer settings"));
-    m_settings_button->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("more")));
+    m_settings_button->setIcon(FileExplorerIconRegistry::iconForKey(QStringLiteral("settings")));
     footer_layout->addWidget(m_settings_button);
     ui::sizeExplorerIconOnlyButtons(footer);
 

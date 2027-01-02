@@ -613,9 +613,9 @@ void WebHostAppFolderTest::pageSession_writesNothingOutsideTheAppFolder() {
         problems.append(QStringLiteral("new key HKCU\\Software\\%1").arg(name));
     }
     QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QLatin1Char('\n'))));
-    // data\webwd, where QtWebEngine's objects are made (W-D7), is not removed at exit: it stays
-    // empty.
-    const QDir engine_folder(QDir(app_paths::dataRoot()).filePath(QStringLiteral("webwd")));
+    // webwd in this run's folder, where QtWebEngine's objects are made (W-D7), stays empty.
+    const QDir engine_folder(QDir(app_paths::sessionTempDirectory())
+                                 .filePath(QLatin1String(web_host::kEngineFolderName)));
     const auto all = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
     QVERIFY2(engine_folder.exists(), qPrintable(engine_folder.path()));
     QVERIFY2(engine_folder.isEmpty(all), qPrintable(engine_folder.entryList(all).join(' ')));
@@ -654,6 +654,11 @@ int main(int argc, char** argv) {
     WebHostAppFolderTest test;
     const int result = QTest::qExec(&test, argc, argv);
     app_paths::removeSessionTempDirectory();
+    // Nothing of QtWebEngine's may keep the run's folder, its own webwd included (W-D7).
+    if (QFileInfo::exists(*run_temp)) {
+        std::fprintf(stderr, "the run folder outlived the run: %s\n", qPrintable(*run_temp));
+        return 1;
+    }
     return result;
 }
 

@@ -7,7 +7,9 @@
 #include "sak/config_manager.h"
 #include "sak/dialog_button_tones.h"
 #include "sak/field_height_policy.h"
+#include "sak/field_label_policy.h"
 #include "sak/item_view_rows.h"
+#include "sak/screen_fit.h"
 #include "sak/style_constants.h"
 #include "sak/theme_palette_spec.h"
 
@@ -36,7 +38,6 @@ constexpr double kChromeTooltipAlpha = 0.95;
 constexpr double kChromeMenuBarAlpha = 0.85;
 constexpr double kChromeToolBarAlpha = 0.88;
 constexpr double kChromeMenuAlpha = 0.97;
-constexpr double kChromeTabPaneAlpha = 0.80;
 constexpr double kChromeTabAlpha = 0.90;
 constexpr double kChromeHeaderAlpha = 0.95;
 constexpr double kChromeViewAlpha = 0.96;
@@ -88,15 +89,15 @@ QString themeBaseAndChromeStyles() {
         .arg(QString::fromLatin1(kColorTextMuted));
 }
 
-// The selected tab is filled as the page under it and outlined in the accent, as a Windows 11
-// tab or selector is, with its text in the heading color. On the blue gradient it had, the tab
-// icons' own colors were lost (0-15% of their pixels at 3:1 in the light theme), so the icon was
-// drawn as a white silhouette, which lost every line inside the drawing (the owner, 2026-11-10).
-// Every tab has the 2 px border, transparent until selected, so selecting a tab does not move it.
+// The selected tab is filled white (dark: the surface color) and outlined in the accent, as a
+// Windows 11 tab or selector is, with its text in the heading color. On the blue gradient it had,
+// the tab icons' own colors were lost (0-15% of their pixels at 3:1 in the light theme), so the
+// icon was drawn as a white silhouette, which lost every line inside the drawing (the owner,
+// 2026-11-10). Every tab has the 2 px border, transparent until selected, so selecting a tab does
+// not move it.
 QString themeTabAndButtonStyles() {
     return QString::fromLatin1(kWindows11ThemeTabAndButtonStyles)
                .arg(QString::fromLatin1(kColorBorderDefault),
-                    colorWithAlpha(kColorBgWhite, kChromeTabPaneAlpha),
                     colorWithAlpha(kColorBorderDefault, kChromeTabAlpha),
                     QString::fromLatin1(kColorTextHeading),
                     QString::fromLatin1(kColorBgWhite),
@@ -137,6 +138,8 @@ ChevronIconPaths chevronIconPaths(bool dark) {
         return {
             .up = kIconSelectorChevronUpDark,
             .down = kIconSelectorChevronDownDark,
+            .up_disabled = kIconSelectorChevronUpDisabledDark,
+            .down_disabled = kIconSelectorChevronDownDisabledDark,
             .branch_closed = QString::fromLatin1(kIconBranchChevronRightDark),
             .branch_open = QString::fromLatin1(kIconBranchChevronDownDark),
         };
@@ -144,6 +147,8 @@ ChevronIconPaths chevronIconPaths(bool dark) {
     return {
         .up = kIconSelectorChevronUp,
         .down = kIconSelectorChevronDown,
+        .up_disabled = kIconSelectorChevronUpDisabled,
+        .down_disabled = kIconSelectorChevronDownDisabled,
         .branch_closed = QString::fromLatin1(kIconBranchChevronRight),
         .branch_open = QString::fromLatin1(kIconBranchChevronDown),
     };
@@ -159,8 +164,6 @@ QString themeInputSelectorStyles(bool dark) {
     const QString hover_color = QString::fromLatin1(button_hover);
     const QString text_color = QString::fromLatin1(text);
     const ChevronIconPaths chevrons = chevronIconPaths(dark);
-    const QString& down_icon_path = chevrons.down;
-    const QString& up_icon_path = chevrons.up;
     const QString panel_color = QString::fromLatin1(dark ? kColorDarkBgPanel : kColorBgWhite);
     const QString selection_color = QString::fromLatin1(kColorPrimary);
     const CalendarPopupSelectorTone calendar_tone{
@@ -171,10 +174,9 @@ QString themeInputSelectorStyles(bool dark) {
         .selection = selection_color,
         .selectionText = QString::fromLatin1(kColorButtonTextOnTone),
     };
-    return comboBoxSelectorStyle(border_color, button_color, hover_color, down_icon_path) +
-           spinBoxSelectorStyle(
-               border_color, button_color, hover_color, up_icon_path, down_icon_path) +
-           datePickerSelectorStyle(border_color, button_color, hover_color, down_icon_path) +
+    return comboBoxSelectorStyle(border_color, button_color, hover_color, chevrons) +
+           spinBoxSelectorStyle(border_color, button_color, hover_color, chevrons) +
+           datePickerSelectorStyle(border_color, button_color, hover_color, chevrons) +
            calendarPopupSelectorStyle(calendar_tone) +
            chevronArrowStyles(chevrons, branchChevronPadding());
 }
@@ -339,6 +341,17 @@ const ThemePaletteSpec& themePaletteSpec(AppThemeMode mode) {
     return mode == AppThemeMode::Dark ? kDarkPaletteSpec : kLightPaletteSpec;
 }
 
+/// A selected row's cells where the selection is subtle (kSubtleSelectionProperty), in the band's
+/// own color. They were transparent over the band, and Qt's Windows 11 style draws its accent mark
+/// in a selected cell the sheet does not fill: a blue tick at the left of every cell of the row
+/// (screen check, 2027-01-01).
+QString subtleSelectionCellStyle(AppThemeMode mode) {
+    const QColor hover = QColor::fromString(
+        QString::fromLatin1(mode == AppThemeMode::Dark ? kColorDarkBgHover : kColorBgPageHover));
+    const QColor base = QColor::fromString(QString::fromLatin1(themePaletteSpec(mode).base));
+    return subtleSelectionItemStyle(subtleSelectionColor(hover, base).name(QColor::HexRgb));
+}
+
 /// Applies @p mode unless it is already the applied theme: Windows and the menu can both ask for
 /// the theme that is showing, and re-polishing every widget for nothing is visible work.
 void showThemeMode(QApplication& app, AppThemeMode mode) {
@@ -491,7 +504,7 @@ QString windows11ThemeStyleSheet(AppThemeMode mode) {
     }
     // After both themes' button rules: an icon-only button on a field's row keeps its icon whole
     // in its field-height square (field_height_policy.h).
-    return style + fieldRowIconOnlyButtonStyles();
+    return style + fieldRowIconOnlyButtonStyles() + subtleSelectionCellStyle(mode);
 }
 
 void applyWindows11Theme(QApplication& app, AppThemeMode mode) {
@@ -561,8 +574,12 @@ void initializeAppTheme(QApplication& app) {
     installButtonLabelLayout(app);
     // Every single-line field one height, and the buttons on its row with it.
     installFieldHeightPolicy(app);
+    // Every field's label: dimmed while the field is.
+    installFieldLabelPolicy(app);
     // Every table, tree and row list: hover, selection and stripes one band across the viewport.
     installItemViewRows(app);
+    // Every dialog: no taller than its screen, its buttons above the taskbar.
+    installDialogScreenFit(app);
     // Every tab bar's scroll buttons: the chevron set, never Qt's filled arrows.
     app.installEventFilter(new TabScrollChevrons(&app));
     const ThemePreference preference = savedThemePreference();

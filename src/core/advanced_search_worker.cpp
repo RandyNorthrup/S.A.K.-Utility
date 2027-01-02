@@ -7,6 +7,7 @@
 #include "sak/advanced_search_worker.h"
 
 #include "sak/drive_root_type.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 
@@ -682,10 +683,9 @@ void AdvancedSearchWorker::runDirectorySearch(const QRegularExpression& regex,
         if (file_count % kProgressInterval == 0) {
             reportProgress(file_count,
                            0,
-                           QString("Searching... %1 files scanned, "
-                                   "%2 matches found")
-                               .arg(file_count)
-                               .arg(total_matches));
+                           QString("Searching... %1 scanned, %2 found")
+                               .arg(countOf(file_count, tr("file"), tr("files")),
+                                    countOf(total_matches, tr("match"), tr("matches"))));
         }
     }
 
@@ -713,6 +713,9 @@ void AdvancedSearchWorker::reportScanOutcome(int total_matches,
         markScanIncomplete(QStringLiteral("result cap of %1 reached; further matches were dropped")
                                .arg(m_config.max_results));
     }
+    const QString matches =
+        countOf(total_matches, QStringLiteral("match"), QStringLiteral("matches"));
+    const QString files = countOf(total_files, QStringLiteral("file"), QStringLiteral("files"));
     if (m_scan_incomplete) {
         // Something was skipped, so a "0 matches" or low count here is not
         // authoritative. Report the run as incomplete and log the reasons rather
@@ -721,19 +724,16 @@ void AdvancedSearchWorker::reportScanOutcome(int total_matches,
                    m_incomplete_notes.join(QStringLiteral("; ")).toStdString());
         reportProgress(files_scanned,
                        files_scanned,
-                       QString("Search INCOMPLETE: %1 matches in %2 files (%3 scanned); some files "
+                       QString("Search INCOMPLETE: %1 in %2 (%3 scanned); some files "
                                "could not be searched, results may be missing matches")
-                           .arg(total_matches)
-                           .arg(total_files)
+                           .arg(matches, files)
                            .arg(files_scanned));
         return;
     }
-    reportProgress(files_scanned,
-                   files_scanned,
-                   QString("Search complete: %1 matches in %2 files (%3 files scanned)")
-                       .arg(total_matches)
-                       .arg(total_files)
-                       .arg(files_scanned));
+    reportProgress(
+        files_scanned,
+        files_scanned,
+        QString("Search complete: %1 in %2 (%3 scanned)").arg(matches, files).arg(files_scanned));
 }
 
 bool AdvancedSearchWorker::processTargetEntry(const FileManagementEntry& entry,
@@ -758,9 +758,9 @@ bool AdvancedSearchWorker::processTargetEntry(const FileManagementEntry& entry,
     if (batch.file_count % kProgressInterval == 0) {
         reportProgress(batch.file_count,
                        0,
-                       QString("Searching target... %1 files scanned, %2 matches found")
-                           .arg(batch.file_count)
-                           .arg(total_matches));
+                       QString("Searching target... %1 scanned, %2 found")
+                           .arg(countOf(batch.file_count, tr("file"), tr("files")),
+                                countOf(total_matches, tr("match"), tr("matches"))));
     }
     return true;
 }

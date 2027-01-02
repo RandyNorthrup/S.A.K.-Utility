@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests for scripts/remove_label_colons.py: the label classifier's tricky cases and an --apply
 round trip that must change only the colons, byte for byte, and change nothing a second time."""
 
@@ -296,7 +299,7 @@ class CppScanTests(unittest.TestCase):
             '    </widget>',
             '   </item>',
             '   <item row="2" column="0">',
-            '    <widget class="QLabel" name="note"><property name="text">'
+            '    <widget class="QLabel" name="note"><property name="text">' +
             '<string>Time 12:30:</string></property></widget>',
             '   </item>',
             '  </layout>',

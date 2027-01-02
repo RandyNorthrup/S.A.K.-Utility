@@ -1769,8 +1769,7 @@ void AdvancedSearchWorkerTests::incompleteScan_reportedAsIncompleteNotComplete()
     QVERIFY(clean_progress.count() >= 1);
     const QString clean_final = clean_progress[clean_progress.count() - 1][2].toString();
     // The terminal message carries the run's counters; startsWith() proved only the prefix.
-    QCOMPARE(clean_final,
-             QStringLiteral("Search complete: 1 matches in 1 files (1 files scanned)"));
+    QCOMPARE(clean_final, QStringLiteral("Search complete: 1 match in 1 file (1 scanned)"));
 
     // (b) A file the worker cannot open makes the run non-authoritative: the
     // terminal message must say INCOMPLETE, not "Search complete".

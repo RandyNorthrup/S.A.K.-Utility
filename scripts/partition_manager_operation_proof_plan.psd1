@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # The operation proof's plan: every Partition Manager operation a person can reach, and every other
 # feature that runs a generated script elevated, with the row that proves it, where that row runs,
 # and what reads it back. Owner ruling 2026-11-11: "Prove every one first."

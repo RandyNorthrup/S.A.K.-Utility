@@ -9,10 +9,12 @@
 #include "sak/elevation_manager.h"
 #include "sak/network_diagnostic_controller.h"
 #include "sak/network_diagnostic_panel.h"
+#include "sak/panel_chrome.h"
 #include "sak/portable_settings.h"
 #include "sak/process_runner.h"
 #include "sak/quick_action_controller.h"
 #include "sak/style_constants.h"
+#include "sak/view_empty_state.h"
 #include "sak/windows11_theme.h"
 
 #include "../support/junction_fixture.h"
@@ -37,6 +39,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSemaphore>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -472,6 +475,10 @@ private Q_SLOTS:
     }
     void aListeningConnectionUsesTheTablesTextColour();
     void everyColumnFitsItsHeaderLabel();
+    void anEmptyTableSaysNothingWasFoundOnlyAfterLooking();
+    void aFinishedShareLookSaysHowManyItFound();
+    void theStatusSaysWhatIsRunningUntilItEnds();
+    void aRepeatedFirewallConflictIsSaidOnce();
     void aDisconnectedAdapterReadsWhole();
     void theAdapterTableSpellsWiFi();
     void aFinishedPortScanReplacesItsStartMessage();
@@ -556,6 +563,107 @@ void NetworkDiagnosticPanelTests::aListeningConnectionUsesTheTablesTextColour() 
     QVERIFY(state != nullptr);
     QVERIFY2(!state->data(Qt::ForegroundRole).isValid(),
              qPrintable(state->foreground().color().name()));
+}
+
+// Every table said "No open ports found", "No Wi-Fi networks found" and the like before anything
+// had been looked for (screen check, 2027-01-01). Before a run it says how to start one; after a
+// run that found nothing it says so; a Wi-Fi scan that failed found out nothing and says how to
+// start another.
+void NetworkDiagnosticPanelTests::anEmptyTableSaysNothingWasFoundOnlyAfterLooking() {
+    sak::QuickActionController quick_actions;
+    sak::NetworkDiagnosticPanel panel(quick_actions);
+    auto* controller = panel.findChild<sak::NetworkDiagnosticController*>();
+    QVERIFY(controller != nullptr);
+    for (const auto* view : {panel.m_portEmptyState,
+                             panel.m_wifiEmptyState,
+                             panel.m_connEmptyState,
+                             panel.m_fwRuleEmptyState,
+                             panel.m_shareEmptyState}) {
+        const QString text = view->overlayText();
+        QVERIFY(view->isOverlayVisible());
+        QVERIFY2(text.contains(QStringLiteral("lick ")) && !text.startsWith(QStringLiteral("No ")),
+                 qPrintable(text));
+    }
+
+    sak::PortScanResult closed;
+    closed.state = sak::PortScanResult::State::Closed;
+    Q_EMIT controller->portScanComplete({closed});
+    QCOMPARE(panel.m_portEmptyState->overlayText(), QStringLiteral("No open ports found"));
+    // A refused scan reports no ports at all: nothing was looked at.
+    panel.m_portEmptyState->setLoading(QStringLiteral("Scanning..."));
+    Q_EMIT controller->portScanComplete({});
+    QVERIFY2(panel.m_portEmptyState->overlayText().startsWith(QStringLiteral("Enter a target")),
+             qPrintable(panel.m_portEmptyState->overlayText()));
+
+    Q_EMIT controller->wifiScanComplete({});
+    QCOMPARE(panel.m_wifiEmptyState->overlayText(), QStringLiteral("No Wi-Fi networks in range"));
+    panel.m_wifiEmptyState->setLoading(QStringLiteral("Scanning..."));
+    // As a scan that failed leaves it: the panel reads it when the scan ends.
+    // cppcheck-suppress unreadVariable ; read by the slot wifiScanComplete calls
+    panel.m_wifiScanFailed = true;
+    Q_EMIT controller->wifiScanComplete({});
+    QVERIFY2(panel.m_wifiEmptyState->overlayText().startsWith(QStringLiteral("Click Scan Wi-Fi")),
+             qPrintable(panel.m_wifiEmptyState->overlayText()));
+
+    Q_EMIT controller->connectionsUpdated({});
+    QCOMPARE(panel.m_connEmptyState->overlayText(), QStringLiteral("No connections match"));
+    Q_EMIT controller->firewallAuditComplete({}, {}, {});
+    QCOMPARE(panel.m_fwRuleEmptyState->overlayText(), QStringLiteral("No firewall rules match"));
+    Q_EMIT controller->sharesDiscovered({});
+    QCOMPARE(panel.m_shareEmptyState->overlayText(), QStringLiteral("No shares found"));
+}
+
+// "Discovering shares on localhost..." stayed in the status bar beside the finished list (screen
+// check, 2027-01-01). A look that found shares says how many; one that found none or failed adds
+// nothing, so its error stays.
+void NetworkDiagnosticPanelTests::aFinishedShareLookSaysHowManyItFound() {
+    sak::QuickActionController quick_actions;
+    sak::NetworkDiagnosticPanel panel(quick_actions);
+    auto* controller = panel.findChild<sak::NetworkDiagnosticController*>();
+    QVERIFY(controller != nullptr);
+    const QSignalSpy said(&panel, &sak::NetworkDiagnosticPanel::statusMessage);
+    QVERIFY(said.isValid());
+    Q_EMIT controller->sharesDiscovered({});
+    QCOMPARE(said.count(), 0);
+    sak::NetworkShareInfo share;
+    share.shareName = QStringLiteral("Public");
+    Q_EMIT controller->sharesDiscovered({share, share});
+    QCOMPARE(said.count(), 1);
+    QCOMPARE(said.first().first().toString(), QStringLiteral("2 shares found"));
+    Q_EMIT controller->sharesDiscovered({share});
+    QCOMPARE(said.last().first().toString(), QStringLiteral("1 share found"));
+}
+
+// "Pinging 127.0.0.1..." went after five seconds and "Ready" stood in the status bar while the ping
+// went on (screen check, 2027-01-01).
+void NetworkDiagnosticPanelTests::theStatusSaysWhatIsRunningUntilItEnds() {
+    sak::QuickActionController quick_actions;
+    sak::NetworkDiagnosticPanel panel(quick_actions);
+    auto* controller = panel.findChild<sak::NetworkDiagnosticController*>();
+    QVERIFY(controller != nullptr);
+    QVERIFY(waitForStartupScan(panel));
+    const sak::PanelChrome* chrome = sak::PanelChrome::of(&panel);
+    QTRY_COMPARE_WITH_TIMEOUT(chrome->primary(), QString(), kAdapterScanTimeoutMs);
+    HeldDnsCacheRead held;
+    controller->dnsInspectCache();
+    QVERIFY(held.waitUntilHeld(kAdapterScanTimeoutMs));
+    QCOMPARE(chrome->primary(), QStringLiteral("Querying DNS..."));
+    held.release();
+    QTRY_COMPARE_WITH_TIMEOUT(chrome->primary(), QString(), kAdapterScanTimeoutMs);
+}
+
+// The Conflicts box repeated one sentence many times: Windows keeps several rules under one name.
+void NetworkDiagnosticPanelTests::aRepeatedFirewallConflictIsSaidOnce() {
+    sak::FirewallConflict common;
+    common.conflictDescription = QStringLiteral("\"A\" (ALLOW) conflicts with \"B\" (BLOCK)");
+    common.severity = sak::FirewallConflict::Severity::Warning;
+    sak::FirewallConflict other;
+    other.conflictDescription = QStringLiteral("\"C\" (ALLOW) conflicts with \"D\" (BLOCK)");
+    other.severity = sak::FirewallConflict::Severity::Critical;
+    QCOMPARE(sak::NetworkDiagnosticPanel::firewallConflictsText({common, other, common, common}),
+             QStringLiteral("[WARNING] \"A\" (ALLOW) conflicts with \"B\" (BLOCK) "
+                            "(3 pairs of rules)\n\n"
+                            "[CRITICAL] \"C\" (ALLOW) conflicts with \"D\" (BLOCK)\n\n"));
 }
 
 // UI review S15: fixed column widths cut "Response Time" and "Enabled" to fragments.
@@ -1474,6 +1582,9 @@ void NetworkDiagnosticPanelTests::iperfServerSaysBeforeStartWhenItNeedsRunAsAdmi
     QVERIFY2(!start->toolTip().contains(QStringLiteral("requires admin")),
              qPrintable(start->toolTip()));
     QVERIFY(!status_text().contains(QStringLiteral("Server: Stopped (needs Run as Admin)")));
+    // What iPerf3's server cannot do here, on either address.
+    QVERIFY2(start->toolTip().contains(QStringLiteral("one stream in one direction only")),
+             qPrintable(start->toolTip()));
 
     if (elevated) {
         return;

@@ -4,9 +4,12 @@
 #include "sak/uup_iso_builder.h"
 #include "sak/windows_image_servicer.h"
 
+#include "../support/bundled_aria2c.h"
 #include "../support/junction_fixture.h"
+#include "../support/loopback_http_server.h"
 #include "../support/temp_dir_check.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -17,6 +20,7 @@
 #include <QTest>
 
 #include <limits>
+#include <optional>
 
 /**
  * @brief Unit tests for UupIsoBuilder.
@@ -45,6 +49,10 @@ private Q_SLOTS:
     void missingFiles_allPresentComplete_returnsEmpty();
     void missingFiles_absentOrTruncated_reported();
 
+    // -- The download list ------------------------------------
+    void downloadList_namesTheSha256OfEveryFile();
+    void downloadList_withoutASha256IsNotWritten();
+
     // -- Convert-then-replace (B10-21) -----------------------
     void replaceFinalIso_movesOverExisting();
     void replaceFinalIso_leavesNoBackupArtifact();
@@ -72,6 +80,10 @@ private Q_SLOTS:
     void aConverterThatCrashedOrFailedEndsTheBuildOnce();
     void aria2cThatCrashedOrFailedEndsTheBuild();
     void aZeroExitIsNotTakenOnTrust();
+
+    // -- The aria2c that ships, from a loopback server -------
+    void theBundledAria2cDownloadsTheListWhateverTheUsersConfigSays();
+    void theBundledAria2cRefusesAFileWithAnotherChecksum();
 
 private:
     /// The workspace tests' folders: removed as a standard user after each test.
@@ -321,6 +333,86 @@ void TestUupIsoBuilder::conversionWorkPath_isInTheRunFolderNotBesideTheOutput() 
     QVERIFY(!first.endsWith(".partial"));
 }
 
+
+namespace {
+
+const QByteArray kPayload = QByteArrayLiteral("what Microsoft published");
+
+QString sha256Of(const QByteArray& bytes) {
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
+UupDumpApi::FileInfo listed(const QString& name) {
+    UupDumpApi::FileInfo file;
+    file.fileName = name;
+    file.url = QStringLiteral("http://dl.delivery.mp.microsoft.com/") + name;
+    file.sha256 = sha256Of(kPayload);
+    file.size = kPayload.size();
+    return file;
+}
+
+/// The list aria2c is given for @p files, or nothing when none is written.
+std::optional<QString> downloadList(const QList<UupDumpApi::FileInfo>& files,
+                                    const QString& work_dir) {
+    const QString path = QDir(work_dir).filePath(QStringLiteral("list.txt"));
+    UupIsoBuilder builder;
+    if (!builder.writeDownloadListForTesting(files, work_dir, path)) {
+        return std::nullopt;
+    }
+    QFile list(path);
+    if (!list.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return std::nullopt;
+    }
+    return QString::fromUtf8(list.readAll());
+}
+
+}  // namespace
+
+// Microsoft's CDN answers over plain HTTP: aria2c is told the SHA-256 of each file, and a file
+// from an earlier run is kept only when it has it. A changed file of the right size is fetched
+// again.
+void TestUupIsoBuilder::downloadList_namesTheSha256OfEveryFile() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QDir uups(QDir(dir.path()).filePath(QStringLiteral("UUPs")));
+    QVERIFY(QDir().mkpath(uups.path()));
+    writeFile(uups.filePath(QStringLiteral("kept.esd")), kPayload);
+    QByteArray changed = kPayload;
+    changed[0] = 'W';
+    writeFile(uups.filePath(QStringLiteral("changed.esd")), changed);
+
+    const auto list = downloadList({listed(QStringLiteral("kept.esd")),
+                                    listed(QStringLiteral("changed.esd")),
+                                    listed(QStringLiteral("absent.esd"))},
+                                   dir.path());
+    QVERIFY(list.has_value());
+    QVERIFY2(!list->contains(QStringLiteral("kept.esd")), qPrintable(*list));
+    for (const QString& name : {QStringLiteral("changed.esd"), QStringLiteral("absent.esd")}) {
+        const QString entry = QStringLiteral(
+                                  "http://dl.delivery.mp.microsoft.com/%1\n  out=%1\n"
+                                  "  checksum=sha-256=%2\n")
+                                  .arg(name, sha256Of(kPayload));
+        QVERIFY2(list->contains(entry), qPrintable(*list));
+    }
+}
+
+// Without a SHA-256 nothing says a file is the one Microsoft published, so no list is written, and
+// the size of a file already there does not stand in for it.
+void TestUupIsoBuilder::downloadList_withoutASha256IsNotWritten() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QDir uups(QDir(dir.path()).filePath(QStringLiteral("UUPs")));
+    QVERIFY(QDir().mkpath(uups.path()));
+    writeFile(uups.filePath(QStringLiteral("there.esd")), kPayload);
+
+    for (const QString& name : {QStringLiteral("there.esd"), QStringLiteral("absent.esd")}) {
+        for (const QString& sha256 : {QString(), sha256Of(kPayload).left(40)}) {
+            UupDumpApi::FileInfo file = listed(name);
+            file.sha256 = sha256;
+            QVERIFY2(!downloadList({file}, dir.path()).has_value(), qPrintable(name));
+        }
+    }
+}
 
 // The finished ISO is checked against the build UUP dump says the set is. Without it there is
 // nothing to check against, so the build is refused before anything is downloaded.
@@ -890,6 +982,75 @@ void TestUupIsoBuilder::aZeroExitIsNotTakenOnTrust() {
                  qPrintable(QString::fromLatin1(one.name) + ": " + said));
         QCOMPARE(builder.currentPhase(), UupIsoBuilder::Phase::Failed);
     }
+}
+
+// ============================================================================
+// The aria2c that ships
+// ============================================================================
+
+namespace {
+
+/// One entry of the download list, as UupIsoBuilder writes it.
+QByteArray listEntry(const QUrl& url, const QString& name, const QByteArray& content) {
+    return url.toEncoded() + "\n  out=" + name.toLatin1() + "\n  checksum=sha-256=" +
+           QCryptographicHash::hash(content, QCryptographicHash::Sha256).toHex() + "\n\n";
+}
+
+}  // namespace
+
+// The builder's own arguments and a list of three files with checksums. The server calls each one a
+// Metalink, which names a fourth file: aria2c used to follow it and put that file, which no list
+// names and nothing checks, beside the others. The user's aria2.conf would stop every download.
+void TestUupIsoBuilder::theBundledAria2cDownloadsTheListWhateverTheUsersConfigSays() {
+    const sak::test::PlantedAria2Config planted;
+    QVERIFY(planted.ready());
+    const sak::test::ScriptedLoopbackHttpServer server([](quint16 port) {
+        const auto reply = sak::test::metalinkReply(sak::test::metalinkNamingAnotherFile(port));
+        return std::vector<sak::test::LoopbackHttpReply>(6, reply);
+    });
+    QVERIFY(server.listening());
+    const QByteArray content = sak::test::metalinkNamingAnotherFile(server.port());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QStringList names{"core_en-us.esd", "professional_en-us.esd", "update.cab"};
+    QByteArray list;
+    for (const QString& name : names) {
+        list += listEntry(server.url("/" + name), name, content);
+    }
+    writeFile(dir.filePath("list.txt"), list);
+    const QStringList args = UupIsoBuilder().aria2ArgumentsForTesting(dir.filePath("list.txt"),
+                                                                      dir.filePath("UUPs"));
+    QVERIFY(args.contains("--no-conf=true"));
+    QVERIFY(args.contains("--check-certificate=true"));
+    const QString refused = sak::test::bundledAria2cRefuses(args);
+    QVERIFY2(refused.isEmpty(), qPrintable(refused));
+
+    const sak::ProcessResult run =
+        sak::runProcess(sak::test::bundledAria2cPath(), args, sak::test::kAria2cCheckTimeoutMs);
+    QVERIFY2(run.exit_code == 0, qPrintable(run.std_out + run.std_err));
+    const QDir saved(dir.filePath("UUPs"));
+    QCOMPARE(saved.entryList(QDir::Files, QDir::Name), names);
+    for (const QString& name : names) {
+        QFile file(saved.filePath(name));
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(name));
+        QCOMPARE(file.readAll(), content);
+    }
+}
+
+void TestUupIsoBuilder::theBundledAria2cRefusesAFileWithAnotherChecksum() {
+    constexpr int kChecksumExitCode = 32;
+    const QByteArray content(300'000, 'u');
+    const sak::test::ScriptedLoopbackHttpServer server(
+        std::vector<sak::test::LoopbackHttpReply>{sak::test::metalinkReply(content)});
+    QVERIFY(server.listening());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    writeFile(dir.filePath("list.txt"), listEntry(server.url("/a.esd"), "a.esd", content + 'x'));
+    const sak::ProcessResult run = sak::runProcess(
+        sak::test::bundledAria2cPath(),
+        UupIsoBuilder().aria2ArgumentsForTesting(dir.filePath("list.txt"), dir.filePath("UUPs")),
+        sak::test::kAria2cCheckTimeoutMs);
+    QVERIFY2(run.exit_code == kChecksumExitCode, qPrintable(run.std_out + run.std_err));
 }
 
 QTEST_MAIN(TestUupIsoBuilder)

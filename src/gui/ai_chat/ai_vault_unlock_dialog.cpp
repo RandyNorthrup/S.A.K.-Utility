@@ -79,6 +79,7 @@ void AiVaultUnlockDialogPresenter::ask(Try attempt, Closed closed) {
     unlock->setDefault(true);
     auto* cancel = new QPushButton(text("Cancel"), dialog);
     cancel->setObjectName(QStringLiteral("aiVaultUnlockCancel"));
+    cancel->setStyleSheet(ui::kSecondaryButtonStyle);
     buttons->addWidget(unlock);
     buttons->addWidget(cancel);
     layout->addLayout(buttons);

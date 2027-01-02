@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Reads an MBOX file with Python's standard mailbox module and prints what it found, as JSON.
 
 An independent reader for test_mbox_python_reader: the app wrote the file and its own parser wrote

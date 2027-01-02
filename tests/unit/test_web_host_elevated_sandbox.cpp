@@ -217,7 +217,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     // As the application starts: its data folder, then this run's folder under data\temp (the
-    // web host starts QtWebEngine in data\webwd, W-D7).
+    // web host starts QtWebEngine in a folder there, W-D7).
     if (!app_paths::initializeDataRoot() || !app_paths::establishSessionTempDirectory()) {
         std::fprintf(stderr, "no data folder or run folder\n");
         return 1;

@@ -111,8 +111,8 @@ WebHostServices webHostServices() {
         .child_working_directory = app_paths::childWorkingDirectory(),
         .engine_folder =
             [] {
-                return app_paths::establishEmptyDataFolder(
-                    QLatin1String(web_host::kEngineFolderName), web_host::engineFolderReaderAces());
+                return app_paths::establishRunSubfolder(QLatin1String(web_host::kEngineFolderName),
+                                                        web_host::engineFolderReaderAces());
             },
         .log_warning = [](const QString& line) { sak::logWarning("{}", line.toStdString()); },
     };

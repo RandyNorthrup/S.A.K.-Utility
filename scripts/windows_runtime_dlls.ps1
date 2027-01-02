@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Shared Windows runtime DLL classification and package-local OS-shim refusal.
 # The exact names belong to the supported Windows OS, not to an app-local package.
 

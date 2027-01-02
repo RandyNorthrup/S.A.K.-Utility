@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """No string the application shows says "file(s)".
 
 UI review S24: "1 drive(s) available", "9 package(s)" and 146 more read as a placeholder nobody

@@ -273,6 +273,8 @@ private Q_SLOTS:
     void plainButtonsShowWhetherTheyAreEnabled_data();
     void plainButtonsShowWhetherTheyAreEnabled();
     void noSurfaceCarriesADropShadow();
+    void innerTabPanesShowTheirRoundCorners();
+    void clearAndCloseCrossesReadInBothThemes();
     void infoPopupIsOutlinedNotShadowed();
     void cardsAndGroupsDrawAOnePixelBorder_data();
     void cardsAndGroupsDrawAOnePixelBorder();
@@ -1856,6 +1858,127 @@ void AppThemeTests::everyActionCardHasOneLayout() {
     QVERIFY2(wrong.isEmpty(), qPrintable(wrong.join(QStringLiteral("; "))));
 }
 
+namespace {
+
+/// How many pixels of the round corner of @p tabs' frame at the bottom (@p right or left) show,
+/// in @p image of the window. The frame is one pixel around the pages; its corner is cut out of
+/// the square the pages fill, so a page that paints covers it.
+int cornerPixels(const QImage& image, const QTabWidget& tabs, bool right) {
+    constexpr int kCorner = 12;       // the frame's radius (QTabWidget::pane)
+    constexpr int kVisibleStep = 12;  // a sum of channel differences the eye can see
+    const QWidget* pages = tabs.currentWidget()->parentWidget();
+    const QPoint origin = pages->mapTo(tabs.window(), QPoint(0, 0));
+    const QColor page = image.pixelColor(
+        origin + QPoint(right ? pages->width() - kCorner : kCorner, pages->height() - kCorner));
+    int shown = 0;
+    for (int across = 1; across < kCorner; ++across) {
+        for (int up = 1; up < kCorner; ++up) {
+            const QColor pixel =
+                image.pixelColor(origin + QPoint(right ? pages->width() - 1 - across : across,
+                                                 pages->height() - 1 - up));
+            const int step = std::abs(pixel.red() - page.red()) +
+                             std::abs(pixel.green() - page.green()) +
+                             std::abs(pixel.blue() - page.blue());
+            shown += step > kVisibleStep ? 1 : 0;
+        }
+    }
+    return shown;
+}
+
+}  // namespace
+
+// The frame of a tab row inside a tool page lost its round corners: each page painted a square of
+// the page color over them, and a chat or an About text a square of its own (screen check,
+// 2027-01-01). On every page of every inner tab row the bottom corners' arcs show.
+void AppThemeTests::innerTabPanesShowTheirRoundCorners() {
+    constexpr int kLeastArc = 8;  // the arc crosses the square in about 12 pixels
+    // The offscreen platform's font is about twice as wide as the real one, and App Installation
+    // ran past the right edge of the window the other tests use.
+    constexpr int kWideWindow = 1700;
+    const QSize usual = m_window->size();
+    m_window->resize(kWideWindow, kReviewWindowHeight);
+    const auto restore = qScopeGuard([this, usual] {
+        m_window->resize(usual);
+        sak::ui::setThemePreference(*qApp, ThemePreference::Light);
+    });
+    const QTabWidget* main_row = mainTabs(*m_window);
+    QVERIFY(main_row != nullptr);
+    QStringList covered;
+    int checked = 0;
+    for (const auto preference : {ThemePreference::Light, ThemePreference::Dark}) {
+        sak::ui::setThemePreference(*qApp, preference);
+        for (QTabWidget* tabs : m_window->findChildren<QTabWidget*>()) {
+            if (tabs == main_row) {
+                continue;
+            }
+            revealTabWidget(tabs);
+            for (int index = 0; index < tabs->count(); ++index) {
+                tabs->setCurrentIndex(index);
+                QCoreApplication::processEvents();
+                if (!tabs->isVisible()) {
+                    continue;
+                }
+                const QImage image = m_window->grab().toImage();
+                const int left = cornerPixels(image, *tabs, false);
+                const int right = cornerPixels(image, *tabs, true);
+                ++checked;
+                if (left < kLeastArc || right < kLeastArc) {
+                    covered << QStringLiteral("%1 > %2 (%3): %4 and %5 px")
+                                   .arg(tabs->accessibleName(),
+                                        tabs->tabText(index),
+                                        preference == ThemePreference::Light
+                                            ? QStringLiteral("light")
+                                            : QStringLiteral("dark"))
+                                   .arg(left)
+                                   .arg(right);
+                }
+            }
+        }
+    }
+    QVERIFY2(checked >= 2 * 20, qPrintable(QString::number(checked)));
+    QVERIFY2(covered.isEmpty(), qPrintable(covered.join(QLatin1Char('\n'))));
+}
+
+// The button label layout draws a one-color icon in its button's text color, which the theme makes
+// white for tool buttons: a field's clear X was white on white, and so was an Explorer tab's
+// (screen check, 2027-01-01).
+void AppThemeTests::clearAndCloseCrossesReadInBothThemes() {
+    constexpr double kGlyphContrast = 3.0;
+    constexpr int kFadeMs = 400;  // the clear button fades in
+    const auto restore =
+        qScopeGuard([] { sak::ui::setThemePreference(*qApp, ThemePreference::Light); });
+    for (const auto preference : {ThemePreference::Light, ThemePreference::Dark}) {
+        sak::ui::setThemePreference(*qApp, preference);
+        QWidget window;
+        auto* row = new QHBoxLayout(&window);
+        auto* field = new QLineEdit(&window);
+        field->setClearButtonEnabled(true);
+        field->setText(QStringLiteral("x"));
+        row->addWidget(field);
+        window.resize(300, 60);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTest::qWait(kFadeMs);
+        const auto* clear = field->findChild<QToolButton*>();
+        QVERIFY(clear != nullptr && clear->isVisible());
+        const QRect cross(clear->mapTo(&window, QPoint(0, 0)), clear->size());
+        const QImage image = window.grab().toImage();
+        const QColor fill = image.pixelColor(cross.topLeft() + QPoint(1, cross.height() / 2));
+        double best = 1.0;
+        for (int y = cross.top(); y <= cross.bottom(); ++y) {
+            for (int x = cross.left(); x <= cross.right(); ++x) {
+                best = std::max(best, contrastRatio(image.pixelColor(x, y), fill));
+            }
+        }
+        QVERIFY2(best >= kGlyphContrast,
+                 qPrintable(QStringLiteral("%1: the clear X is %2:1 on %3")
+                                .arg(preference == ThemePreference::Light ? QStringLiteral("light")
+                                                                          : QStringLiteral("dark"))
+                                .arg(best, 0, 'f', 2)
+                                .arg(fill.name())));
+    }
+}
+
 // UI review S22: "Explorer loaded 6 item(s)" stayed in the status bar on File Organizer and Help.
 void AppThemeTests::aTabsStatusMessageLeavesWithIt() {
     QTabWidget* tabs = mainTabs(*m_window);
@@ -1913,7 +2036,8 @@ void AppThemeTests::aSubTabsStatusMessageLeavesWithIt() {
         for (QTabWidget* sub : tabs->widget(index)->findChildren<QTabWidget*>()) {
             const QStringList wrappers = {QStringLiteral("Email tools tabs"),
                                           QStringLiteral("Application management tabs"),
-                                          QStringLiteral("Network management tabs")};
+                                          QStringLiteral("Network management tabs"),
+                                          QStringLiteral("Diagnostic tools")};
             bool file_management = false;  // the tab widget that holds Advanced Search
             for (int sub_index = 0; sub_index < sub->count(); ++sub_index) {
                 file_management |= sub->tabText(sub_index) == QStringLiteral("Advanced Search");
@@ -1945,9 +2069,10 @@ void AppThemeTests::aSubTabsStatusMessageLeavesWithIt() {
             }
         }
     }
-    // Email Tools, Application Management, Network Management and File Management.
+    // Email Tools, Application Management, Network Management with its diagnostic tools (whose
+    // messages stayed, screen check 2027-01-01) and File Management.
     checked.removeDuplicates();
-    QVERIFY2(checked.size() == 4, qPrintable(checked.join(QStringLiteral(", "))));
+    QVERIFY2(checked.size() == 5, qPrintable(checked.join(QStringLiteral(", "))));
     QVERIFY2(stayed.isEmpty(), qPrintable(stayed.join(QStringLiteral(", "))));
 }
 

@@ -23,6 +23,7 @@
 #include "sak/layout_constants.h"
 #include "sak/panel_chrome.h"
 #include "sak/quick_action_controller.h"
+#include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
 #include "sak/windows11_theme.h"
 
@@ -48,6 +49,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSplitter>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
@@ -738,6 +740,7 @@ private Q_SLOTS:
     void cleanup();
     void libraryListsBothGroupsAndCountsInTheStatusBar();
     void footerHoldsTheLibraryActions();
+    void thePanesStandOffTheirDivider();
     void statusShowsTheCheckAndEachOutcome();
     void outlineShowsTheSelectedWorkflow();
     void buttonsFollowTheSelection();
@@ -748,6 +751,7 @@ private Q_SLOTS:
     void importReviewShowsEveryPart();
     void importReviewShowsAWholeCommand();
     void outlineShowsAWholeCommand();
+    void onlyAnImportedWorkflowShowsItsOrigin();
     void outlineNamesThePartAFindingIsIn();
     void everyWordSaysWorkflow();
     void libraryNamesAreCutInTheMiddleAndWholeInTheirTooltips();
@@ -859,6 +863,16 @@ void FlowsPanelTests::footerHoldsTheLibraryActions() {
     }
     QVERIFY(!actions->isAncestorOf(panel->m_duplicate_button));
     QVERIFY(!actions->isAncestorOf(panel->m_delete_button));
+    // Five filled buttons in a row said nothing about which one matters (screen check,
+    // 2027-01-01): New workflow is filled, the rest are not.
+    QVERIFY(panel->m_new_button->styleSheet() != sak::ui::kSecondaryButtonStyle);
+    for (const QPushButton* button : {panel->m_import_button,
+                                      panel->m_export_button,
+                                      panel->m_duplicate_button,
+                                      panel->m_delete_button}) {
+        QVERIFY2(button->styleSheet() == sak::ui::kSecondaryButtonStyle,
+                 qPrintable(button->text()));
+    }
 
     // The row itself holds the Log switch and the host that shows the actions, nothing else.
     const auto* host = page.findChild<sak::PanelFooterHost*>(QString(), Qt::FindDirectChildrenOnly);
@@ -874,6 +888,19 @@ void FlowsPanelTests::footerHoldsTheLibraryActions() {
         QVERIFY2(widget == nullptr || widget == host || widget == toggle,
                  widget == nullptr ? "" : widget->metaObject()->className());
     }
+}
+
+// The list touched the divider on one side and the heading and buttons on the other (screen check,
+// 2027-01-01).
+void FlowsPanelTests::thePanesStandOffTheirDivider() {
+    Bench bench;
+    QVERIFY(bench.ready);
+    const sak::FlowsPanel* panel = bench.panel.get();
+    const auto* splitter = panel->findChild<QSplitter*>();
+    QVERIFY(splitter != nullptr);
+    QCOMPARE(splitter->count(), 2);
+    QCOMPARE(splitter->widget(0)->layout()->contentsMargins().right(), sak::ui::kSpacingMedium);
+    QCOMPARE(splitter->widget(1)->layout()->contentsMargins().left(), sak::ui::kSpacingMedium);
 }
 
 // The status bar says the count, the selected workflow's check in its color, and what the last
@@ -1173,6 +1200,20 @@ void FlowsPanelTests::importReviewShowsAWholeCommand() {
     QCOMPARE(dialog.m_commands->currentRow(), 0);
     const QString shown = dialog.m_command_text->toPlainText();
     QVERIFY2(shown.contains(QStringLiteral("PowerShell: ") + kThreeLines), qPrintable(shown));
+}
+
+// The screen check, 2027-01-01: 25 built-in workflows showed the notes of their own conversion.
+void FlowsPanelTests::onlyAnImportedWorkflowShowsItsOrigin() {
+    const QString origin = QStringLiteral("Imported from a file made by another technician.");
+    sak::flow::FlowOutline outline = threeLineOutline();
+    outline.origin = origin;
+    sak::FlowOutlineView view;
+    outline.built_in = true;
+    view.showOutline(outline);
+    QVERIFY2(!view.m_meta->text().contains(origin), qPrintable(view.m_meta->text()));
+    outline.built_in = false;
+    view.showOutline(outline);
+    QVERIFY2(view.m_meta->text().contains(origin), qPrintable(view.m_meta->text()));
 }
 
 void FlowsPanelTests::outlineShowsAWholeCommand() {
@@ -2009,10 +2050,10 @@ void FlowsPanelTests::aMissingOrInvalidDefaultChoiceStops() {
     using sak::ai::UnattendedPromptChoice;
     const sak::ai::UnattendedPrompt unset{
         .kind = sak::ai::UnattendedPromptKind::Danger,
-        .window_title = QStringLiteral("Turn On Unattended Full Access"),
+        .window_title = QStringLiteral("Turn On Unattended"),
         .heading = QStringLiteral("The assistant will change this PC without asking first."),
         .body = QStringLiteral("A question that names no default."),
-        .command_text = QStringLiteral("Local tool access: Unattended Full Access"),
+        .command_text = QStringLiteral("Access: Unattended"),
         .accept_text = QStringLiteral("Turn On"),
         .secondary_text = {},
         .cancel_text = QStringLiteral("Cancel"),

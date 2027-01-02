@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // S.A.K. Utility -- Workflows canvas: the board. Steps are boxes on a world that pans and zooms;
 // connections are SVG paths between them. Drag a box to move it, drag from its port (the dot
 // at its foot) onto another box to connect them, drag the background to pan, and use the wheel
@@ -75,7 +78,7 @@
     const head = dom.el('div', 'node-head');
     head.append(dom.el('span', 'node-kind', node.part ? 'part: ' + view.kind : view.kind || 'step'));
     if (view.risk) {
-      head.append(dom.el('span', 'node-risk', view.risk));
+      head.append(dom.el('span', 'node-risk', NS.words(view.risk)));
     }
     const badge = findingBadge(node);
     if (badge) {

@@ -56,7 +56,7 @@ to 8 or 12 by its role.
 |---|---|---|
 | Tool panel page (each side) | 12 | `kMarginMedium` |
 | Sub-tab page inside a tab pane | 12 | `kMarginMedium` |
-| Group box contents | the theme's padding: 12 top below the title, 10 sides and bottom; the group's own layout margins 0 | `kUiGroupBox*` |
+| Group box contents | the theme's padding: 12 top below the title, 10 sides and bottom; the group's own layout margins 0 (`useGroupBoxPadding`) | `kUiGroupBox*` |
 | Card (`createActionCard`, `cardFrameStyle`) | 12 padding | `kMarginMedium` |
 | Dialog and wizard page | 16 | `kMarginLarge` |
 | Wizard page, as seen: frame edge to content, header to content | 16 | `kMarginLarge` via `WizardPageInset` |
@@ -202,8 +202,9 @@ Ribbons use one size: 28 in Email Tools and 30 in Partition Manager today; both 
 
 ## 8. Chevrons [gate]
 
-One outlined chevron set: `icons8-selector-chevron-{up,down,left,right}` with its `-dark` and
-`-on-tone` drawings (`kIconSelectorChevron*`). Combo and spin arrows, a date edit's drop-down (the
+One outlined chevron set: `icons8-selector-chevron-{up,down,left,right}` with its `-dark`,
+`-on-tone` and `-disabled` drawings (`kIconSelectorChevron*`). A field that is off dims its arrow
+with its text. Combo and spin arrows, a date edit's drop-down (the
 combo's chevron, not a calendar glyph), menu indicators and split-button arrows, tree branch arrows
 (their own pair, `branch-chevron-{right,down}`: one solid stroke in the set's color, right when
 closed and down when open, at least 4.5:1 in light and 7:1 in dark at 1x),
@@ -224,6 +225,9 @@ toggle switch (`LogToggleSwitch`).
 
 - `QFormLayout` or `alignLabelColumn` so a form has one label column, left-aligned, vertically
   centered on its field, ending without a colon.
+- A label is dimmed while its field is, and is the field's buddy, so a screen reader names the field
+  by it (`installFieldLabelPolicy`). In a row that is not a form, the label ends with a colon or
+  sets its buddy itself. [gate]
 - Label column as wide as its widest label; fields take the rest (`QSizePolicy::Expanding`), except
   a field whose content has a natural width (a port, a count), which stays at its hint.
 - Rows 8 apart, label to field 12.
@@ -254,8 +258,9 @@ of a page, sidebar or menu. Not between rows of a form.
 
 ## 13. Tables and lists [gate: selection]
 
-- Multi-column tables and trees select whole rows (`SelectRows`) and a tree draws focus on the whole
-  row (`allColumnsShowFocus`). `configureStandardTable` sets the baseline.
+- Multi-column tables and trees select whole rows (`SelectRows`), and the selected row's band is
+  the focus mark. No tree sets `allColumnsShowFocus`: Qt then draws a dotted frame around the row
+  that no style sheet can remove. `configureStandardTable` sets the baseline.
 - Row 30, header 30, item padding 6, header padding 6 8, no vertical header in a read-only table.
 - Sort indicator: the 12 px outlined chevron at the right of the header text, vertically centered
   (`QHeaderView::up-arrow` / `::down-arrow`), never Qt's caret at the top of the section.
@@ -263,8 +268,11 @@ of a page, sidebar or menu. Not between rows of a form.
   and a 32 px combo on one center line; a count that has nothing to say is hidden, not left as an
   empty band.
 - Alternating rows on for tables of records; off for short pick lists.
-- The selected row is one band in the selection color: square cells, one opaque shade.
+- The selected row is one band in the selection color: square cells, one opaque shade. No cell of
+  it is transparent: over a transparent one Qt's Windows 11 style draws its accent mark, a blue
+  tick in every cell.
 - An empty view says so in its center (`view_empty_state.h`), muted 10 pt, never a blank frame.
+  What is loading is said there too, and only while there are no rows: never over them.
 - Columns (owner, 2026-11-19): every column is the user's to resize (`QHeaderView::Interactive`)
   and the last one fills the row; a double-click on a divider fits that column. At the default
   size every other column is as wide as its contents (never under its header text), and the
@@ -332,8 +340,10 @@ Details / Preview pill), every pane's outer edges, the header row included, shar
 ## 14. Tab bars and sub-tabs
 
 The main tab bar: document mode, one 20 px themed icon per tab, never elided, scroll arrows from
-the chevron set. A sub-tab bar inside a page uses the same tab style without icons, inside a pane
-with the page's 12 px margin (`test_app_theme`'s sub-tab margin check). A closable tab's close
+the chevron set. It shows whole tabs only, the first against the left arrow and the open tab among
+them (`sak::WholeTabsTabBar`). A sub-tab bar inside a page uses the same tab style without icons,
+inside a pane with the page's 12 px margin (`test_app_theme`'s sub-tab margin check). A sub-tab
+page paints no background of its own, so the pane's round corners show. A closable tab's close
 button is the one close glyph, 16 px, visible in both themes.
 
 ## 15. Toolbars and command bars

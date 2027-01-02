@@ -81,7 +81,6 @@ void FlowOutlineView::setupUi() {
     m_tree->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_tree->setAllColumnsShowFocus(true);
     m_tree->setUniformRowHeights(true);
     m_tree->setTextElideMode(Qt::ElideMiddle);
     fitColumnsToContents(m_tree->header(), kDetailsColumn);
@@ -173,7 +172,9 @@ QString FlowOutlineView::metaLine(const flow::FlowOutline& outline) {
     if (!outline.copied_from.isEmpty()) {
         parts.append(tr("Copied from %1.").arg(outline.copied_from));
     }
-    if (!outline.origin.isEmpty()) {
+    // A built-in's note says how its file was made ("... risk raised from read_only"); only an
+    // imported workflow's says where it came from.
+    if (!outline.built_in && !outline.origin.isEmpty()) {
         parts.append(outline.origin);
     }
     return parts.join(u' ');

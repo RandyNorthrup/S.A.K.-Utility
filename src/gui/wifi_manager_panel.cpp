@@ -9,6 +9,7 @@
 #include "sak/app_paths.h"
 #include "sak/checkable_header_view.h"
 #include "sak/detachable_log_window.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
@@ -125,6 +126,7 @@ static constexpr int kColCount = 6;
 WifiManagerPanel::WifiManagerPanel(QWidget* parent) : QWidget(parent) {
     setupUi();
     connectSignals();
+    onSelectionChanged();  // the buttons start as the empty form and table leave them
 }
 
 WifiManagerPanel::~WifiManagerPanel() {
@@ -296,10 +298,7 @@ void WifiManagerPanel::setupFormGroup() {
 void WifiManagerPanel::setupTableGroup() {
     m_table_group = new QGroupBox("Saved Networks", this);
     auto* layout = new QVBoxLayout(m_table_group);
-    layout->setContentsMargins(sak::ui::kMarginSmall,
-                               sak::ui::kMarginMedium,
-                               sak::ui::kMarginSmall,
-                               sak::ui::kMarginSmall);
+    useGroupBoxPadding(layout);
     layout->setSpacing(sak::ui::kSpacingSmall);
 
     setupTableSearchRow(layout);
@@ -365,8 +364,8 @@ void WifiManagerPanel::setupTableActionButtons(QVBoxLayout* layout) {
     m_delete_selected_btn = new QPushButton("Delete Selected", m_table_group);
     m_delete_selected_btn->setAccessibleName(QStringLiteral("Delete Selected Networks"));
     m_delete_selected_btn->setStyleSheet(sak::ui::kDangerButtonStyle);
-    m_add_to_windows_btn = new QPushButton("Add Selected to Windows", m_table_group);
-    m_add_to_windows_btn->setAccessibleName(QStringLiteral("Add Selected to Windows"));
+    m_add_to_windows_btn = new QPushButton("Add to Windows", m_table_group);
+    m_add_to_windows_btn->setAccessibleName(QStringLiteral("Add to Windows"));
     m_add_to_windows_btn->setStyleSheet(sak::ui::kPrimaryButtonStyle);
     m_save_table_btn = new QPushButton("Save\u2026", m_table_group);
     m_save_table_btn->setAccessibleName(QStringLiteral("Save Networks to File"));
@@ -478,6 +477,7 @@ void WifiManagerPanel::connectSignals() {
             this,
             &WifiManagerPanel::onTableDoubleClicked);
     connect(m_search_input, &QLineEdit::textChanged, this, &WifiManagerPanel::onSearchChanged);
+    connect(m_ssid_input, &QLineEdit::textChanged, this, &WifiManagerPanel::onSelectionChanged);
     connect(m_search_up_btn, &QToolButton::clicked, this, &WifiManagerPanel::onFindPrev);
     connect(m_search_down_btn, &QToolButton::clicked, this, &WifiManagerPanel::onFindNext);
     connect(
@@ -1047,7 +1047,9 @@ MultiNetworkQrDialogUi buildMultiNetworkQrDialogUi(QDialog* dlg, int network_cou
     Q_ASSERT(dlg);
 
     MultiNetworkQrDialogUi ui;
-    dlg->setWindowTitle(QString("Connect with Phone / Tablet (%1 networks)").arg(network_count));
+    dlg->setWindowTitle(
+        QString("Connect with Phone / Tablet (%1)")
+            .arg(countOf(network_count, QObject::tr("network"), QObject::tr("networks"))));
     dlg->setMinimumSize(kQrMultiDialogWidth, kQrMultiDialogHeight);
     dlg->resize(kQrMultiDialogWidth, kQrMultiDialogHeight);
 
@@ -1089,7 +1091,7 @@ MultiNetworkQrDialogUi buildMultiNetworkQrDialogUi(QDialog* dlg, int network_cou
     layout->addWidget(hint_lbl);
 
     auto* nav_bar = new QHBoxLayout();
-    ui.prev_btn = new QPushButton(QObject::tr("< Prev"), dlg);
+    ui.prev_btn = new QPushButton(QObject::tr("Previous"), dlg);
     ui.next_btn = new QPushButton(QObject::tr("Next"), dlg);
     ui.close_btn = new QPushButton("Close", dlg);
     ui.prev_btn->setStyleSheet(sak::ui::kSecondaryButtonStyle);
@@ -1619,6 +1621,7 @@ void WifiManagerPanel::onSelectionChanged() {
     }
 
     updateSaveAndInstallButtons(total, checked);
+    updateShareButtons(checked);
     m_delete_selected_btn->setEnabled(!m_network_table->selectionModel()->selectedRows().isEmpty());
 
     // Update multi-modal button tooltips to indicate source
@@ -1644,6 +1647,17 @@ void WifiManagerPanel::onSelectionChanged() {
         m_connect_phone_btn->setToolTip(
             "Show a QR code of the current network"
             " form for phone/tablet scanning");
+    }
+}
+
+void WifiManagerPanel::updateShareButtons(int checked) {
+    // What they work on is the checked networks, or the network typed in the form. With neither
+    // they were live and only said so when pressed (screen check, 2027-01-01).
+    const bool typed = !m_ssid_input->text().trimmed().isEmpty();
+    m_add_table_btn->setEnabled(typed);
+    for (QPushButton* button :
+         {m_generate_qr_btn, m_export_script_btn, m_export_macos_btn, m_connect_phone_btn}) {
+        button->setEnabled(typed || checked > 0);
     }
 }
 

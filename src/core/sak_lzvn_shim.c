@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 /*
  * Minimal C shim over the vendored Apple lzfse/lzvn reference library so the
  * C++ HFS+ decmpfs codec can call stable, allocation-managed entry points

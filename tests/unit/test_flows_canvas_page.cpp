@@ -18,6 +18,7 @@
 #include "sak/flow_web_canvas.h"
 #include "sak/flows_bridge.h"
 #include "sak/flows_panel.h"
+#include "sak/style_constants.h"
 #include "sak/web_host_policy.h"
 #include "sak/web_host_runtime.h"
 #include "sak/windows11_theme.h"
@@ -53,7 +54,7 @@ namespace {
 
 constexpr int kLoadTimeoutMs = 30'000;
 constexpr int kScriptTimeoutMs = 10'000;
-constexpr int kSettleMs = 1500;
+constexpr int kSettleMs = 1500;  // and three of the page's hello intervals (bridge.js)
 constexpr int kWindowWidth = 1000;
 constexpr int kWindowHeight = 700;
 constexpr auto kDiskCheck = "disk-check";
@@ -198,9 +199,13 @@ class FlowsCanvasPageTests : public QObject {
 
 private Q_SLOTS:
     void canvasLoadsOpensTheSelectionAndIsNeverRefused();
+    void aConnectedPageSaysHelloNoMore();
+    void aBuiltInWorkflowsTextCanBeReadAndCopied();
+    void aRiskIsSaidInWords();
     void runNoteIsShownAsTextNeverAsMarkup();
     void aRendererThatStopsGivesTheTabItsOutline();
     void aRefusedPageMessageKeepsTheTabsCanvas();
+    void scrollBarsAreTheAppsOwnPill();
 };
 
 void FlowsCanvasPageTests::canvasLoadsOpensTheSelectionAndIsNeverRefused() {
@@ -222,6 +227,120 @@ void FlowsCanvasPageTests::canvasLoadsOpensTheSelectionAndIsNeverRefused() {
         runInApplicationWorld(page, QStringLiteral("document.querySelectorAll('.node').length"))
             .toInt();
     QCOMPARE(boxes, flow::test::minimalFlow().value(QStringLiteral("nodes")).toArray().size());
+    QCOMPARE(rig.refused->count(), 0);
+}
+
+// The page went on saying hello after S.A.K. had answered, and at the fiftieth it said it could not
+// reach S.A.K. while it was working (screen check, 2027-01-01).
+// Chromium's own bar has a filled triangle at either end (screen check, 2027-01-01). A box that
+// always scrolls gives the bar's thickness away: the app's, and painted.
+void FlowsCanvasPageTests::scrollBarsAreTheAppsOwnPill() {
+    CanvasRig rig;
+    rig.load();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    const QString probe = QStringLiteral(R"JS((function () {
+      const box = document.createElement('div');
+      box.style.cssText = 'width: 100px; height: 100px; overflow: scroll';
+      document.body.appendChild(box);
+      const thumb = getComputedStyle(box, '::-webkit-scrollbar-thumb').backgroundColor;
+      const seen = [box.offsetWidth - box.clientWidth, box.offsetHeight - box.clientHeight,
+                    thumb !== 'rgba(0, 0, 0, 0)'].join(' | ');
+      box.remove();
+      return seen;
+    })())JS");
+    const QString expected = QStringLiteral("%1 | %1 | true").arg(ui::kUiScrollBarThickness);
+    QTRY_COMPARE_WITH_TIMEOUT(runInApplicationWorld(rig.page(), probe).toString(),
+                              expected,
+                              kLoadTimeoutMs);
+}
+
+void FlowsCanvasPageTests::aConnectedPageSaysHelloNoMore() {
+    CanvasRig rig;
+    rig.load();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    QWebEnginePage* page = rig.page();
+    QVERIFY(page != nullptr);
+    // The DOM's events reach every world, so this one counts what the page's own script sends.
+    QCOMPARE(runInApplicationWorld(
+                 page,
+                 QStringLiteral("window.sakHellos = 0; document.addEventListener('%1', (event) => "
+                                "{ if (String(event.detail).includes('\"hello\"')) "
+                                "{ window.sakHellos += 1; } }); window.sakHellos")
+                     .arg(QLatin1String(web_host::kPageToHostEvent)))
+                 .toInt(),
+             0);
+    postFromPage(page, QStringLiteral(R"('{"sak":"hello"}')"));
+    QCOMPARE(runInApplicationWorld(page, QStringLiteral("window.sakHellos")).toInt(), 1);
+    QTest::qWait(kSettleMs);
+    QCOMPARE(runInApplicationWorld(page, QStringLiteral("window.sakHellos")).toInt(), 1);
+}
+
+// A built-in workflow's fields were disabled: too faint to read, and a long command could not be
+// scrolled, selected or copied (screen check, 2027-01-01). Its texts are read-only instead.
+void FlowsCanvasPageTests::aBuiltInWorkflowsTextCanBeReadAndCopied() {
+    CanvasRig rig;
+    rig.load();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    rig.bridge->pushSelect(QString::fromLatin1(kDiskCheck));
+    QWebEnginePage* page = rig.page();
+    QVERIFY(page != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        runInApplicationWorld(
+            page, QStringLiteral("document.querySelectorAll('.inspector textarea').length > 0"))
+            .toBool(),
+        true,
+        kLoadTimeoutMs);
+    const auto count = [page](const QString& fields) {
+        return runInApplicationWorld(
+                   page, QStringLiteral("document.querySelectorAll('%1').length").arg(fields))
+            .toInt();
+    };
+    QCOMPARE(count(QStringLiteral(".inspector textarea:disabled, "
+                                  ".inspector input:not([type=\"checkbox\"]):disabled")),
+             0);
+    QCOMPARE(count(QStringLiteral(".inspector textarea:not([readonly])")), 0);
+    QCOMPARE(rig.refused->count(), 0);
+}
+
+// The run said "Risk: system_change", the schema's own name for it (screen check, 2027-01-01).
+void FlowsCanvasPageTests::aRiskIsSaidInWords() {
+    CanvasRig rig;
+    rig.load();
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+    const QJsonObject card{
+        {QStringLiteral("id"), QStringLiteral("card-1")},
+        {QStringLiteral("kind"), QStringLiteral("approval")},
+        {QStringLiteral("node_id"), QStringLiteral("scan")},
+        {QStringLiteral("title"), QStringLiteral("Scan the disk")},
+        {QStringLiteral("policy_class"), QStringLiteral("system_change")},
+        {QStringLiteral("choices"),
+         QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("allow")},
+                                {QStringLiteral("label"), QStringLiteral("Allow")}}}}};
+    rig.bridge->pushRunEvent(
+        QJsonObject{{QStringLiteral("run_id"), QStringLiteral("run-1")},
+                    {QStringLiteral("flow_id"), QString::fromLatin1(kDiskCheck)},
+                    {QStringLiteral("flow_name"), QStringLiteral("Disk check")},
+                    {QStringLiteral("mode"), QStringLiteral("assisted")},
+                    {QStringLiteral("state"), QStringLiteral("open")},
+                    {QStringLiteral("cards"), QJsonArray{card}}});
+    QWebEnginePage* page = rig.page();
+    QVERIFY(page != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        runInApplicationWorld(
+            page,
+            QStringLiteral("(function () { const risk = document.querySelector('.run-card .muted');"
+                           " return risk ? risk.textContent : ''; })()"))
+            .toString(),
+        QStringLiteral("Risk: system change"),
+        kLoadTimeoutMs);
     QCOMPARE(rig.refused->count(), 0);
 }
 

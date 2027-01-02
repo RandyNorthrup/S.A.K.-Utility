@@ -3,7 +3,7 @@
 
 /// @file test_app_paths_run_folder.cpp
 /// @brief The folders S.A.K. keeps below its data folder for one run: the run folder under
-///        data\temp and the web host's empty working folder data\webwd (W-D7).
+///        data\temp and the web host's empty working folder in it, webwd (W-D7).
 ///
 /// - Who may write, exactly: every ACE of each folder's DACL is read. The DACL is protected and
 ///   holds one full-access allow entry for each allowed account (SYSTEM and Administrators, plus
@@ -12,8 +12,8 @@
 /// - Exit: with the working directory inside the run folder (where the web host could leave it),
 ///   removeSessionTempDirectory still removes the folder, nothing of it is left, and the working
 ///   directory is the Windows system folder again.
-/// - data\webwd is empty and fresh; one that holds anything, or is a link, is refused. One still
-///   in use by another program (W-D9 (B)) is reused only when empty with exactly that DACL.
+/// - webwd is made new and empty in this run's folder, goes with it and comes back new. A name
+///   already taken there, or a link, is refused. A data\webwd another account left does not matter.
 /// - childWorkingDirectory is the working directory captured once at start, whatever follows.
 
 #include "sak/app_paths.h"
@@ -30,6 +30,8 @@
 #include <QtTest/QtTest>
 
 #include <array>
+#include <expected>
+#include <string>
 #include <vector>
 
 #include <windows.h>
@@ -185,17 +187,7 @@ QStringList daclProblems(const FolderDacl& dacl, const QStringList& writers) {
     return problems;
 }
 
-/// The run folder's DACL as SDDL, written out here on purpose (not taken from the product):
-/// SYSTEM and Administrators, plus the person running it when not elevated.
-QString expectedSddl() {
-    QString sddl = QStringLiteral("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-    if (!sak::ElevationManager::isElevated()) {
-        sddl += QStringLiteral("(A;OICI;FA;;;%1)").arg(currentUserSid());
-    }
-    return sddl;
-}
-
-/// A folder data\<name> made as an earlier run would have left it, with the DACL @p sddl.
+/// The folder @p path made with the DACL @p sddl, as another account's run would have left it.
 bool makeFolderWithDacl(const QString& path, const QString& sddl) {
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -211,16 +203,26 @@ bool makeFolderWithDacl(const QString& path, const QString& sddl) {
     return made;
 }
 
-/// What a program an earlier run started does with its working directory: holds the folder open
-/// without FILE_SHARE_DELETE, so it cannot be removed.
-HANDLE holdLikeAWorkingDirectory(const QString& path) {
-    return CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(),
-                       FILE_TRAVERSE | SYNCHRONIZE,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE,
-                       nullptr,
-                       OPEN_EXISTING,
-                       FILE_FLAG_BACKUP_SEMANTICS,
-                       nullptr);
+/// Take @p path, a folder this account owns but may not open, back and remove it.
+bool giveToEveryoneAndRemove(const QString& path) {
+    std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;OICI;FA;;;WD)", SDDL_REVISION_1, &descriptor, nullptr) == 0) {
+        return false;
+    }
+    const bool opened = SetFileSecurityW(native.c_str(), DACL_SECURITY_INFORMATION, descriptor) !=
+                        0;
+    LocalFree(descriptor);
+    return opened && RemoveDirectoryW(native.c_str()) != 0;
+}
+
+constexpr auto kEverything = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
+
+/// The web host's folder, asked for exactly as webHostServices() does.
+std::expected<QString, QString> engineFolder() {
+    return sak::app_paths::establishRunSubfolder(QLatin1String(sak::web_host::kEngineFolderName),
+                                                 sak::web_host::engineFolderReaderAces());
 }
 
 QString systemFolder() {
@@ -238,11 +240,12 @@ private Q_SLOTS:
     void initTestCase();
     void runFolder_onlyAllowedAccountsMayWrite();
     void runFolder_goneAfterShutdownEvenAsWorkingDirectory();
-    void engineFolder_isEmptyWithTheRunFolderDacl();
-    void engineFolder_refusesContentAndLinks();
-    void engineFolder_inUseIsReusedOnlyWithItsExactDacl();
-    void engineFolder_inUseIsRefusedWithAnyOtherDacl();
+    void engineFolder_isEmptyInTheRunFolderWithItsDacl();
+    void engineFolder_goesWithTheRunFolderAndComesBackNew();
+    void engineFolder_oneAnotherAccountLeftIsNoObstacle();
+    void engineFolder_refusesATakenNameAndALink();
     void childWorkingDirectory_isTheOneCapturedAtStart();
+    void cleanupTestCase();
 };
 
 void AppPathsRunFolderTest::initTestCase() {
@@ -272,79 +275,77 @@ void AppPathsRunFolderTest::runFolder_goneAfterShutdownEvenAsWorkingDirectory() 
     QVERIFY2(left.isEmpty(), qPrintable(left.join(QLatin1Char(' '))));
 }
 
-void AppPathsRunFolderTest::engineFolder_isEmptyWithTheRunFolderDacl() {
-    const auto folder = sak::app_paths::establishEmptyDataFolder(
-        QLatin1String(sak::web_host::kEngineFolderName), sak::web_host::engineFolderReaderAces());
+void AppPathsRunFolderTest::engineFolder_isEmptyInTheRunFolderWithItsDacl() {
+    const auto folder = engineFolder();
     QVERIFY2(folder.has_value(), folder.has_value() ? "" : qPrintable(folder.error()));
-    QVERIFY(QDir(*folder).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System |
-                                  QDir::NoDotAndDotDot));
+    QVERIFY(QDir(*folder).isEmpty(kEverything));
+    QCOMPARE(QFileInfo(*folder).absolutePath().toLower(),
+             QDir::cleanPath(sak::app_paths::sessionTempDirectory()).toLower());
     const QStringList problems = daclProblems(readDacl(*folder), allowedWriters());
     QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral("; "))));
-    QCOMPARE(
-        sak::app_paths::establishEmptyDataFolder(QLatin1String(sak::web_host::kEngineFolderName),
-                                                 sak::web_host::engineFolderReaderAces())
-            .value_or(QString()),
-        *folder);
+    QCOMPARE(engineFolder().value_or(QString()), *folder);
 }
 
-void AppPathsRunFolderTest::engineFolder_refusesContentAndLinks() {
-    const QString data = sak::app_paths::dataRoot();
+void AppPathsRunFolderTest::engineFolder_goesWithTheRunFolderAndComesBackNew() {
+    const auto first = engineFolder();
+    QVERIFY2(first.has_value(), first.has_value() ? "" : qPrintable(first.error()));
+    const QString run = sak::app_paths::sessionTempDirectory();
+    QVERIFY(QDir::setCurrent(*first));
+    sak::app_paths::removeSessionTempDirectory();
+    QVERIFY2(!QFileInfo::exists(*first), qPrintable(*first));
+    QVERIFY2(!QFileInfo::exists(run), qPrintable(run));
+    const auto second = engineFolder();
+    QVERIFY2(second.has_value(), second.has_value() ? "" : qPrintable(second.error()));
+    QVERIFY(*second != *first);
+    QVERIFY(QFileInfo(*second).isDir());
+}
+
+// A run as administrator, by another account or on another PC leaves folders this account cannot
+// open. None of them may keep the chat from starting (found on the signed 0.10.0-rc.1, 2027-01-01:
+// data\webwd outlived an administrator's run, and the chat never started again for anybody else).
+void AppPathsRunFolderTest::engineFolder_oneAnotherAccountLeftIsNoObstacle() {
+    const QString name = QLatin1String(sak::web_host::kEngineFolderName);
+    const QString foreign = QDir(sak::app_paths::dataRoot()).filePath(name);
+    QVERIFY2(!QFileInfo::exists(foreign), qPrintable(foreign));
+    QVERIFY(makeFolderWithDacl(foreign, QStringLiteral("D:P(A;OICI;FA;;;SY)")));
+    const auto folder = engineFolder();
+    const bool untouched = QFileInfo(foreign).isDir();
+    QVERIFY(giveToEveryoneAndRemove(foreign));
+    QVERIFY2(folder.has_value(), folder.has_value() ? "" : qPrintable(folder.error()));
+    QVERIFY(untouched);
+    QVERIFY(QDir::cleanPath(*folder).compare(QDir::cleanPath(foreign), Qt::CaseInsensitive) != 0);
+}
+
+void AppPathsRunFolderTest::engineFolder_refusesATakenNameAndALink() {
+    const auto run = sak::app_paths::establishSessionTempDirectory();
+    QVERIFY2(run.has_value(), run.has_value() ? "" : qPrintable(run.error()));
+    const QDir run_folder(*run);
     const QString full = QStringLiteral("webwd-test-full");
-    QVERIFY(QDir(data).mkpath(full));
-    QFile planted(QDir(data).filePath(full + QStringLiteral("/planted.txt")));
+    QVERIFY(run_folder.mkpath(full));
+    QFile planted(run_folder.filePath(full + QStringLiteral("/planted.txt")));
     QVERIFY(planted.open(QIODevice::WriteOnly));
     planted.write("x");
     planted.close();
-    QVERIFY(!sak::app_paths::establishEmptyDataFolder(full, {}).has_value());
+    QVERIFY(!sak::app_paths::establishRunSubfolder(full, {}).has_value());
     QVERIFY(planted.exists());
 
-    const QString target = QDir(data).filePath(QStringLiteral("webwd-test-canary"));
-    QVERIFY(QDir(data).mkpath(QStringLiteral("webwd-test-canary")));
+    const QString target = run_folder.filePath(QStringLiteral("webwd-test-canary"));
+    QVERIFY(run_folder.mkpath(QStringLiteral("webwd-test-canary")));
     QFile canary(target + QStringLiteral("/canary.txt"));
     QVERIFY(canary.open(QIODevice::WriteOnly));
     canary.write("canary");
     canary.close();
     const QString link = QStringLiteral("webwd-test-link");
-    QVERIFY(sak::test::createJunction(QDir(data).filePath(link), target));
-    QVERIFY(!sak::app_paths::establishEmptyDataFolder(link, {}).has_value());
-    QVERIFY(QFileInfo(QDir(data).filePath(link)).isJunction());
+    QVERIFY(sak::test::createJunction(run_folder.filePath(link), target));
+    QVERIFY(!sak::app_paths::establishRunSubfolder(link, {}).has_value());
+    QVERIFY(QFileInfo(run_folder.filePath(link)).isJunction());
     QVERIFY(canary.exists());
 
-    QVERIFY(QDir(data).rmdir(link));  // the junction itself, not its target
-    QVERIFY(QDir(QDir(data).filePath(full)).removeRecursively());
-    QVERIFY(QDir(target).removeRecursively());
+    QVERIFY(run_folder.rmdir(link));  // the junction itself, not its target
 }
 
-void AppPathsRunFolderTest::engineFolder_inUseIsReusedOnlyWithItsExactDacl() {
-    const QString name = QStringLiteral("webwd-test-in-use");
-    const QString path = QDir(sak::app_paths::dataRoot()).filePath(name);
-    QVERIFY(!QFileInfo::exists(path) || QDir(path).removeRecursively());
-    QVERIFY(makeFolderWithDacl(path, expectedSddl()));
-    HANDLE child = holdLikeAWorkingDirectory(path);
-    QVERIFY(child != INVALID_HANDLE_VALUE);
-    const auto reused = sak::app_paths::establishEmptyDataFolder(name, {});
-    CloseHandle(child);
-    QVERIFY2(reused.has_value(), reused.has_value() ? "" : qPrintable(reused.error()));
-    QCOMPARE(QDir::cleanPath(*reused).toLower(), QDir::cleanPath(path).toLower());
-    const QStringList problems = daclProblems(readDacl(path), allowedWriters());
-    QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral("; "))));
-}
-
-void AppPathsRunFolderTest::engineFolder_inUseIsRefusedWithAnyOtherDacl() {
-    const QString name = QStringLiteral("webwd-test-in-use-other-dacl");
-    const QString path = QDir(sak::app_paths::dataRoot()).filePath(name);
-    QVERIFY(!QFileInfo::exists(path) || QDir(path).removeRecursively());
-    // One read entry more than S.A.K. writes: a folder it did not make, or one changed since.
-    QVERIFY(makeFolderWithDacl(path, expectedSddl() + QStringLiteral("(A;OICI;0x1200a9;;;BU)")));
-    HANDLE child = holdLikeAWorkingDirectory(path);
-    QVERIFY(child != INVALID_HANDLE_VALUE);
-    const auto refused = sak::app_paths::establishEmptyDataFolder(name, {});
-    CloseHandle(child);
-    QVERIFY(!refused.has_value());
-    QVERIFY2(refused.error().contains(QStringLiteral("its permissions are not the ones")),
-             qPrintable(refused.error()));
-    QVERIFY(QFileInfo(path).isDir());
-    QVERIFY(QDir(sak::app_paths::dataRoot()).rmdir(name));
+void AppPathsRunFolderTest::cleanupTestCase() {
+    sak::app_paths::removeSessionTempDirectory();
 }
 
 void AppPathsRunFolderTest::childWorkingDirectory_isTheOneCapturedAtStart() {

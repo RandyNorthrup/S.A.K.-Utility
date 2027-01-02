@@ -1,9 +1,13 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // S.A.K. Utility -- Workflows canvas: the page itself. It opens the workflow the Workflows tab
 // selects, lets the technician change it on the board and in the inspector, has S.A.K. check
 // it as they go (at most one check per pause in editing), and saves it over the revision it was
 // opened at. A save that is no longer over what is stored is refused and offered a reload,
-// never merged. Deleting, the reason for a save that removes steps, importing and exporting are
-// S.A.K.'s own dialogs, not the page's. The page draws no status line: S.A.K.'s status bar
+// never merged. Duplicate, Delete, Import and Export are the tab's own buttons, beside the page,
+// and the reason for a save that removes steps is S.A.K.'s own dialog. The page draws no status
+// line: S.A.K.'s status bar
 // says what each change did. A run of the stored workflow (Step by step or Run all) is shown in
 // the run view (run.js) in place of the board.
 'use strict';
@@ -71,8 +75,9 @@
     ui.save.disabled = !editable || !S.dirty || busy;
     ui.undo.disabled = !editable || S.undo.length === 0;
     ui.redo.disabled = !editable || S.redo.length === 0;
-    ui.remove.disabled = !editable;
     ui.runTools.forEach(function (control) { control.disabled = !open || S.dirty; });
+    // With no workflow open there is nothing for the tools to act on, so they are not shown.
+    ui.bar.hidden = !S.doc;
     ui.empty.hidden = open || running;
     ui.main.hidden = !open;
   }
@@ -318,14 +323,6 @@
     NS.run.start(S.flowId, mode);
   }
 
-  function simple(type, fields) {
-    bridge.request(type, fields).then(function (reply) {
-      if (!reply.ok) {
-        failed(reply);
-      }
-    });
-  }
-
   function undoRedo(forward) {
     if (forward ? model.redo() : model.undo()) {
       NS.inspector.showEdit();
@@ -364,33 +361,28 @@
       dom.button('Add part...', 'Add a step that uses a part from the library', showParts),
       dom.button('Delete selected', 'Remove the selected step or connection (Delete)',
         deleteSelected)];
-    return ui.editTools.concat([ui.undo, ui.redo]);
+    return [dom.selectBox(ui.kindMenu)].concat(ui.editTools.slice(1), [ui.undo, ui.redo]);
   }
 
   function openButtons() {
     ui.save = dom.button('Save', 'Save this workflow (Ctrl+S)', function () { save(); },
       'btn btn-primary');
-    ui.remove = dom.button('Delete...', 'Move this workflow to the workflow trash',
-      function () { simple('remove', { id: S.flowId }); });
     ui.openTools = [
       dom.button('Fit', 'Show the whole workflow (F)', function () { NS.board.fit(); }),
       dom.button('Check', 'Check this workflow now', function () { lastChecked = ''; runCheck(); }),
-      dom.button('Versions', 'Show the kept versions of this workflow', showHistory),
-      dom.button('Duplicate', 'Make an editable copy of this workflow',
-        function () { simple('duplicate', { id: S.flowId }); }),
-      dom.button('Export...', 'Save this workflow as a .sakflow file',
-        function () { simple('export', { id: S.flowId }); })];
+      dom.button('Versions', 'Show the kept versions of this workflow', showHistory)];
     ui.runTools = [
       dom.button('Step by step', 'Run this workflow, asking before every step',
         function () { runFlow('assisted'); }),
       dom.button('Run all', 'Run this workflow without asking, after one confirmation; a ' +
         'step that can erase data or stop Windows from starting is refused',
         function () { runFlow('unattended'); })];
-    return ui.openTools.concat(ui.runTools, [ui.remove, ui.save]);
+    return ui.openTools.concat(ui.runTools, [ui.save]);
   }
 
   function buildToolbar() {
     const bar = dom.el('div', 'toolbar');
+    ui.bar = bar;
     ui.title = dom.el('span', 'toolbar-title', '');
     bar.append(...editButtons(), dom.el('span', 'toolbar-gap', ''), ui.title,
       dom.el('span', 'toolbar-gap', ''), ...openButtons());
@@ -399,9 +391,7 @@
 
   function buildEmpty() {
     const empty = dom.el('div', 'empty');
-    empty.append(dom.el('p', 'muted', 'Select a workflow in the library to see it here.'),
-      dom.button('Import...', 'Review a .sakflow file and add its workflow',
-        function () { simple('import', {}); }));
+    empty.append(dom.el('p', 'muted', 'Select a workflow in the library to see it here.'));
     return empty;
   }
 

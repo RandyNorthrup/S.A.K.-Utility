@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # What the CI toolchain's pinned download (.github/actions/windows-build-env/pinned_download.ps1) retries,
 # what it refuses, and when it uses a cached copy. Invoke-WebRequest is replaced by a function that answers
 # from a script, so no network is used and the waits are zero.

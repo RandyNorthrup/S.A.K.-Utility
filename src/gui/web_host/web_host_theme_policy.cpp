@@ -131,6 +131,16 @@ QString themeUpdateScript(const ThemeInputs& inputs) {
              QString::fromUtf8(QJsonDocument(base).toJson(QJsonDocument::Compact)));
 }
 
+QString pageRulesScript(const QString& rules) {
+    // As a JSON array, so the rules reach the script as one string whatever is in them.
+    const QByteArray quoted = QJsonDocument(QJsonArray{rules}).toJson(QJsonDocument::Compact);
+    return QStringLiteral(
+               "(function (rules) { const sheet = new CSSStyleSheet(); "
+               "sheet.replaceSync(rules[0]); "
+               "document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; })(%1);")
+        .arg(QString::fromUtf8(quoted));
+}
+
 QString windowColor(ThemeMode mode) {
     return QLatin1String(paletteSpec(mode).window);
 }

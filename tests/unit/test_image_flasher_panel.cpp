@@ -526,7 +526,7 @@ private Q_SLOTS:
                  qPrintable(QStringLiteral("%1 px tall and scrolling, with %2 px of room")
                                 .arg(dialog.height())
                                 .arg(screen_room)));
-        // One filled button, Download & Build ISO; Fetch Builds and Browse are secondary (review
+        // One filled button, Download and Build ISO; Fetch Builds and Browse are secondary (review
         // 6: two filled buttons beside a disabled third).
         QStringList filled;
         for (const auto* button : dialog.findChildren<QPushButton*>()) {
@@ -534,7 +534,7 @@ private Q_SLOTS:
                 filled << button->text();
             }
         }
-        QCOMPARE(filled, QStringList{QStringLiteral("Download && Build ISO")});
+        QCOMPARE(filled, QStringList{QStringLiteral("Download and Build ISO")});
         // With room for all of it, as on a 1080-line screen, nothing scrolls.
         constexpr int kTallRoom = 1040;
         dialog.fitToHeight(kTallRoom);
@@ -736,6 +736,8 @@ private Q_SLOTS:
     void aVentoyOnlyImageGoesToAVentoyDrive();
     void erasingForVentoyTakesTheTypedWord();
     void theDownloadDialogDoesNotOfferSaksOwnTools();
+    void theDownloadDialogSaysWhatToDoFirst();
+    void theDownloadDialogSaysWhenTheLookUpIsOver();
     void theMicrosoftPageOpensInTheChildWorkingDirectory();
     void aDistributionHomepageOpensInTheChildWorkingDirectory();
     void shredOsStillGetsASaveLocation();
@@ -1003,6 +1005,45 @@ void ImageFlasherPanelTests::theDownloadDialogDoesNotOfferSaksOwnTools() {
         hirens = hirens || text.startsWith(QStringLiteral("Hiren's BootCD PE"));
     }
     QVERIFY(hirens);
+}
+
+// The dialog opened with its right half blank (screen check, 2027-01-01): it says what selecting an
+// image does, until one is selected.
+void ImageFlasherPanelTests::theDownloadDialogSaysWhatToDoFirst() {
+    LinuxISODownloader downloader;
+    LinuxISODownloadDialog dialog(&downloader);
+    const auto says_it = [&dialog]() {
+        const auto labels = dialog.findChildren<QLabel*>();
+        return std::ranges::any_of(labels, [](const QLabel* label) {
+            return label->text().startsWith(QStringLiteral("Select an image to see"));
+        });
+    };
+    QVERIFY(says_it());
+    auto* list = dialog.findChild<QListWidget*>();
+    QVERIFY(list != nullptr && list->count() > 0);
+    list->setCurrentRow(0);
+    QVERIFY(!says_it());
+}
+
+// "Checking each vendor for its current release..." stayed under the list for good when no image
+// was selected, long after the last vendor had answered.
+void ImageFlasherPanelTests::theDownloadDialogSaysWhenTheLookUpIsOver() {
+    LinuxISODownloader downloader;
+    LinuxISODownloadDialog dialog(&downloader);
+    const QString select = QStringLiteral("Select an image to download.");
+    QLabel* status = nullptr;
+    for (QLabel* label : dialog.findChildren<QLabel*>()) {
+        status = label->text() == select ? label : status;
+    }
+    QVERIFY(status != nullptr);
+    // As showing the dialog leaves it; shown here, it would ask the vendors.
+    status->setText(QStringLiteral("Checking each vendor for its current release..."));
+    Q_EMIT downloader.releasesLookedUp();
+    QCOMPARE(status->text(), select);
+    // A line put there meanwhile stays.
+    status->setText(QStringLiteral("Downloading"));
+    Q_EMIT downloader.releasesLookedUp();
+    QCOMPARE(status->text(), QStringLiteral("Downloading"));
 }
 
 namespace {

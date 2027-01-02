@@ -8,6 +8,7 @@
 
 #include "sak/advanced_search_worker.h"
 #include "sak/config_manager.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 
@@ -212,6 +213,8 @@ void AdvancedSearchController::onWorkerFinished() {
         }
     }
     Q_EMIT searchFinished(m_total_matches, m_total_files, complete);
+    const QString matches = countOf(m_total_matches, tr("match"), tr("matches"));
+    const QString files = countOf(m_total_files, tr("file"), tr("files"));
     if (!complete) {
         if (m_worker) {
             logWarning("AdvancedSearchController: search incomplete -- {}",
@@ -219,18 +222,15 @@ void AdvancedSearchController::onWorkerFinished() {
         }
         // Short enough to read whole beside the progress bar; the log names what was missed
         // (review 3, N6: cut at "may be missing matc").
-        Q_EMIT statusMessage(tr("Search incomplete: %1 matches in %2 files, %3 not searched "
-                                "(see the log)")
-                                 .arg(m_total_matches)
-                                 .arg(m_total_files)
+        Q_EMIT statusMessage(tr("Search incomplete: %1 in %2, %3 not searched (see the log)")
+                                 .arg(matches, files)
                                  .arg(m_incomplete_reasons.size()),
                              kSearchStatusMessageMs);
         setState(State::Idle);
         return;
     }
-    Q_EMIT statusMessage(
-        tr("Search complete: %1 matches in %2 files").arg(m_total_matches).arg(m_total_files),
-        kSearchStatusMessageMs);
+    Q_EMIT statusMessage(tr("Search complete: %1 in %2").arg(matches, files),
+                         kSearchStatusMessageMs);
     setState(State::Idle);
 }
 
@@ -245,9 +245,9 @@ void AdvancedSearchController::onWorkerFailed(int errorCode, const QString& erro
 
 void AdvancedSearchController::onWorkerCancelled() {
     Q_EMIT searchCancelled();
-    Q_EMIT statusMessage(
-        tr("Search canceled: %1 matches found before cancellation").arg(m_total_matches),
-        kSearchStatusMessageMs);
+    Q_EMIT statusMessage(tr("Search canceled: %1 found before cancellation")
+                             .arg(countOf(m_total_matches, tr("match"), tr("matches"))),
+                         kSearchStatusMessageMs);
     setState(State::Idle);
 }
 

@@ -21,6 +21,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalSpy>
@@ -56,6 +57,8 @@ class AdvancedUninstallPanelTests : public QObject {
 private Q_SLOTS:
     void installFolderIsMeasuredOnDemandAndCached();
     void versionSizeAndDateColumnsFitWhatTheyHold();
+    void eachLeftoverSaysWhatItIs();
+    void theDeleteQuestionKnowsTheRecycleBin();
     void remoteInstallFolderOffersNoMeasurement();
     void addToBatchTicksTheProgramsRow();
     void ticksSurviveTheSearchText();
@@ -256,8 +259,14 @@ void AdvancedUninstallPanelTests::theToolbarAndListToolsAreSecondary() {
 
 void AdvancedUninstallPanelTests::aRefreshSaysLoadingOnlyOverAnEmptyList() {
     sak::AdvancedUninstallPanel panel;
+    // Before the first list it says how to get one, and after one that it has none to show
+    // (screen check, 2027-01-01: "No programs found" before anything had been looked for).
+    QCOMPARE(panel.m_program_empty_state->overlayText(),
+             QStringLiteral("Click Refresh to list the installed programs"));
     panel.onEnumerationStarted();
     QVERIFY(panel.m_program_empty_state->isOverlayVisible());
+    panel.onEnumerationFinished({});
+    QCOMPARE(panel.m_program_empty_state->overlayText(), QStringLiteral("No programs match"));
     sak::ProgramInfo program;
     program.displayName = QStringLiteral("Notepad++ (64-bit x64)");
     panel.onEnumerationFinished({program});
@@ -440,6 +449,51 @@ void AdvancedUninstallPanelTests::theCountsAreStatusAndTheActionsAreInTheFooter(
              static_cast<int>(sak::FooterRole::Action));
     QCOMPARE(panel.m_cancel_button->property(sak::kFooterRoleProperty).toInt(),
              static_cast<int>(sak::FooterRole::Cancel));
+}
+
+// The leftovers table never said what an item is, whose account it is in (owner's ruling,
+// 2026-11-17) or why it cannot be ticked: all of that was worked out and dropped.
+void AdvancedUninstallPanelTests::eachLeftoverSaysWhatItIs() {
+    sak::AdvancedUninstallPanel panel;
+    sak::LeftoverItem item;
+    item.path = QStringLiteral("D:/Profiles/alex/7-Zip");
+    item.description = QStringLiteral("Settings folder -- belongs to the account alex");
+    item.risk = sak::LeftoverItem::RiskLevel::Review;
+    panel.displayLeftovers({item});
+    QTableWidget* table = panel.m_leftover_table;
+    QCOMPARE(table->horizontalHeaderItem(sak::AdvancedUninstallPanel::kLeftoverColDetails)->text(),
+             QStringLiteral("Details"));
+    QCOMPARE(table->item(0, sak::AdvancedUninstallPanel::kLeftoverColDetails)->text(),
+             QStringLiteral("Settings folder - belongs to the account alex"));
+    QVERIFY(sak::hasReadableColumns(table->horizontalHeader()));
+}
+
+// "This action cannot be undone." was asked with Use Recycle Bin on as well, where the files and
+// folders can be put back.
+void AdvancedUninstallPanelTests::theDeleteQuestionKnowsTheRecycleBin() {
+    sak::AdvancedUninstallPanel panel;
+    sak::LeftoverItem item;
+    item.path = QStringLiteral("C:/ProgramData/7-Zip");
+    item.risk = sak::LeftoverItem::RiskLevel::Safe;
+    panel.displayLeftovers({item});
+    const auto question = [&panel](bool recycle_bin) {
+        panel.m_controller->setUseRecycleBin(recycle_bin);
+        QString said;
+        QTimer::singleShot(0, &panel, [&said] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                said = box->text();
+                box->button(QMessageBox::No)->click();
+            }
+        });
+        panel.onDeleteSelectedLeftovers();
+        return said;
+    };
+    const QString undone = QStringLiteral("This action cannot be undone.");
+    const QString recycled = QStringLiteral("Files and folders go to the Recycle Bin.");
+    const QString for_good = question(false);
+    QVERIFY2(for_good.contains(undone) && !for_good.contains(recycled), qPrintable(for_good));
+    const QString to_the_bin = question(true);
+    QVERIFY2(to_the_bin.contains(recycled) && !to_the_bin.contains(undone), qPrintable(to_the_bin));
 }
 
 // Review 3 (S15): a fixed Version column cut "10.0.19640...." beside half-empty Size and Install

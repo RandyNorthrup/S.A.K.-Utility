@@ -508,8 +508,10 @@ QColor rowSelectionColor() {
 }
 
 QColor rowSubtleSelectionColor() {
-    const QColor hover = rowHoverColor();
-    const QColor base = QApplication::palette().color(QPalette::Base);
+    return subtleSelectionColor(rowHoverColor(), QApplication::palette().color(QPalette::Base));
+}
+
+QColor subtleSelectionColor(const QColor& hover, const QColor& base) {
     const auto stepped = [](int over, int under) {
         return std::clamp(under + (kSubtleSelectionHoverSteps * (over - under)), 0, kChannelMax);
     };

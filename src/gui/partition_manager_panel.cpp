@@ -39,6 +39,7 @@
 #include "sak/ribbon_tool_button.h"
 #include "sak/rich_text_safety.h"
 #include "sak/running_operations.h"
+#include "sak/section_separator.h"
 #include "sak/style_constants.h"
 #include "sak/view_empty_state.h"
 #include "sak/volume_check_outcome.h"
@@ -1536,8 +1537,19 @@ QIcon icons8RibbonIcon(const QString& icon_path) {
     // disabled Cancel, Discard, Undo or Redo look ready to press.
     const QPixmap normal = QIcon(icon_path).pixmap(icon_size);
     QStyleOption option;
-    icon.addPixmap(QApplication::style()->generatedIconPixmap(QIcon::Disabled, normal, &option),
-                   QIcon::Disabled);
+    QPixmap grayed = QApplication::style()->generatedIconPixmap(QIcon::Disabled, normal, &option);
+    // The gray alone is light, and on the dark ribbon still looked ready to press; faded, it reads
+    // as disabled on either.
+    constexpr qreal kDisabledIconOpacity = 0.5;
+    QPixmap faded(grayed.size());
+    faded.setDevicePixelRatio(grayed.devicePixelRatio());
+    faded.fill(Qt::transparent);
+    {
+        QPainter painter(&faded);
+        painter.setOpacity(kDisabledIconOpacity);
+        painter.drawPixmap(0, 0, grayed);
+    }
+    icon.addPixmap(faded, QIcon::Disabled);
     icon.addFile(icon_path, icon_size, QIcon::Active);
     icon.addFile(icon_path, icon_size, QIcon::Selected);
     return icon;
@@ -4780,8 +4792,9 @@ ClusterSizeWidgets addClusterSizeControls(PartitionOperationDialog& dialog,
     backup_layout->setSpacing(ui::kSpacingSmall);
     widgets.backup_directory = new QLineEdit(&dialog);
     widgets.backup_directory->setAccessibleName(QObject::tr("Cluster backup directory"));
-    widgets.browse_backup = new QPushButton(QObject::tr("Browse"), &dialog);
+    widgets.browse_backup = new QPushButton(QObject::tr("Browse..."), &dialog);
     widgets.browse_backup->setAccessibleName(QObject::tr("Browse cluster backup directory"));
+    widgets.browse_backup->setStyleSheet(ui::kSecondaryButtonStyle);
     backup_layout->addWidget(widgets.backup_directory, 1);
     backup_layout->addWidget(widgets.browse_backup);
 
@@ -4937,8 +4950,9 @@ BackupRestoreWidgets addBackupRestoreControls(PartitionOperationDialog& dialog,
     backup_layout->setSpacing(ui::kSpacingSmall);
     widgets.backup_directory = new QLineEdit(&dialog);
     widgets.backup_directory->setAccessibleName(backup_accessible_name);
-    widgets.browse_backup = new QPushButton(QObject::tr("Browse"), &dialog);
+    widgets.browse_backup = new QPushButton(QObject::tr("Browse..."), &dialog);
     widgets.browse_backup->setAccessibleName(browse_accessible_name);
+    widgets.browse_backup->setStyleSheet(ui::kSecondaryButtonStyle);
     backup_layout->addWidget(widgets.backup_directory, 1);
     backup_layout->addWidget(widgets.browse_backup);
     widgets.confirmation = new QCheckBox(confirmation_text, &dialog);
@@ -5164,8 +5178,9 @@ AllocateFreeSpaceWidgets addAllocateFreeSpaceControls(PartitionOperationDialog& 
     backup_layout->setSpacing(ui::kSpacingSmall);
     widgets.backup_directory = new QLineEdit(&dialog);
     widgets.backup_directory->setAccessibleName(QObject::tr("Allocate donor backup directory"));
-    widgets.browse_backup = new QPushButton(QObject::tr("Browse"), &dialog);
+    widgets.browse_backup = new QPushButton(QObject::tr("Browse..."), &dialog);
     widgets.browse_backup->setAccessibleName(QObject::tr("Browse allocate donor backup directory"));
+    widgets.browse_backup->setStyleSheet(ui::kSecondaryButtonStyle);
     backup_layout->addWidget(widgets.backup_directory, 1);
     backup_layout->addWidget(widgets.browse_backup);
 
@@ -8074,6 +8089,15 @@ QString secureEraseGateText(const PartitionDiskInfo* disk) {
     if (!diskLooksSecureEraseCapable(disk)) {
         return QObject::tr("Blocked: selected disk is not reported as SSD/NVMe");
     }
+    if (disk->is_boot) {
+        return QObject::tr("Blocked: this PC starts from the selected disk");
+    }
+    if (disk->is_read_only) {
+        return QObject::tr("Blocked: the selected disk is read-only");
+    }
+    if (disk->is_dynamic || disk->is_storage_spaces) {
+        return QObject::tr("Blocked: dynamic disks and Storage Spaces cannot be erased here");
+    }
     return QObject::tr("Ready: queue ReTrim plus clear-level wipe through Apply");
 }
 
@@ -8674,6 +8698,25 @@ private:
     const QComboBox* m_required_choice{nullptr};
 };
 
+/// A wizard page whose Next waits until its one required field says something.
+class RequiredFieldWizardPage final : public QWizardPage {
+public:
+    explicit RequiredFieldWizardPage(QWidget* parent = nullptr) : QWizardPage(parent) {}
+
+    void setRequiredField(const QLineEdit* field) {
+        m_field = field;
+        connect(m_field, &QLineEdit::textChanged, this, &QWizardPage::completeChanged);
+    }
+
+    [[nodiscard]] bool isComplete() const override {
+        return QWizardPage::isComplete() && m_field != nullptr &&
+               !m_field->text().trimmed().isEmpty();
+    }
+
+private:
+    const QLineEdit* m_field{nullptr};
+};
+
 struct WizardReviewSpec {
     QString operation;
     QString source;
@@ -8783,10 +8826,13 @@ QLabel* addWizardReviewText(QWizardPage* page, QVBoxLayout* layout) {
     return review;
 }
 
-void addSourcePage(QWizard* wizard, const QString& title, const QString& source_text) {
+void addSourcePage(QWizard* wizard,
+                   const QString& title,
+                   const QString& subtitle,
+                   const QString& source_text) {
     auto* page = new QWizardPage(wizard);
     page->setTitle(title);
-    page->setSubTitle(QStringLiteral("What the wizard copies from."));
+    page->setSubTitle(subtitle);
     auto* layout = new QVBoxLayout(page);
     auto* source = new QLabel(source_text, page);
     source->setWordWrap(true);
@@ -9058,7 +9104,10 @@ std::optional<PartitionWizardResult> runDiskCopyWizard(const DiskCopyWizardConfi
     useAppWizardStyle(&wizard);
     wizard.setWindowTitle(config.title);
     wizard.setAccessibleName(config.title);
-    addSourcePage(&wizard, QStringLiteral("Source"), config.source_identity);
+    addSourcePage(&wizard,
+                  QStringLiteral("Source"),
+                  QStringLiteral("What the wizard copies from."),
+                  config.source_identity);
 
     DiskCopyWizardWidgets widgets;
     addDiskTargetPage(&wizard, config, &widgets);
@@ -9112,7 +9161,7 @@ void addPartitionRegionChoice(QComboBox* combo, const UnallocatedRegion& region)
 void addPartitionTargetPage(QWizard* wizard,
                             const PartitionInventory& inventory,
                             PartitionCopyWizardWidgets* widgets) {
-    auto* target_page = new QWizardPage(wizard);
+    auto* target_page = new RequiredFieldWizardPage(wizard);
     target_page->setTitle(QStringLiteral("Target"));
     target_page->setSubTitle(QStringLiteral("Choose where the partition is copied to."));
     auto* target_layout = new QFormLayout(target_page);
@@ -9126,6 +9175,9 @@ void addPartitionTargetPage(QWizard* wizard,
     }
     widgets->target_path = new QLineEdit(target_page);
     widgets->target_path->setAccessibleName(QStringLiteral("Target image or volume path"));
+    widgets->target_path->setPlaceholderText(QStringLiteral("An image file, a volume or a disk"));
+    // With no path the wizard ran to its end and queued nothing, without a word.
+    target_page->setRequiredField(widgets->target_path);
     widgets->size_preview = new OperationSizePreviewWidget(target_page);
     target_layout->addRow(QStringLiteral("Target region:"), widgets->target_region);
     target_layout->addRow(QStringLiteral("Target path:"), widgets->target_path);
@@ -9283,7 +9335,10 @@ std::optional<PartitionWizardResult> runPartitionCopyWizard(QWidget* parent,
     useAppWizardStyle(&wizard);
     wizard.setWindowTitle(QStringLiteral("Copy Partition Wizard"));
     wizard.setAccessibleName(QStringLiteral("Copy Partition Wizard"));
-    addSourcePage(&wizard, QStringLiteral("Source Partition"), source_identity);
+    addSourcePage(&wizard,
+                  QStringLiteral("Source Partition"),
+                  QStringLiteral("What the wizard copies from."),
+                  source_identity);
 
     PartitionCopyWizardWidgets widgets;
     addPartitionTargetPage(&wizard, inventory, &widgets);
@@ -9418,7 +9473,10 @@ std::optional<PartitionWizardResult> runRecoveryWizard(QWidget* parent,
     useAppWizardStyle(&wizard);
     wizard.setWindowTitle(QStringLiteral("Partition Recovery Wizard"));
     wizard.setAccessibleName(QStringLiteral("Partition Recovery Wizard"));
-    addSourcePage(&wizard, QStringLiteral("Source Disk"), source_identity);
+    addSourcePage(&wizard,
+                  QStringLiteral("Source Disk"),
+                  QStringLiteral("The disk searched for lost partitions."),
+                  source_identity);
     RecoveryWizardWidgets widgets;
     addRecoveryScanPage(&wizard, &widgets);
     addRecoveryCandidatePage(&wizard, &widgets, std::move(check));
@@ -9721,8 +9779,8 @@ void PartitionManagerPanel::setupUi() {
 }
 
 void PartitionManagerPanel::createRibbon(QVBoxLayout* root) {
+    // No frame of Qt's own: on Windows 10 it is drawn near-black.
     auto* ribbon = new QFrame(this);
-    ribbon->setFrameShape(QFrame::StyledPanel);
     applyWindowFill(ribbon, lightenedPaletteColor(QPalette::Window));
     auto* layout = new QHBoxLayout(ribbon);
     layout->setContentsMargins(
@@ -9752,9 +9810,7 @@ void PartitionManagerPanel::createRibbon(QVBoxLayout* root) {
          {m_apply_button, m_cancel_button, m_discard_button, m_undo_button, m_redo_button}) {
         layout->addWidget(button);
     }
-    auto* separator = new QFrame(ribbon);
-    separator->setFrameShape(QFrame::VLine);
-    layout->addWidget(separator);
+    layout->addWidget(ui::makeSeparatorLine(ribbon, Qt::Vertical));
     layout->addWidget(m_refresh_button);
     layout->addWidget(m_dry_run_button);
     layout->addStretch();
@@ -9765,7 +9821,6 @@ void PartitionManagerPanel::createRibbon(QVBoxLayout* root) {
 QWidget* PartitionManagerPanel::createActionsPane() {
     auto* pane = new QFrame(this);
     pane->setObjectName(QStringLiteral("partitionActionsPane"));
-    pane->setFrameShape(QFrame::StyledPanel);
     pane->setFixedWidth(kActionsPaneWidth);
     pane->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     applyWindowFill(pane, QApplication::palette().color(QPalette::AlternateBase));
@@ -10337,8 +10392,7 @@ void PartitionManagerPanel::addSidebarSection(QVBoxLayout* layout,
     auto* group = new QGroupBox(title, this);
     group->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     auto* group_layout = new QVBoxLayout(group);
-    group_layout->setContentsMargins(
-        ui::kMarginSmall, ui::kMarginSmall, ui::kMarginSmall, ui::kMarginSmall);
+    useGroupBoxPadding(group_layout);
     group_layout->setSpacing(ui::kSpacingTight);
 
     auto* button_layout = group_layout;
@@ -10873,14 +10927,20 @@ void PartitionManagerPanel::addPartitionRow(const PartitionDiskInfo& disk,
     m_table->setItem(row,
                      ColCapacity,
                      new QTableWidgetItem(formatPartitionBytes(partition.size_bytes)));
+    // Windows gives no size for a volume it does not mount (EFI, recovery, a file system it cannot
+    // read) and none at all for a partition without one. That is not known, never "0 B used, 0 B
+    // free" (screen check, 2027-01-01).
+    const bool usage_known = partition.volume && partition.volume->total_bytes > 0;
+    const QString not_known = tr("Not known");
     m_table->setItem(row,
                      ColUsed,
-                     new QTableWidgetItem(formatPartitionBytes(usedBytes(partition))));
+                     new QTableWidgetItem(usage_known ? formatPartitionBytes(usedBytes(partition))
+                                                      : not_known));
     m_table->setItem(row,
                      ColUnused,
-                     new QTableWidgetItem(partition.volume
+                     new QTableWidgetItem(usage_known
                                               ? formatPartitionBytes(partition.volume->free_bytes)
-                                              : QString()));
+                                              : not_known));
     m_table->setItem(row, ColFlags, new QTableWidgetItem(flagsForPartition(partition)));
     m_table->setItem(row,
                      ColStatus,
@@ -11001,7 +11061,7 @@ void PartitionManagerPanel::updateDetails() {
                     .arg(disk->model, disk->partition_style)
                     .arg(formatPartitionBytes(disk->size_bytes), disk->health_status);
         if (disk->is_system) {
-            text += tr("System disk destructive operations are blocked in v1.\n");
+            text += tr("Windows runs from this disk: erasing or restructuring it is blocked.\n");
         }
         if (disk->is_dynamic || disk->is_storage_spaces) {
             text += tr(
@@ -11299,11 +11359,13 @@ void PartitionManagerPanel::addPartitionContextMenuActions(QMenu& menu) {
 
 void PartitionManagerPanel::addPartitionLayoutContextMenuActions(QMenu& menu,
                                                                  const PartitionInfoEx* partition) {
-    addContextMenuAction(
-        menu,
-        this,
-        partitionContextActionSpec(tr("Explore"), kIconProperties, partition, driveLetterPolicy()),
-        [this]() { onExploreSelected(); });
+    addContextMenuAction(menu,
+                         this,
+                         partitionContextActionSpec(tr("Explore Partition"),
+                                                    kIconProperties,
+                                                    partition,
+                                                    driveLetterPolicy()),
+                         [this]() { onExploreSelected(); });
     addContextMenuAction(menu,
                          this,
                          partitionContextActionSpec(tr("Resize/Move Partition"),
@@ -11317,7 +11379,7 @@ void PartitionManagerPanel::addPartitionLayoutContextMenuActions(QMenu& menu,
                                                     kIconResize,
                                                     partition,
                                                     resizeFilesystemPolicy()),
-                         [this]() { onResizePartition(); });
+                         [this]() { onExtendPartitionWizard(); });
     addContextMenuAction(menu,
                          this,
                          {.text = tr("Allocate Free Space"), .icon_path = kIconResize},
@@ -11543,7 +11605,7 @@ void PartitionManagerPanel::addDiskContextMenuActions(QMenu& menu) {
     // No TRIM entry here: TRIM acts on one mounted volume, so on a disk row it could only ever
     // refuse. The partition menu and the ribbon carry it.
     addDiskEraseContextMenuActions(menu);
-    addContextMenuAction(menu, this, {tr("Initialize to MBR/GPT"), kIconDisk}, [this]() {
+    addContextMenuAction(menu, this, {tr("Initialize Disk"), kIconDisk}, [this]() {
         onInitializeDisk();
     });
     addContextMenuAction(menu, this, {tr("Delete All Partitions"), kIconDelete}, [this]() {
@@ -13306,7 +13368,8 @@ void PartitionManagerPanel::onCopyPartitionWizard() {
     if (selected->drive_letter.isEmpty()) {
         showWarningLogged(this,
                           tr("Copy Partition Wizard"),
-                          tr("Partition copy requires a mounted source volume in v1."));
+                          tr("Only a partition with a drive letter can be copied. Assign one "
+                             "first."));
         return;
     }
     const PartitionInventory inventory = m_controller->inventory();
@@ -13673,6 +13736,13 @@ bool reportFileRecoveryScanEnding(QWidget* parent, const FileRecoveryScanResult&
 void showFileRecoveryRestoreResult(QWidget* parent,
                                    const FileRecoveryRestoreResult& restore,
                                    uint64_t source_hash_bytes) {
+    if (!restore.started) {
+        showWarningLogged(parent,
+                          QObject::tr("Data Recovery"),
+                          QObject::tr("No files were restored. %1")
+                              .arg(restore.warnings.join(QStringLiteral("; "))));
+        return;
+    }
     const QString warning_text =
         restore.warnings.isEmpty() ? QString()
                                    : QObject::tr("\nWarnings: %1").arg(restore.warnings.join("; "));
@@ -13699,6 +13769,13 @@ void PartitionManagerPanel::onDataRecovery() {
     const QString destination_path =
         QFileDialog::getExistingDirectory(this, tr("Data Recovery Restore Destination"));
     if (destination_path.isEmpty()) {
+        return;
+    }
+    // Refused here, not after a scan of the whole source.
+    const QString refusal = FileRecoveryEngine::restoreDestinationRefusal(source_path,
+                                                                          destination_path);
+    if (!refusal.isEmpty()) {
+        showWarningLogged(this, tr("Data Recovery"), refusal);
         return;
     }
 

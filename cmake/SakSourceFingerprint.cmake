@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Build-bound evidence for native certification helpers. Hash both path and bytes so a
 # renamed or changed input invalidates earlier proof. Paths are repository-relative.
 function(_sak_source_fingerprint_tools python_output verifier_output)

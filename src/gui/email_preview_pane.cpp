@@ -63,7 +63,9 @@ EmailPreviewPane::EmailPreviewPane(const QString& placeholder, QWidget* parent)
     layout->addWidget(m_busy);
 
     buildTextPage(placeholder);
+    m_frame->setObjectName(QStringLiteral("emailPreviewFrame"));
     m_frame->setFrameShape(QFrame::StyledPanel);
+    m_frame->setStyleSheet(ui::kEmailPreviewFrameStyle);
     m_frame_layout->setContentsMargins(
         ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
     m_stack->insertWidget(kWebPage, m_frame);

@@ -130,7 +130,7 @@ std::optional<FileManagementTarget> askForRawOrImageTarget(QWidget* parent) {
 
     auto* path = new QLineEdit(&dialog);
     path->setAccessibleName(LocationPicker::tr("Raw or image target path"));
-    auto* browse = new QPushButton(LocationPicker::tr("Browse"), &dialog);
+    auto* browse = new QPushButton(LocationPicker::tr("Browse..."), &dialog);
     browse->setStyleSheet(ui::kSecondaryButtonStyle);
     auto* row = new QHBoxLayout();
     row->addWidget(path, 1);

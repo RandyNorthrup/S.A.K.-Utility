@@ -348,7 +348,8 @@ void WindowsISODownloaderTests::validateFileEntry(const UupDumpApi::FileInfo& en
     QVERIFY2(scheme == "http" || scheme == "https",
              qPrintable("Unexpected scheme " + scheme + " for: " + entry.fileName));
 
-    QVERIFY2(!entry.sha1.isEmpty(), qPrintable("Missing SHA-1 for: " + entry.fileName));
+    QVERIFY2(UupDumpApi::isValidSha256(entry.sha256),
+             qPrintable("No valid SHA-256 for: " + entry.fileName));
 }
 
 #include <QApplication>

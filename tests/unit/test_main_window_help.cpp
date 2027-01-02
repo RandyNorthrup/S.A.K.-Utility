@@ -10,10 +10,12 @@
 #include "sak/app_installation_panel.h"
 #include "sak/app_paths.h"
 #include "sak/bandwidth_tester.h"
+#include "sak/config_manager.h"
 #include "sak/diagnostic_benchmark_panel.h"
 #include "sak/eliding_status_bar.h"
 #include "sak/flows_panel.h"
 #include "sak/image_flasher_panel.h"
+#include "sak/layout_constants.h"
 #include "sak/main_window.h"
 #include "sak/offline_deployment_worker.h"
 #include "sak/organizer_panel.h"
@@ -22,6 +24,7 @@
 #include "sak/panel_chrome.h"
 #include "sak/partition_manager_panel.h"
 #include "sak/process_runner.h"
+#include "sak/screen_fit.h"
 #include "sak/whole_tabs_tab_bar.h"
 #include "sak/widget_helpers.h"
 #include "sak/windows11_theme.h"
@@ -29,6 +32,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QImage>
 #include <QLabel>
@@ -38,6 +42,8 @@
 #include <QScopeGuard>
 #include <QSizeGrip>
 #include <QStatusBar>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextBrowser>
@@ -47,7 +53,9 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <memory>
 #include <string>
+#include <utility>
 
 #include <windows.h>
 
@@ -91,6 +99,8 @@ class MainWindowHelpTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void initTestCase();
+    void cleanupTestCase();
     void wikiButtonOpensTheSiteWiki();
     void helpLinksOpenInTheChildWorkingDirectory();
     void aboutTextDescribesTheAppAsItIs_data();
@@ -105,7 +115,15 @@ private Q_SLOTS:
     void everyPanelsResetReachesTheStatusBar();
     void offlineRefusalStatusFitsAt1024();
     void longStatusKeepsItsEndAndSaysAllInItsTooltip();
+    void scrollingTabStripShowsNoPieceOfATab_data();
     void scrollingTabStripShowsNoPieceOfATab();
+    void theOpenTabIsAlwaysWhole_data();
+    void theOpenTabIsAlwaysWhole();
+    void aTimedMessageStartsWhereThePanelStatusDoes();
+    void creditsNameEveryShippedComponent();
+    void theAboutPagesShareALeftEdge();
+    void theFirstStartFitsTheScreen();
+    void aPanelsMessageShowsOnItsOwnPageOrBesideItsProgress();
     void mainWindowHasNoWorkflowsTab();
 #if defined(SAK_ENABLE_AI_ASSISTANT) && SAK_ENABLE_AI_ASSISTANT
     void workflowsIsASubTabOfTheAiPanel();
@@ -154,8 +172,9 @@ int segoeUiTextWidth(const QString& text, int pixel_size) {
     return measured ? static_cast<int>(size.cx) : -1;
 }
 
-/// The width QStatusBar gives a timed message: from 6 px in to 2 px short of the first permanent
-/// widget it shows (QStatusBarPrivate::messageRect). Its other widgets are hidden meanwhile.
+/// The width the status bar gives a timed message: from 8 px in, where the panel's own status
+/// starts, to 2 px short of the first permanent widget it shows (ElidingStatusBar::messageRect).
+/// Its other widgets are hidden meanwhile.
 int timedMessageRoom(const QStatusBar* bar) {
     int right = bar->width() - 12;
     for (const auto* child : bar->findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
@@ -163,7 +182,7 @@ int timedMessageRoom(const QStatusBar* bar) {
             right = (std::min)(right, child->x() - 2);
         }
     }
-    return right - 6;
+    return right - 8;
 }
 
 /// The main tab strip: the window's WholeTabsTabBar with the most tabs.
@@ -179,34 +198,56 @@ sak::WholeTabsTabBar* mainTabBar(const QWidget& window) {
     return main;
 }
 
-/// The arrow that scrolls @p bar toward its last tab, when it shows.
-QToolButton* forwardArrow(const QTabBar& bar) {
+/// The arrow that scrolls @p bar toward its last tab (@p forward) or its first, when it shows.
+QToolButton* tabArrow(const QTabBar& bar, bool forward) {
+    QToolButton* arrow = nullptr;
     for (auto* button : bar.findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
-        if (button->isVisible() && button->geometry().center().x() > bar.width() / 2) {
-            return button;
+        if (button->isVisible() && (arrow == nullptr || (button->x() > arrow->x()) == forward)) {
+            arrow = button;
         }
     }
-    return nullptr;
+    return arrow;
 }
 
-/// Where, in @p image of the window, a piece of a cut tab of @p bar shows: a pixel of it that is
-/// not the strip's own background, read at the same x on the strip's margin above the tabs. Empty
-/// when none does. @p cut_seen counts the cut tabs met.
+/// The styles Qt takes on Windows 11 and on Windows 10. The second puts both scroll arrows at the
+/// right end, where the bar took the left one for the start of its tabs and showed none of them.
+void tabStripStyles() {
+    QTest::addColumn<QString>("style_name");
+    QTest::newRow("Windows 11") << QStringLiteral("windows11");
+    QTest::newRow("Windows 10") << QStringLiteral("windowsvista");
+}
+
+/// The first and the last tab of @p bar shown whole; {-1, -1} when none is.
+std::pair<int, int> wholeTabs(const sak::WholeTabsTabBar& bar) {
+    std::pair<int, int> shown{-1, -1};
+    for (int index = 0; index < bar.count(); ++index) {
+        if (bar.isWhole(index)) {
+            shown = {shown.first < 0 ? index : shown.first, index};
+        }
+    }
+    return shown;
+}
+
+/// Where, in @p image of the window, a piece of a tab of @p bar that does not show whole can be
+/// seen: a pixel of it between the arrows that is not the strip's own background, read on the
+/// strip's margin above the first whole tab. Empty when there is none. @p cut_seen counts the
+/// tabs met that would show in part.
 QString pieceOfACutTab(const QImage& image,
                        const sak::WholeTabsTabBar& bar,
                        QPoint origin,
                        int& cut_seen) {
     const auto [left, right] = bar.roomBetweenArrows();
+    const QRgb strip = image.pixel(origin.x() + bar.tabRect(wholeTabs(bar).first).center().x(),
+                                   origin.y());
     for (int index = 0; index < bar.count(); ++index) {
-        if (!bar.isCut(index)) {
-            continue;
-        }
-        ++cut_seen;
         const QRect tab = bar.tabRect(index).translated(origin);
         const int from = std::max(tab.left(), origin.x() + left);
         const int to = std::min(tab.right(), origin.x() + right - 1);
+        if (bar.isWhole(index) || from > to) {
+            continue;
+        }
+        ++cut_seen;
         for (int x = from; x <= to; ++x) {
-            const QRgb strip = image.pixel(x, origin.y());
             for (int y = tab.top(); y <= tab.bottom(); ++y) {
                 if (image.pixel(x, y) != strip) {
                     return QStringLiteral("tab %1 (%2) at %3,%4")
@@ -216,6 +257,21 @@ QString pieceOfACutTab(const QImage& image,
                         .arg(y);
                 }
             }
+        }
+    }
+    return {};
+}
+
+/// The first tab of @p bar that counts as whole and is not painted to its right end in @p image of
+/// the window; empty when there is none. QTabBar paints no tab where its style has the arrows.
+QString unpaintedWholeTab(const QImage& image, const sak::WholeTabsTabBar& bar, QPoint origin) {
+    constexpr int kInsideTheFill = 6;  // past the tab's margin and its border
+    const auto [first, last] = wholeTabs(bar);
+    const QRgb strip = image.pixel(origin.x() + bar.tabRect(first).center().x(), origin.y());
+    for (int index = first; index <= last; ++index) {
+        const QRect tab = bar.tabRect(index).translated(origin);
+        if (image.pixel(tab.right() - kInsideTheFill, tab.center().y()) == strip) {
+            return bar.tabText(index);
         }
     }
     return {};
@@ -534,6 +590,21 @@ void MainWindowHelpTests::offlineRefusalStatusFitsAt1024() {
 }
 
 // The button opened a GitHub wiki that does not exist, and its name and tooltip said GitHub.
+// As the program does at its start. A window that closes stops the Windows PowerShell its panels
+// were running, and one stopped as it starts leaves its own probe files (__PSScriptPolicyTest_*) in
+// its TEMP: T2 run 53195568470 found two in this test's. In the run folder they go with it.
+void MainWindowHelpTests::initTestCase() {
+    QVERIFY(sak::app_paths::initializeDataRoot());
+    const auto run_folder = sak::app_paths::establishSessionTempDirectory();
+    QVERIFY2(run_folder.has_value(), qPrintable(run_folder ? QString() : run_folder.error()));
+}
+
+void MainWindowHelpTests::cleanupTestCase() {
+    const QString run_folder = sak::app_paths::sessionTempDirectory();
+    sak::app_paths::removeSessionTempDirectory();
+    QVERIFY2(!QFileInfo::exists(run_folder), qPrintable(run_folder));
+}
+
 void MainWindowHelpTests::wikiButtonOpensTheSiteWiki() {
     sak::MainWindow window;
     QPushButton* wiki = nullptr;
@@ -672,6 +743,16 @@ void MainWindowHelpTests::ostConverterHeaderNamesItsOneFormat() {
         return nullptr;
     };
     QTRY_VERIFY(findEmailTabs() != nullptr);
+    // The header names the sub-tab showing from the start: it said "Email Tools" until the first
+    // switch and "Email Inspector" from then on (screen check, 2027-01-01).
+    const auto headersSaying = [&window](const QString& title) {
+        return std::ranges::count_if(window.findChildren<QLabel*>(), [&title](const QLabel* label) {
+            return label->text() == title;
+        });
+    };
+    QCOMPARE(findEmailTabs()->currentIndex(), 0);
+    QCOMPARE(headersSaying(QStringLiteral("Email Tools")), 0);
+    QCOMPARE(headersSaying(QStringLiteral("Email Inspector")), 1);
     findEmailTabs()->setCurrentIndex(1);
 
     QStringList subtitles;
@@ -844,13 +925,49 @@ void MainWindowHelpTests::longStatusKeepsItsEndAndSaysAllInItsTooltip() {
     }
 }
 
+namespace {
+
+/// What is wrong with where the strip's arrows stand, or empty: one at each end, both on the tabs'
+/// middle (they stood 2 px above it, screen check, 2027-01-01).
+QString misplacedArrow(const sak::WholeTabsTabBar& bar,
+                       const QToolButton& back,
+                       const QToolButton& forward) {
+    if (back.x() != 0 || forward.geometry().right() != bar.width() - 1) {
+        return QStringLiteral("the arrows are at %1 and %2 in a strip %3 px wide")
+            .arg(back.x())
+            .arg(forward.geometry().right())
+            .arg(bar.width());
+    }
+    const int tabs_middle = bar.tabRect(bar.currentIndex()).center().y();
+    for (const QToolButton* arrow : {&back, &forward}) {
+        const int middle = arrow->geometry().center().y();
+        if (qAbs(middle - tabs_middle) > 1) {
+            return QStringLiteral("an arrow's middle is at %1, the tabs' at %2")
+                .arg(middle)
+                .arg(tabs_middle);
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
 // The 9aa97f95 capture's "ager": with the main tabs scrolling, QTabBar drew the tab it would scroll
-// to cut at the arrow, a piece of Partition Manager's pill and the end of its name. Such a tab is
-// left out now: at 1024 px, scrolled step by step to the end, wherever a tab would show only in
-// part between the arrows the strip shows its own background (read off the real window, against
-// the strip's margin above the tabs at the same place). With SAK_THEME_SCREENSHOT_DIR set each
-// step's strip is saved as a picture.
+// to cut at the arrow, a piece of Partition Manager's pill and the end of its name. The first cure
+// left that tab out and its room empty, so the first screen opened on a gap with AI Assistant, the
+// open tab, out of sight (the owner, 2027-01-01). At each width the strip is scrolled to its start
+// and then press by press to its end: the first tab stands against the left arrow, every press
+// brings in the next tab whole, each arrow is live only while there is more its way, and wherever
+// a tab would show only in part the strip shows its own background (read off the real window).
+// With SAK_THEME_SCREENSHOT_DIR set each step's strip is saved as a picture.
+void MainWindowHelpTests::scrollingTabStripShowsNoPieceOfATab_data() {
+    tabStripStyles();
+}
+
 void MainWindowHelpTests::scrollingTabStripShowsNoPieceOfATab() {
+    QFETCH(QString, style_name);
+    const std::unique_ptr<QStyle> style(QStyleFactory::create(style_name));
+    QVERIFY2(style != nullptr, qPrintable(style_name));
     sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
     sak::MainWindow window;
     window.resize(kSmallScreenWidth, kSmallScreenHeight);
@@ -859,21 +976,289 @@ void MainWindowHelpTests::scrollingTabStripShowsNoPieceOfATab() {
     QApplication::processEvents();
     sak::WholeTabsTabBar* bar = mainTabBar(window);
     QVERIFY2(bar != nullptr, "the main tabs scroll in a WholeTabsTabBar");
-    QToolButton* forward = forwardArrow(*bar);
-    QVERIFY2(forward != nullptr, "at 1024 px the main tabs scroll");
+    // Windows 10's style draws the base as a dark line over the row (screen check, 2027-01-01).
+    QVERIFY(!bar->drawBase());
+    bar->setStyle(style.get());
+    const auto own_style = qScopeGuard([bar] { bar->setStyle(nullptr); });
 
     int cut_seen = 0;
-    for (int step = 0; step < bar->count(); ++step) {
+    for (const int width : {kSmallScreenWidth, 1200, 1600}) {
+        window.resize(width, kSmallScreenHeight);
         QApplication::processEvents();
-        const QPoint origin = bar->mapTo(&window, QPoint(0, 0));
-        const QString piece = pieceOfACutTab(window.grab().toImage(), *bar, origin, cut_seen);
-        QVERIFY2(piece.isEmpty(),
-                 qPrintable(QStringLiteral("step %1: a piece of %2 shows").arg(step).arg(piece)));
-        saveShot(window.grab(QRect(origin, bar->size())),
-                 QStringLiteral("tab_strip_scrolled_%1.png").arg(step));
-        forward->click();
+        QVERIFY2(bar->isWhole(bar->currentIndex()), "the open tab shows whole");
+        QToolButton* back = tabArrow(*bar, false);
+        QToolButton* forward = tabArrow(*bar, true);
+        QVERIFY2(back != nullptr && forward != nullptr && back != forward,
+                 qPrintable(QStringLiteral("the main tabs scroll at %1 px").arg(width)));
+        const QString misplaced = misplacedArrow(*bar, *back, *forward);
+        QVERIFY2(misplaced.isEmpty(), qPrintable(misplaced));
+        for (int press = 0; back->isEnabled() && press < bar->count(); ++press) {
+            back->click();
+            QApplication::processEvents();
+        }
+        QVERIFY(!back->isEnabled());
+        QCOMPARE(wholeTabs(*bar).first, 0);
+        for (int step = 0;; ++step) {
+            const auto [first, last] = wholeTabs(*bar);
+            QCOMPARE(bar->tabRect(first).left(), bar->roomBetweenArrows().first);
+            const QPoint origin = bar->mapTo(&window, QPoint(0, 0));
+            saveShot(window.grab(QRect(origin, bar->size())),
+                     QStringLiteral("tab_strip_%1_%2_%3.png").arg(style_name).arg(width).arg(step));
+            const QImage image = window.grab().toImage();
+            const QString unpainted = unpaintedWholeTab(image, *bar, origin);
+            QVERIFY2(unpainted.isEmpty(),
+                     qPrintable(QStringLiteral("%1 px, step %2: %3 is cut at its right end")
+                                    .arg(width)
+                                    .arg(step)
+                                    .arg(unpainted)));
+            const QString piece = pieceOfACutTab(image, *bar, origin, cut_seen);
+            QVERIFY2(piece.isEmpty(),
+                     qPrintable(QStringLiteral("%1 px, step %2: a piece of %3 shows")
+                                    .arg(width)
+                                    .arg(step)
+                                    .arg(piece)));
+            QCOMPARE(forward->isEnabled(), last < bar->count() - 1);
+            if (!forward->isEnabled()) {
+                break;
+            }
+            forward->click();
+            QApplication::processEvents();
+            QVERIFY2(bar->isWhole(last + 1),
+                     qPrintable(QStringLiteral("%1 px, step %2: the press did not bring in tab %3")
+                                    .arg(width)
+                                    .arg(step)
+                                    .arg(last + 1)));
+            QVERIFY(back->isEnabled());
+        }
     }
     QVERIFY2(cut_seen > 0, "scrolling the strip met a tab that would show only in part");
+}
+
+// The open tab went out of sight at the first start and after a resize (the owner, 2027-01-01).
+// Whatever opens, from either end, and whatever the window's width then becomes, the open tab is
+// whole between the arrows, and no room is left empty while tabs are hidden before the first.
+void MainWindowHelpTests::theOpenTabIsAlwaysWhole_data() {
+    tabStripStyles();
+}
+
+void MainWindowHelpTests::theOpenTabIsAlwaysWhole() {
+    QFETCH(QString, style_name);
+    const std::unique_ptr<QStyle> style(QStyleFactory::create(style_name));
+    QVERIFY2(style != nullptr, qPrintable(style_name));
+    constexpr int kTabs = 11;
+    constexpr int kNarrow = 500;
+    constexpr int kWide = 900;
+    sak::WholeTabsTabWidget tabs;
+    for (int index = 0; index < kTabs; ++index) {
+        // Names of different lengths, as the main tabs have.
+        tabs.addTab(new QWidget, QString(3 + (index * 5) % 11, QLatin1Char('m')));
+    }
+    tabs.tabBar()->setStyle(style.get());
+    const auto own_style = qScopeGuard([&tabs] { tabs.tabBar()->setStyle(nullptr); });
+    tabs.resize(kNarrow, 300);
+    tabs.setCurrentIndex(kTabs - 1);
+    tabs.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tabs));
+    QApplication::processEvents();
+    auto* bar = dynamic_cast<sak::WholeTabsTabBar*>(tabs.tabBar());
+    QVERIFY(bar != nullptr);
+    const auto shows = [bar](int index, int width) {
+        const auto [first, last] = wholeTabs(*bar);
+        const auto [left, right] = bar->roomBetweenArrows();
+        const bool room_left_over = first > 0 && last == bar->count() - 1 &&
+                                    bar->tabRect(last).right() - bar->tabRect(first - 1).left() <
+                                        right - left;
+        QVERIFY2(bar->isWhole(index) && !room_left_over,
+                 qPrintable(QStringLiteral("tab %1 at %2 px: tabs %3 to %4 show")
+                                .arg(index)
+                                .arg(width)
+                                .arg(first)
+                                .arg(last)));
+    };
+    shows(kTabs - 1, kNarrow);
+    QVERIFY2(wholeTabs(*bar).first > 0, "the tabs do not all fit, so the bar scrolls");
+    for (int turn = 0; turn < 2 * kTabs; ++turn) {
+        const int index = turn < kTabs ? turn : 2 * kTabs - 1 - turn;
+        tabs.setCurrentIndex(index);
+        for (const int width : {kWide, kNarrow}) {
+            tabs.resize(width, 300);
+            QApplication::processEvents();
+            shows(index, width);
+            if (QTest::currentTestFailed()) {
+                return;
+            }
+        }
+    }
+}
+
+// A timed message started 2 px left of the panel's own status, so the text jumped as one replaced
+// the other (screen check, 2027-01-01). The same words in both places start at the same pixel.
+void MainWindowHelpTests::aTimedMessageStartsWhereThePanelStatusDoes() {
+    sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+    sak::MainWindow window;
+    window.resize(kSmallScreenWidth, kSmallScreenHeight);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    showTabNamed(window, QStringLiteral("File Management"));
+    QStatusBar* bar = window.statusBar();
+    const auto* strip = bar->findChild<sak::PanelStatusStrip*>();
+    QVERIFY(strip != nullptr);
+    QTRY_VERIFY2(strip->isVisible() && !strip->displayedPrimary().isEmpty(),
+                 "the panel has a status of its own");
+    const QString words = strip->displayedPrimary();
+    // The first column of the left part that is not one plain color: where the text starts.
+    const auto text_start = [bar]() {
+        const QImage image = bar->grab().toImage();
+        const QRgb plain = image.pixel(3, image.height() / 2);
+        for (int x = 3; x < image.width(); ++x) {
+            for (int y = image.height() / 4; y < image.height() * 3 / 4; ++y) {
+                if (image.pixel(x, y) != plain) {
+                    return x;
+                }
+            }
+        }
+        return -1;
+    };
+    bar->clearMessage();
+    QApplication::processEvents();
+    const int panel_start = text_start();
+    QVERIFY(panel_start > 0);
+    bar->showMessage(words);
+    QApplication::processEvents();
+    QCOMPARE(bar->currentMessage(), words);
+    QCOMPARE(text_start(), panel_start);
+}
+
+// The Credits tab named 6 of the components the license file holds, and an old Qt (screen check,
+// 2027-01-01). Every component in THIRD_PARTY_LICENSES.md is there by its heading's name, but for
+// what the package does not carry: two web services, two build tools and a test's font.
+void MainWindowHelpTests::creditsNameEveryShippedComponent() {
+    const QStringList not_shipped{QStringLiteral("Context7 MCP"),
+                                  QStringLiteral("Microsoft Learn MCP"),
+                                  QStringLiteral("CMake"),
+                                  QStringLiteral("vcpkg"),
+                                  QStringLiteral("Fira Mono")};
+    QFile licenses(QStringLiteral(SAK_THIRD_PARTY_LICENSES));
+    QVERIFY2(licenses.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(licenses.fileName()));
+    QStringList components;
+    const QStringList lines = QString::fromUtf8(licenses.readAll()).split(QLatin1Char('\n'));
+    for (const QString& line : lines) {
+        if (line.startsWith(QStringLiteral("## "))) {
+            components << line.mid(3).section(QStringLiteral(" ("), 0, 0).trimmed();
+        }
+    }
+    QVERIFY(components.size() > not_shipped.size());
+    for (const QString& name : not_shipped) {
+        QVERIFY2(components.removeOne(name), qPrintable(name + QStringLiteral(" is not listed")));
+    }
+
+    sak::MainWindow window;
+    QString credits;
+    for (const QTextBrowser* browser : window.findChildren<QTextBrowser*>()) {
+        if (browser->toPlainText().contains(QStringLiteral("Third-Party Components"))) {
+            credits = browser->toPlainText();
+        }
+    }
+    QVERIFY(!credits.isEmpty());
+    QStringList missing;
+    for (const QString& component : std::as_const(components)) {
+        if (!credits.contains(component)) {
+            missing << component;
+        }
+    }
+    QVERIFY2(missing.isEmpty(), qPrintable(missing.join(QStringLiteral(", "))));
+    const QString qt = QStringLiteral("Qt %1.%2").arg(QT_VERSION_MAJOR).arg(QT_VERSION_MINOR);
+    QVERIFY2(credits.contains(qt) && components.contains(qt), qPrintable(qt));
+}
+
+// The page that opens first had its text 8 px further left than the other two (screen check,
+// 2027-01-01): the margin was the browser's padding, which that page never got.
+// The first start opened 800 px tall on every screen: on a laptop's (1366x768, or 1920x1080 at
+// 150%) the footers and the status bar were under the taskbar (screen check, 2027-01-01). The
+// offscreen platform's screen is lower still, so the window takes its least height here.
+void MainWindowHelpTests::theFirstStartFitsTheScreen() {
+    sak::ConfigManager::instance().setWindowGeometry({});
+    sak::MainWindow window;
+    const int room = sak::ui::roomForWindowHeight(window);
+    QVERIFY(room < sak::kMainWindowInitH);
+    QCOMPARE(window.height(), std::max(room, sak::kMainWindowMinH));
+    QCOMPARE(window.width(), sak::kMainWindowInitW);
+}
+
+void MainWindowHelpTests::theAboutPagesShareALeftEdge() {
+    sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+    sak::MainWindow window;
+    window.resize(kSmallScreenWidth, kSmallScreenHeight);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    showTabNamed(window, QStringLiteral("About"));
+    QList<int> starts;
+    for (const QString& name : {QStringLiteral("About S.A.K. Utility"),
+                                QStringLiteral("License text"),
+                                QStringLiteral("Third-party credits")}) {
+        for (QTextBrowser* browser : window.findChildren<QTextBrowser*>()) {
+            if (browser->accessibleName() != name) {
+                continue;
+            }
+            auto* page = browser->parentWidget();
+            QVERIFY(page != nullptr);
+            for (QTabWidget* tabs : window.findChildren<QTabWidget*>()) {
+                if (tabs->indexOf(page) >= 0) {
+                    tabs->setCurrentWidget(page);
+                }
+            }
+            QApplication::processEvents();
+            QVERIFY2(browser->isVisible(), qPrintable(name));
+            starts << browser->viewport()->mapTo(&window, QPoint(0, 0)).x() +
+                          qRound(browser->document()->documentMargin());
+        }
+    }
+    QCOMPARE(starts.size(), 3);
+    QCOMPARE(starts.at(1), starts.at(0));
+    QCOMPARE(starts.at(2), starts.at(0));
+
+    // The page keeps the other pages' margin too.
+    const auto frameStart = [&window](const QString& page, const QString& sub_tab) {
+        showTabNamed(window, page);
+        QApplication::processEvents();
+        for (QTabWidget* tabs : window.findChildren<QTabWidget*>()) {
+            if (tabs->isVisible() && tabs->tabText(0) == sub_tab) {
+                return tabs->mapTo(&window, QPoint(0, 0)).x();
+            }
+        }
+        return -1;
+    };
+    const int email = frameStart(QStringLiteral("Email Tools"), QStringLiteral("Email Inspector"));
+    QVERIFY(email >= 0);
+    QCOMPARE(frameStart(QStringLiteral("About"), QStringLiteral("About")), email);
+}
+
+// "8 adapters found" came up on Help: the scan it belongs to had outlived the visit to its page
+// (screen check, 2027-01-01). A panel's message shows on that panel's page, and on every page
+// while the progress bar shows its work. The audit mode builds every tool tab.
+void MainWindowHelpTests::aPanelsMessageShowsOnItsOwnPageOrBesideItsProgress() {
+    qApp->setProperty("sakAccessibilityAudit", true);
+    const auto restore =
+        qScopeGuard([]() { qApp->setProperty("sakAccessibilityAudit", QVariant()); });
+    sak::MainWindow window;
+    QStatusBar* bar = window.statusBar();
+    auto* organizer = window.findChild<sak::OrganizerPanel*>();
+    QVERIFY(organizer != nullptr);
+    const QString message = QStringLiteral("8 adapters found");
+    const auto shown = [bar, organizer, &message]() {
+        bar->clearMessage();
+        Q_EMIT organizer->statusMessage(message, kHeldMessageMs);
+        return bar->currentMessage() == message;
+    };
+    showTabNamed(window, QStringLiteral("About"));
+    QVERIFY2(!shown(), "a message of a page that is not open");
+    QVERIFY(QMetaObject::invokeMethod(&window, "updateProgress", Q_ARG(int, 0), Q_ARG(int, 3)));
+    QVERIFY2(shown(), "the progress bar shows the work on every page");
+    QVERIFY(QMetaObject::invokeMethod(&window, "resetProgress"));
+    QVERIFY(!shown());
+    showTabNamed(window, QStringLiteral("File Management"));
+    QVERIFY2(shown(), "the panel's own page");
+    bar->clearMessage();
 }
 
 // The owner (2026-11-20): Workflows is not a main-window tab; it is a sub-tab of the AI panel.

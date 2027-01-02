@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // S.A.K. Utility -- Workflows canvas: the inspector beside the board. With nothing selected it
 // shows the workflow's own fields; with a step selected, the step (its action's command shown in
 // full, with its risk class); with a connection selected, the connection. Below each, what the
@@ -175,11 +178,11 @@
     if (!action || !entry) {
       return box;
     }
-    box.append(dom.labelled('Operation', dom.select(entry.operations, action.operation,
-      commit(action, 'operation'))));
+    box.append(dom.labelled('Operation', dom.select(NS.wordOptions(entry.operations),
+      action.operation, commit(action, 'operation'))));
     commandEditor(action, entry).forEach(function (field) { box.append(field); });
-    box.append(dom.labelled('Risk class', dom.select(model.schemaList('risks'), node.risk,
-      commit(node, 'risk'))));
+    box.append(dom.labelled('Risk class', dom.select(NS.wordOptions(model.schemaList('risks')),
+      node.risk, commit(node, 'risk'))));
     return box;
   }
 
@@ -191,9 +194,9 @@
       return box;
     }
     const args = view.action.args || {};
-    box.append(readOnlyBlock('Tool', view.action.tool + ' / ' + (view.action.operation || '')),
+    box.append(readOnlyBlock('Tool', view.action.tool + ' / ' + NS.words(view.action.operation)),
       readOnlyBlock('Command', String(args.command || args.id || JSON.stringify(args)), 'mono'),
-      readOnlyBlock('Risk class', view.risk || ''));
+      readOnlyBlock('Risk class', NS.words(view.risk)));
     return box;
   }
 
@@ -325,7 +328,7 @@
   function partRow(part, onPick) {
     const row = dom.el('div', 'list-row');
     row.append(dom.el('span', 'list-main', part.title),
-      dom.el('span', 'list-sub', part.id + (part.risk ? ' - ' + part.risk : '')),
+      dom.el('span', 'list-sub', part.id + (part.risk ? ' - ' + NS.words(part.risk) : '')),
       dom.button('Add', 'Add a step that uses this part', function () { onPick(part); },
         'btn btn-edit'));
     return row;

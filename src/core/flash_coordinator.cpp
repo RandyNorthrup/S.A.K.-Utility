@@ -642,9 +642,10 @@ bool FlashCoordinator::unmountAndFlash(const QString& imagePath, const QStringLi
 
     setState(sak::FlashState::Flashing);
     Q_EMIT stateChanged(sak::FlashState::Flashing,
-                        targetDrives.size() == 1
-                            ? QStringLiteral("Writing to 1 drive...")
-                            : QString("Writing to %1 drives...").arg(targetDrives.size()));
+                        QStringLiteral("Writing to %1...")
+                            .arg(sak::countOf(targetDrives.size(),
+                                              QStringLiteral("drive"),
+                                              QStringLiteral("drives"))));
 
     // Build every worker up front, but start only as many as the concurrent-write
     // ceiling allows; the rest are queued and started as earlier drives finish.
@@ -1688,12 +1689,12 @@ void FlashCoordinator::updateProgress() {
         m_progress.speedMBps = totalSpeed;
         m_progress.percentage = m_progress.getOverallProgress();
         m_progress.state = m_state;
-        m_progress.currentOperation =
-            m_state == sak::FlashState::Verifying
-                ? QString("Verifying %1 drives...").arg(m_progress.activeDrives)
-                : (m_progress.activeDrives == 1
-                       ? QStringLiteral("Writing to 1 drive...")
-                       : QString("Writing to %1 drives...").arg(m_progress.activeDrives));
+        m_progress.currentOperation = (m_state == sak::FlashState::Verifying
+                                           ? QStringLiteral("Verifying %1...")
+                                           : QStringLiteral("Writing to %1..."))
+                                          .arg(sak::countOf(m_progress.activeDrives,
+                                                            QStringLiteral("drive"),
+                                                            QStringLiteral("drives")));
         snapshot = m_progress;
     }
 

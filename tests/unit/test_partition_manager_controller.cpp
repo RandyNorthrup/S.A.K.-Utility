@@ -286,9 +286,9 @@ void PartitionManagerControllerTests::refreshDerivesReadyPartialAndFailedStates(
     unfinished.warnings.append(QStringLiteral(
         "The disk scan did not finish: no progress for 30 s (last step: disk 2 of 5)"));
     QCOMPARE(sak::PartitionManagerController::inventoryStatusMessage(unfinished),
-             QStringLiteral("Partition Manager: The disk scan did not finish: no progress for 30 s "
-                            "(last step: disk 2 of 5). The scan is incomplete, not a PC without "
-                            "disks: click Scan Disks to try again."));
+             QStringLiteral("The disk scan did not finish: no progress for 30 s (last step: disk 2 "
+                            "of 5). The scan is incomplete, not a PC without disks: click Scan "
+                            "Disks to try again."));
 }
 
 void PartitionManagerControllerTests::queueCapacityRefusalIsAtomic() {

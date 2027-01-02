@@ -505,7 +505,9 @@ void AdvancedUninstallController::startCleanupWorker(const QVector<LeftoverItem>
 
     const int total = static_cast<int>(screened_items.size() + refused_items.size());
     Q_EMIT cleanupStarted(total);
-    Q_EMIT statusMessage(QString("Cleaning %1 leftover items...").arg(total), 0);
+    Q_EMIT statusMessage(
+        QString("Cleaning %1...").arg(countOf(total, tr("leftover item"), tr("leftover items"))),
+        0);
     m_pendingCleanupRefused = static_cast<int>(refused_items.size());
     reportCleanupRefusals(refused_items);
 
@@ -954,7 +956,8 @@ bool AdvancedUninstallController::startBatchUninstall(bool create_restore_point)
 
     // One restore point for the whole batch, made on a pool thread: Checkpoint-Computer can take
     // up to two minutes, which used to freeze the window. The batch starts when it lands.
-    const QString desc = QString("SAK: Before batch uninstall (%1 programs)").arg(m_queue.size());
+    const QString desc = QString("SAK: Before batch uninstall (%1)")
+                             .arg(countOf(m_queue.size(), tr("program"), tr("programs")));
     m_batchRestorePointPending = true;
     m_batchCancelledBeforeStart = false;
     Q_EMIT statusMessage(QStringLiteral("Creating system restore point..."), 0);
@@ -1284,7 +1287,8 @@ void AdvancedUninstallController::onCleanupComplete(int succeeded,
     setState(State::Idle);
     Q_EMIT cleanupFinished(succeeded, failed, bytes_recovered);
 
-    QString msg = QString("Cleanup complete: %1 items removed").arg(succeeded);
+    QString msg =
+        QString("Cleanup complete: %1 removed").arg(countOf(succeeded, tr("item"), tr("items")));
     if (failed > 0) {
         msg += QString(", %1 failed").arg(failed);
     }

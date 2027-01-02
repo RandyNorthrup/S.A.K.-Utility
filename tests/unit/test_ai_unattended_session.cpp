@@ -403,7 +403,9 @@ void AiUnattendedSessionTests::aQuestionsDefault_isTheOneRuleForEveryKind() {
 void AiUnattendedSessionTests::dangerPromptSaysWhatUnattendedNeverDoes() {
     const UnattendedPrompt prompt = UnattendedSession::dangerPrompt();
     QCOMPARE(prompt.kind, UnattendedPromptKind::Danger);
-    QCOMPARE(prompt.window_title, QStringLiteral("Turn On Unattended Full Access"));
+    // The mode's name as the chat's picker has it (screen check, 2027-01-01).
+    QCOMPARE(prompt.window_title, QStringLiteral("Turn On Unattended"));
+    QCOMPARE(prompt.command_text, QStringLiteral("Access: Unattended"));
     QVERIFY2(prompt.body.contains(QStringLiteral("runs every other change without asking")),
              qPrintable(prompt.body));
     QVERIFY2(prompt.body.contains(QStringLiteral("never erases disks, changes partitions, edits "

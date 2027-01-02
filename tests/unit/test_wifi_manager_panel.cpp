@@ -258,6 +258,7 @@ private Q_SLOTS:
     void qrDialogsPutCancelLastWithOnePrimaryButton();
     void teardownLeavesAStuckProfileInstallToCustody();
     void theActionsAreInTheFooterRow();
+    void theShareButtonsWaitForANetwork();
     void fieldRowIconButtonsAreFieldHeightSquares();
 };
 
@@ -318,6 +319,39 @@ void WifiManagerPanelTests::theActionsAreInTheFooterRow() {
     expect(QStringLiteral("Generate macOS Profile"), FooterRole::Action);
     expect(QStringLiteral("Scan Known Networks"), FooterRole::Action);
     expect(QStringLiteral("Generate QR Code"), FooterRole::Primary);
+}
+
+// With no network typed or checked, the buttons that share one were live and only said so when
+// pressed (screen check, 2027-01-01).
+void WifiManagerPanelTests::theShareButtonsWaitForANetwork() {
+    WifiManagerPanel panel;
+    const QStringList sharing{QStringLiteral("Generate QR Code"),
+                              QStringLiteral("Generate Windows Script"),
+                              QStringLiteral("Generate macOS Profile"),
+                              QStringLiteral("Connect with Phone/Tablet")};
+    const auto live = [&panel](const QStringList& names) {
+        QStringList enabled;
+        for (const QString& name : names) {
+            const QPushButton* button = buttonNamed(panel, name);
+            if (button == nullptr || button->isEnabled()) {
+                enabled << (button == nullptr ? name + QStringLiteral(" missing") : name);
+            }
+        }
+        return enabled;
+    };
+    const QStringList add{QStringLiteral("Add to Table")};
+    QCOMPARE(live(sharing + add), QStringList());
+    panel.m_ssid_input->setText(QStringLiteral("   "));
+    QCOMPARE(live(sharing + add), QStringList());
+    panel.m_ssid_input->setText(QStringLiteral("Example-Guest"));
+    QCOMPARE(live(sharing + add), sharing + add);
+
+    buttonNamed(panel, QStringLiteral("Add to Table"))->click();
+    QCOMPARE(panel.m_network_table->rowCount(), 1);
+    panel.m_ssid_input->clear();
+    QCOMPARE(live(sharing + add), QStringList());
+    panel.m_network_table->item(0, 0)->setCheckState(Qt::Checked);
+    QCOMPARE(live(sharing + add), sharing);
 }
 
 // Review 3 (X10): the QR dialogs put Cancel before Next, Generate and Batch Generate, where every

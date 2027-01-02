@@ -58,6 +58,12 @@ public:
     /// @brief Check if two port ranges overlap
     [[nodiscard]] static bool portsOverlap(const QString& a, const QString& b);
 
+    /// @brief The local ports two conflicting rules share, as a person reads them: "every port",
+    ///        "local ports 80" or "local ports 80 and 80-90". The rules' raw fields side by side
+    ///        read "on ports /*" when one left them empty, which means every port (screen check,
+    ///        2027-01-01).
+    [[nodiscard]] static QString conflictPortsText(const QString& a, const QString& b);
+
     /// @brief Whether a rule's LocalPorts string covers a specific port for gap
     ///        analysis. An empty or "*" LocalPorts is the Windows default "no
     ///        port restriction" == ALL ports, so it covers the port; otherwise

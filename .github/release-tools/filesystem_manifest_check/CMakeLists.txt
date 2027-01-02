@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Release (T3) check: the application's own filesystem tool manifest validation
 # (src/core/partition_file_system_tool_manifest.cpp), built on its own and run against a packaged
 # tree. Only .github/workflows/release.yml builds it; it is not part of the product build and never

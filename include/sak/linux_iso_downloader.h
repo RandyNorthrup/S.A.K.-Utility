@@ -119,6 +119,8 @@ Q_SIGNALS:
     /// cachedRelease(@p entry_id) now holds a fresh answer.
     void releaseResolved(const QString& entry_id);
     void releaseResolutionFailed(const QString& entry_id, const QString& error);
+    /// Every look-up asked for has its answer, found or failed.
+    void releasesLookedUp();
 
 private:
     struct Cached {

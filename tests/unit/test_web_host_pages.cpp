@@ -729,8 +729,8 @@ void WebHostPagesTest::misuse_isRefused() {
 }
 
 void WebHostPagesTest::lazyStart_restoresTheWorkingDirectory() {
-    // W-D7, scoped: data\webwd only while the profile and view are made, then the working
-    // directory every child is given (childWorkingDirectory) again.
+    // W-D7, scoped: the run folder's webwd only while the profile and view are made, then the
+    // working directory every child is given (childWorkingDirectory) again.
     const auto expected =
         QDir::cleanPath(QDir::fromNativeSeparators(app_paths::childWorkingDirectory()));
     for (const WebHostProfile profile : {WebHostProfile::Trusted, WebHostProfile::Untrusted}) {
@@ -903,7 +903,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     // As the application starts: its data folder, then this run's folder under data\temp (the
-    // web host starts QtWebEngine in data\webwd, W-D7).
+    // web host starts QtWebEngine in the run folder's webwd, W-D7).
     if (!app_paths::initializeDataRoot() || !app_paths::establishSessionTempDirectory()) {
         std::fprintf(stderr, "no data folder or run folder\n");
         return 1;

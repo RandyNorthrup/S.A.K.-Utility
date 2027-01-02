@@ -138,7 +138,6 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QLockFile>
-#include <QMenu>
 #include <QMessageBox>
 #include <QMetaType>
 #include <QMimeDatabase>
@@ -2086,12 +2085,18 @@ QString AiAssistantPanel::chatStatusDetails() const {
         model = tr("%1 / %2").arg(chosen.vendor_id, chosen.model_id);
     }
     // The chat's own mode (the page's picker), once its host exists.
-    const QString access = m_chat_host ? accessModeText(m_chat_host->accessMode())
+    const QString access = m_chat_host ? chatAccessModeText(m_chat_host->accessMode())
                                        : currentAccessModeLabel();
     QString details = tr("Chat: %1 | Model: %2 | Access: %3").arg(chat, model, access);
     if (m_browser_extension_status_label != nullptr &&
         !m_browser_extension_status_label->text().isEmpty()) {
-        details += tr(" | Browser: %1").arg(m_browser_extension_status_label->text());
+        // The browser section's own sentence ("Browser control is off."): a label before it said
+        // "Browser: Browser control is off." (screen check, 2027-01-01).
+        QString browser = m_browser_extension_status_label->text();
+        if (browser.endsWith(QLatin1Char('.'))) {
+            browser.chop(1);
+        }
+        details += QStringLiteral(" | ") + browser;
     }
     return details;
 }
@@ -2157,7 +2162,7 @@ void AiAssistantPanel::setupUi() {
         this,
         QStringLiteral(":/icons/icons/panel_ai.svg"),
         tr("AI Assistant"),
-        tr("OpenAI-powered technician assistant with controlled local execution"),
+        tr("Chat with the AI provider you choose about this PC and let it run S.A.K.'s tools"),
         root_layout);
     logAiStartupPhase(&phase_timer, "panel header");
 
@@ -2267,7 +2272,7 @@ QWidget* AiAssistantPanel::mountChatView(QWidget* page) {
     m_chat_host->bindChatView(*view);
     handOverLegacyKeyNotice(*view);
     // On the view's own chrome: the deepest chrome shown under the page owns the footer row.
-    addLegacyChatFooterActions(view.get());
+    addChatFooterActions(view.get());
     // The page's /report: Open report, Open folder and Save a copy... in the same footer row.
     m_chat_host->addReportBar(*view);
     // Resume of the calls a chat has waiting (H6), in the same footer row, shown only while some
@@ -2468,7 +2473,8 @@ void AiAssistantPanel::onSubTabChanged(int index) {
         {
             .icon = ":/icons/icons/panel_ai.svg",
             .title = "AI Assistant",
-            .subtitle = "OpenAI-powered technician assistant with controlled local execution",
+            .subtitle =
+                "Chat with the AI provider you choose about this PC and let it run S.A.K.'s tools",
         },
         {
             .icon = ":/icons/icons/panel_workflows.svg",
@@ -2566,12 +2572,13 @@ void AiAssistantPanel::setupContextPaneBrowserExtensionSection(QVBoxLayout* rail
     // One widget, so the chat page's Browser Control action can show this same section in a
     // dialog and give it back (openBrowserControlDialog).
     m_browser_control_section = new QWidget(rail_pane);
-    // The rail's own fill, so the section and its labels read as part of the rail (a bare widget
-    // here drew the window color, which the theme test caught on the rail's gray pane).
+    // No fill of its own: what it sits on shows, the rail's pane or the dialog. With the rail's
+    // fill it drew a lighter box in the middle of the dialog in the dark theme, and a bare widget
+    // here drew the window color, which the theme test caught on the rail's gray pane.
     m_browser_control_section->setObjectName(QStringLiteral("aiBrowserControlSection"));
     m_browser_control_section->setAttribute(Qt::WA_StyledBackground, true);
     m_browser_control_section->setStyleSheet(
-        sak::ui::backgroundStyle("QWidget#aiBrowserControlSection", sak::ui::kColorBgSurface));
+        sak::ui::backgroundStyle("QWidget#aiBrowserControlSection", "transparent"));
     QWidget* pane = m_browser_control_section;
     auto* layout = new QVBoxLayout(pane);
     layout->setContentsMargins(
@@ -2589,8 +2596,8 @@ void AiAssistantPanel::setupContextPaneBrowserExtensionSection(QVBoxLayout* rail
     // button (review 5, Z6).
     m_browser_extension_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     m_browser_extension_button->setToolTip(
-        tr("Turn browser control on or off. S.A.K. sets Chrome up for you: it changes only your "
-           "own Chrome settings and needs no administrator rights."));
+        tr("Turn browser control on or off. S.A.K. sets Chrome up for you, which needs "
+           "administrator rights."));
     setAccessible(m_browser_extension_button, tr("Turn on"), tr("Turn browser control on or off"));
     connect(m_browser_extension_button,
             &QPushButton::clicked,
@@ -2699,9 +2706,11 @@ void AiAssistantPanel::installBrowserControlSeams() {
     };
 }
 
-void AiAssistantPanel::addLegacyChatFooterActions(QWidget* owner) {
+void AiAssistantPanel::addChatFooterActions(QWidget* owner) {
     PanelChrome* chrome = PanelChrome::of(owner);
     m_browser_control_button = new QPushButton(tr("Browser Control"), owner);
+    // An optional set-up step, not the page's work.
+    m_browser_control_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     setAccessible(m_browser_control_button,
                   tr("Browser Control"),
                   tr("Turn browser control on or off and see its status"));
@@ -2712,37 +2721,6 @@ void AiAssistantPanel::addLegacyChatFooterActions(QWidget* owner) {
             &AiAssistantPanel::openBrowserControlDialog,
             Qt::QueuedConnection);
     chrome->addFooterWidget(m_browser_control_button, FooterRole::Action);
-
-    m_old_chat_tools_button = new QPushButton(tr("Old chat tools"), owner);
-    setAccessible(m_old_chat_tools_button,
-                  tr("Old chat tools"),
-                  tr("The old chat's artifacts, report and waiting run"));
-    m_old_chat_tools_menu = new QMenu(m_old_chat_tools_button);
-    addOldChatTool(tr("Artifacts"), m_artifactsButton, &AiAssistantPanel::onArtifactsClicked);
-    addOldChatTool(tr("Report"),
-                   m_generateReportButton,
-                   &AiAssistantPanel::onGenerateReportClicked);
-    addOldChatTool(tr("Resume Waiting Run"),
-                   m_resumeGateButton,
-                   &AiAssistantPanel::onResumeGateClicked);
-    connect(m_old_chat_tools_menu, &QMenu::aboutToShow, this, &AiAssistantPanel::syncOldChatTools);
-    m_old_chat_tools_button->setMenu(m_old_chat_tools_menu);
-    chrome->addFooterWidget(m_old_chat_tools_button, FooterRole::Action);
-}
-
-void AiAssistantPanel::addOldChatTool(const QString& text,
-                                      QPushButton* source,
-                                      void (AiAssistantPanel::*slot)()) {
-    QAction* action = m_old_chat_tools_menu->addAction(text);
-    // Queued: a tool may open a dialog or a folder after the menu has closed.
-    connect(action, &QAction::triggered, this, slot, Qt::QueuedConnection);
-    m_old_chat_tools.append({action, QPointer<QPushButton>(source)});
-}
-
-void AiAssistantPanel::syncOldChatTools() {
-    for (const auto& [action, source] : std::as_const(m_old_chat_tools)) {
-        action->setEnabled(!source.isNull() && source->isEnabled());
-    }
 }
 
 void AiAssistantPanel::openBrowserControlDialog() {
@@ -7098,6 +7076,19 @@ QString AiAssistantPanel::accessModeText(ai::AiAccessMode mode) {
         return tr("Invalid (local execution disabled)");
     }
     return tr("Invalid (local execution disabled)");
+}
+
+QString AiAssistantPanel::chatAccessModeText(ai::AiAccessMode mode) {
+    switch (mode) {
+    case ai::AiAccessMode::AssistedFullAccess:
+        return tr("Assisted");
+    case ai::AiAccessMode::UnattendedFullAccess:
+        return tr("Unattended");
+    case ai::AiAccessMode::ChatAndResearch:
+    case ai::AiAccessMode::Invalid:
+        break;
+    }
+    return accessModeText(mode);
 }
 
 QString AiAssistantPanel::contextItemKindLabel(ContextItem::Type type) {

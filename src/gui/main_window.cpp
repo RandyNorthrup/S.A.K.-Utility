@@ -33,10 +33,12 @@
 #include "sak/quick_action_controller.h"
 #include "sak/rich_text_safety.h"
 #include "sak/running_work_exit_guard.h"
+#include "sak/screen_fit.h"
 #include "sak/style_constants.h"
 #include "sak/user_migration_panel.h"
 #include "sak/version.h"
 #include "sak/vulnerability_panel.h"
+#include "sak/web_host_runtime.h"
 #include "sak/whole_tabs_tab_bar.h"
 #include "sak/widget_helpers.h"
 #include "sak/wifi_manager_panel.h"
@@ -62,6 +64,7 @@
 #include <QMoveEvent>
 #include <QPixmap>
 #include <QResizeEvent>
+#include <QRhiWidget>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -76,6 +79,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <tuple>
@@ -110,13 +114,13 @@ Built with modern C++23 and Qt 6 for Windows 10/11 x64.</div>
 <div class="section">
     <div class="section-title">AI Assistant</div>
     <ul>
-        <li><b>Codex-style Technician Chat</b> - Prompt/result transcript, session picker, rename/new chat controls, prompt history, context chips, and expandable run details</li>
-        <li><b>OpenAI Integration</b> - User-supplied API key with encrypted app-local storage, model selection, Responses API conversation state, web citations, and token usage tracking</li>
-        <li><b>Context &amp; Instructions</b> - Attach screenshots, documents, and Markdown instruction files to the active session without cross-session artifact pollution</li>
-        <li><b>PC Actions</b> - PowerShell, cmd.exe, direct process launch, screenshots, HTTPS downloads, package-manager actions, and offline downloader actions with approval gates and cancellation</li>
-        <li><b>Multi-Agent Workflows</b> - Overseer-led workflow execution with specialized subagents, shared session memory, progress tracking, recovery policy, verification, cleanup, and human handoff</li>
-        <li><b>Technician Workflow Library</b> - Health checks, drive diagnostics, Windows Update repair, network repair, BSOD triage, printer troubleshooting, startup triage, malware removal, cleanup, bloatware/adware removal, offline installers, deployment bundles, clean uninstall, and service reports</li>
-        <li><b>Reports &amp; Artifacts</b> - Manual HTML/Markdown/text reports generated from the actual session transcript, findings, actions, evidence, verification, and remaining recommendations</li>
+        <li><b>Chat</b> - Talk to the AI provider you choose about this PC. The AI can run S.A.K.'s own tools, PowerShell and command lines, and every change waits for your approval in Assisted mode</li>
+        <li><b>Providers</b> - OpenAI, Anthropic, Google Gemini, Meta, Mistral, xAI, DeepSeek, Groq, Z.ai and OpenRouter with your own account, a ChatGPT plan, or a model on your own network through Ollama, LM Studio or llama.cpp</li>
+        <li><b>Access Modes</b> - Chat and Research, Assisted, and Unattended set what the AI may do on this PC and what it asks about first</li>
+        <li><b>Workflows</b> - Built-in diagnostic, repair, cleanup, network, software and reporting workflows, run step by step or all at once. Duplicate one and edit it, or make, import and export your own</li>
+        <li><b>Attachments &amp; Instructions</b> - Give a chat pictures, documents and standing instructions</li>
+        <li><b>Browser Control</b> - Let the AI work in your browser while you watch, off until you turn it on</li>
+        <li><b>Service Reports</b> - A report of a chat: what was found, what was done and what is left to do</li>
     </ul>
 </div>
 
@@ -143,10 +147,10 @@ Built with modern C++23 and Qt 6 for Windows 10/11 x64.</div>
 <div class="section">
     <div class="section-title">Partition Manager</div>
     <ul>
-        <li><b>Disk Workspace</b> - Lazy storage inventory, proportional disk map, partition table, right-click actions, pending queue, dry run, and before/after Apply review</li>
+        <li><b>Disk Workspace</b> - Disk map, partition table, right-click actions, a queue of pending changes, dry run, and a before and after review when you apply them</li>
         <li><b>Queued Operations</b> - Create, delete, format, resize, move start, merge, split, clone, image, restore, label, drive-letter, type ID, active flag, hide/unhide, wipe, initialize, delete-all, and boot repair flows</li>
-        <li><b>Commercial-Parity Utilities</b> - Quick Partition, Extend Partition, Allocate Free Space, Allocate Free Space To, Space Analyzer, Disk Benchmark, BitLocker status, Disk Defrag, SSD erase (TRIM + overwrite), Data Recovery, OS migration, and Make Bootable Media</li>
-        <li><b>Destructive Safety</b> - Off-volume backup, typed confirmations, system/boot/removable/media guards, script preview, elevated execution, restore verification, SHA-256 manifest comparison, and repair scans where mutation requires rebuild</li>
+        <li><b>More Tools</b> - Quick Partition, Extend Partition, Allocate Free Space, Allocate Free Space To, Space Analyzer, Disk Benchmark, BitLocker status, Disk Defrag, SSD erase (TRIM + overwrite), Data Recovery, OS migration, and Make Bootable Media</li>
+        <li><b>Safety</b> - Backup to another volume, typed confirmations, guards on system, boot and removable disks, a preview of each script, and checks of what was written</li>
         <li><b>Testing</b> - On the v0.10.0 code, Partition Manager operations, including boot repair, MBR-to-GPT conversion and OS migration, ran through the app on disposable virtual machines and virtual disks. Some operations were also tested on one SAMSUNG MZVL2512HCJQ-00BH1 512 GB NVMe SSD and one Seagate Expansion Desk 8 TB USB disk. Internal SATA drives were not tested, and results on other devices may differ. SSD erase is TRIM plus overwrite, not an ATA or NVMe sanitize. Separately, on earlier code (June to August 2026), S.A.K.'s HFS+ and APFS write engine was validated with Apple's own tools. Back up before changing a disk.</li>
     </ul>
 </div>
@@ -156,7 +160,8 @@ Built with modern C++23 and Qt 6 for Windows 10/11 x64.</div>
     <ul>
         <li><b>File Organizer</b> - Organize files by type with preview mode, customizable categories, and collision handling</li>
         <li><b>Duplicate Finder</b> - Content-based hash detection with parallel hashing and configurable minimum-size filtering</li>
-        <li><b>Advanced Search</b> - Grep-style file content search with regex, binary/hex, image metadata, archive, and file metadata modes</li>
+        <li><b>File Explorer</b> - Tabs, two panes, tags and previews for this PC's drives, and for Linux and Mac disks and disk images that Windows cannot open</li>
+        <li><b>Advanced Search</b> - Search inside files with regular expressions, and in binary data, archives, picture details and file properties</li>
     </ul>
 </div>
 
@@ -181,9 +186,9 @@ Built with modern C++23 and Qt 6 for Windows 10/11 x64.</div>
 <div class="section">
     <div class="section-title">Network Management</div>
     <ul>
-        <li><b>Network Diagnostics</b> - Ping, traceroute, MTR, DNS lookup, port scan, bandwidth test, WiFi analyzer, active connections, firewall auditor, network share browser, and HTML or JSON reports</li>
+        <li><b>Network Diagnostics</b> - Ping, traceroute, MTR, DNS lookup, port scan, bandwidth test, Wi-Fi analyzer, active connections, firewall auditor, network share browser, and HTML or JSON reports</li>
         <li><b>Network Adapters</b> - Adapter inspector with configuration backup and restore across machines, plus one-click Reset Network Settings</li>
-        <li><b>WiFi Manager</b> - QR code generation, network scanning, bulk export, and connection scripts</li>
+        <li><b>Wi-Fi Manager</b> - QR code generation, network scanning, bulk export, and connection scripts</li>
     </ul>
 </div>
 
@@ -202,14 +207,14 @@ Built with modern C++23 and Qt 6 for Windows 10/11 x64.</div>
 </div>
 
 <div class="footer">
-    Portable ZIP - no installer required. AI sessions and credentials stay app-local.<br/>
+    Portable ZIP - no installer required. AI chats and keys stay in the app's own folder.<br/>
     <a href="https://github.com/RandyNorthrup/S.A.K.-Utility">GitHub</a> &middot; AGPL-3.0 license
 </div>
 )SAKABOUT";
 
 constexpr char kLicenseTabHtml[] = R"SAKLICENSE(
 <h3>GNU Affero General Public License v3.0</h3>
-<p>Copyright &copy; 2025-2026 Randy Northrup</p>
+<p>Copyright &copy; 2025-2027 Randy Northrup</p>
 <p>This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU Affero General Public License as published by
 the Free Software Foundation, either version 3 of the License, or
@@ -234,40 +239,72 @@ constexpr char kCreditsTabHtml[] = R"SAKCREDITS(
 <h3>Third-Party Components</h3>
 
 <div class="dep">
-    <b><a href="https://www.qt.io/">Qt Framework 6.12</a></b> - LGPL v3<br/>
-    <span class="desc">GUI framework, threading, networking, resources, and application infrastructure</span>
+    <b><a href="https://www.qt.io/">Qt 6.11</a></b> - LGPL v3<br/>
+    <span class="desc">The application's windows, threads, networking and resources</span>
 </div>
 <div class="dep">
-    <b><a href="https://www.nayuki.io/page/qr-code-generator-library">qrcodegen</a></b> - MIT (Project Nayuki)<br/>
-    <span class="desc">QR code generation (bundled source)</span>
+    <b><a href="https://www.chromium.org/">Qt WebEngine (Chromium)</a></b> - LGPL v3, BSD 3-Clause and others<br/>
+    <span class="desc">The AI chat, the workflow canvas and the email preview. Chromium's own notices are in CHROMIUM_NOTICES.txt</span>
+</div>
+<div class="dep">
+    <b>Chat UI bundle components</b> - MIT, ISC and BSD 3-Clause<br/>
+    <span class="desc">The 74 packages compiled into the AI chat's page, each named in THIRD_PARTY_LICENSES.md</span>
+</div>
+<div class="dep">
+    <b><a href="https://models.dev/">models.dev catalog</a></b> - MIT<br/>
+    <span class="desc">AI model prices and limits</span>
+</div>
+<div class="dep">
+    <b><a href="https://www.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/">Partition filesystem tools</a></b> - GPLv2, APSL 2.0 and GPLv3<br/>
+    <span class="desc">e2fsprogs and hfsprogs: format, check and repair of ext2/3/4 and HFS+</span>
+</div>
+<div class="dep">
+    <b><a href="https://opensource.apple.com/apsl/">Apple HFS+ case-folding table</a></b> - APSL 2.0<br/>
+    <span class="desc">File name order on HFS+ volumes</span>
+</div>
+<div class="dep">
+    <b><a href="https://github.com/lzfse/lzfse">lzfse / lzvn</a></b> - BSD 3-Clause (Apple)<br/>
+    <span class="desc">Compressed files on Mac volumes</span>
 </div>
 <div class="dep">
     <b><a href="https://www.smartmontools.org/">smartmontools</a></b> - GPLv2<br/>
-    <span class="desc">SMART disk health analysis (bundled smartctl)</span>
-</div>
-<div class="dep">
-    <b><a href="https://chocolatey.org/">Chocolatey</a></b> - Apache 2.0<br/>
-    <span class="desc">Windows package manager for application migration</span>
-</div>
-<div class="dep">
-    <b><a href="https://aria2.github.io/">aria2</a></b> - GPLv2<br/>
-    <span class="desc">Multi-connection download manager for ISO downloads</span>
+    <span class="desc">SMART disk health (bundled smartctl)</span>
 </div>
 <div class="dep">
     <b><a href="https://github.com/OSTooling/UUPMediaCreator">UUPMediaCreator</a></b> - MIT (OSTooling)<br/>
-    <span class="desc">UUP-to-ISO converter (patched build, AppX provisioning skipped)</span>
+    <span class="desc">Windows update files to ISO (patched build, AppX provisioning skipped)</span>
 </div>
 <div class="dep">
     <b><a href="https://wimlib.net/">wimlib / libwim</a></b> - LGPL v2.1+ (Eric Biggers)<br/>
-    <span class="desc">WIM image library (bundled with UUPMediaConverter)</span>
+    <span class="desc">Windows image files (bundled with UUPMediaCreator)</span>
+</div>
+<div class="dep">
+    <b><a href="https://aria2.github.io/">aria2</a></b> - GPLv2<br/>
+    <span class="desc">Downloads of Windows and Linux images</span>
+</div>
+<div class="dep">
+    <b><a href="https://monocypher.org/">Monocypher</a></b> - CC0 1.0 or BSD 2-Clause<br/>
+    <span class="desc">Signature checks of downloaded boot images</span>
+</div>
+<div class="dep">
+    <b><a href="https://chocolatey.org/">Chocolatey</a></b> - Apache 2.0<br/>
+    <span class="desc">Package manager for app installation and migration</span>
+</div>
+<div class="dep">
+    <b><a href="https://www.7-zip.org/">7-Zip</a></b> - LGPL v2.1+ and the unRAR restriction<br/>
+    <span class="desc">Archives in Chocolatey packages</span>
+</div>
+<div class="dep">
+    <b><a href="https://github.com/RandyNorthrup/WinAppMigrator">WinAppMigrator</a></b> - MIT<br/>
+    <span class="desc">Advanced Uninstall's install records and shared items</span>
 </div>
 <div class="dep">
     <b><a href="https://iperf.fr/">iPerf3</a></b> - BSD 3-Clause<br/>
     <span class="desc">LAN bandwidth testing (bundled iperf3.exe)</span>
 </div>
 <div class="dep">
-    <b><a href="https://icons8.com/">Icons8</a></b> - Icons8 Free License<br/>
-    <span class="desc">Windows 11 Filled (Fluent) SVG icons with attribution</span>
+    <b><a href="https://www.nayuki.io/page/qr-code-generator-library">qrcodegen</a></b> - MIT (Project Nayuki)<br/>
+    <span class="desc">QR codes</span>
 </div>
 <div class="dep">
     <b><a href="https://www.zlib.net/">zlib</a></b> - zlib License<br/>
@@ -278,12 +315,24 @@ constexpr char kCreditsTabHtml[] = R"SAKCREDITS(
     <span class="desc">bzip2 compression</span>
 </div>
 <div class="dep">
-    <b><a href="https://tukaani.org/xz/">XZ Utils / liblzma</a></b> - 0BSD / Public Domain<br/>
+    <b><a href="https://tukaani.org/xz/">XZ Utils (liblzma)</a></b> - 0BSD / Public Domain<br/>
     <span class="desc">LZMA compression</span>
 </div>
 <div class="dep">
-    <b>Windows BCrypt API</b> - OS component<br/>
-    <span class="desc">AES-256 encryption, PBKDF2, and SHA-256 through Windows cryptography APIs</span>
+    <b><a href="https://icons8.com/">Icons8</a></b> - Icons8 Free License<br/>
+    <span class="desc">Windows 11 Filled (Fluent) SVG icons with attribution</span>
+</div>
+<div class="dep">
+    <b><a href="https://github.com/files-community/Files">Files Community Icons</a></b> - MIT<br/>
+    <span class="desc">File Explorer's icons</span>
+</div>
+<div class="dep">
+    <b>Microsoft Visual C++ runtime</b> - Microsoft Software License Terms<br/>
+    <span class="desc">The C and C++ standard library</span>
+</div>
+<div class="dep">
+    <b>Windows cryptography (BCrypt)</b> - OS component<br/>
+    <span class="desc">AES-256 encryption, PBKDF2 and SHA-256</span>
 </div>
 
 <h3>Special Thanks</h3>
@@ -423,8 +472,9 @@ void applyHtmlBrowserTheme(QTextBrowser* browser) {
     if (browser == nullptr) {
         return;
     }
-    browser->setStyleSheet(ui::textBrowserSurfaceStyle(ui::kColorBgWhite, ui::kColorBorderDefault));
+    browser->setStyleSheet(ui::tabPageTextStyle());
     browser->document()->setDefaultStyleSheet(ui::htmlBrowserDocumentStyleSheet());
+    browser->document()->setDocumentMargin(ui::kMarginMedium);
     const QString html = browser->property("sakHtmlContent").toString();
     if (!html.isEmpty()) {
         browser->setHtml(html);
@@ -453,6 +503,8 @@ QTextBrowser* createHtmlBrowser(QWidget* parent, const char* html, const QString
     // directory (W-D9); Qt's own link handling would open them with QDesktopServices::openUrl.
     browser->setOpenExternalLinks(false);
     browser->setOpenLinks(false);
+    // The page that opens first kept the frame's pixel its style sheet takes away from the others.
+    browser->setFrameShape(QFrame::NoFrame);
     QObject::connect(browser, &QTextBrowser::anchorClicked, browser, [browser](const QUrl& url) {
         if (auto opened = sak::openWebUrlInShell(url); !opened) {
             sak::showOpenFailureLogged(browser, opened.error());
@@ -463,6 +515,18 @@ QTextBrowser* createHtmlBrowser(QWidget* parent, const char* html, const QString
     browser->setProperty("sakHtmlContent", QString::fromUtf8(html));
     applyHtmlBrowserTheme(browser);
     return browser;
+}
+
+/// An About page: its text inside a margin that is the page's own. As padding of the browser the
+/// margin was missing on the page that opens first, whose text stood 8 px further left than that of
+/// the others (screen check, 2027-01-01).
+QWidget* createHtmlPage(QWidget* parent, const char* html, const QString& accessible_name) {
+    auto* page = new QWidget(parent);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(
+        ui::kMarginSmall, ui::kMarginSmall, ui::kMarginSmall, ui::kMarginSmall);
+    layout->addWidget(createHtmlBrowser(page, html, accessible_name));
+    return page;
 }
 
 bool sequenceLiveOnWidget(const QWidget* owner,
@@ -540,18 +604,37 @@ MainWindow::~MainWindow() {
 #endif
 }
 
+/// Qt draws a window that holds a web page through Direct3D, and makes a window that did not start
+/// that way anew when the page comes into it. The AI chat comes a few seconds after the start: the
+/// whole window was gone for a quarter of a second then (measured 2027-01-01). A widget that draws
+/// through Direct3D, here from the start and never shown, has the window start that way.
+void MainWindow::startOnTheWebPagesSurface() {
+    if (!WebHostRuntime::isPrepared()) {
+        return;  // No web page can come, and no software rendering was chosen (W-D12).
+    }
+    auto* surface = new QRhiWidget(this);
+    surface->setObjectName(QStringLiteral("webPagesSurface"));
+    surface->hide();
+}
+
 void MainWindow::setupUi() {
     setWindowTitle("S.A.K. Utility - Swiss Army Knife Utility");
     m_exit_guard = new RunningWorkExitGuard(this);
     setMinimumSize(sak::kMainWindowMinW, sak::kMainWindowMinH);
-    resize(sak::kMainWindowInitW, sak::kMainWindowInitH);
+    // On a laptop's screen (1366x768, or 1920x1080 at 150%) the first start's 800 px put the
+    // footers and the status bar under the taskbar.
+    resize(sak::kMainWindowInitW,
+           std::min(sak::kMainWindowInitH, sak::ui::roomForWindowHeight(*this)));
+    startOnTheWebPagesSurface();
 
-
-    // Create central tab widget. When the tabs scroll, a tab that would show only in part beside
-    // the arrows is left out ("ager" of Partition Manager, cut at the arrow).
+    // Create central tab widget. When the tabs scroll, only whole tabs show, the open one among
+    // them ("ager" of Partition Manager was cut at the arrow).
     m_tab_widget = new sak::WholeTabsTabWidget(this);
     m_tab_widget->setTabPosition(QTabWidget::North);
     m_tab_widget->setDocumentMode(true);
+    // No line behind the tabs: document mode asks for one, and Windows 10's style drew it dark,
+    // above the row.
+    m_tab_widget->tabBar()->setDrawBase(false);
     m_tab_widget->setUsesScrollButtons(true);   // Scroll tabs when window is narrow
     m_tab_widget->setElideMode(Qt::ElideNone);  // Don't truncate tab labels
 
@@ -1041,8 +1124,8 @@ void MainWindow::createEmailToolsPanel() {
     auto email_hdr = sak::createDynamicPanelHeader(
         email_wrapper,
         QStringLiteral(":/icons/icons/panel_email.svg"),
-        tr("Email Tools"),
-        tr("Offline email forensics, data extraction, and OST/PST conversion"),
+        tr("Email Inspector"),
+        tr("Offline email forensics and data extraction - inspect PST, OST, and MBOX files"),
         email_layout);
 
     auto* email_tabs = new QTabWidget(email_wrapper);
@@ -1081,7 +1164,7 @@ void MainWindow::createEmailToolsPanel() {
             &OstConverterWidget::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_ost_converter_widget.get(), msg, timeout_ms);
             });
     connect(m_ost_converter_widget.get(),
             &OstConverterWidget::progressUpdate,
@@ -1204,7 +1287,11 @@ void MainWindow::createNetworkManagementPanel() {
     connect(m_wifi_manager_panel.get(),
             &WifiManagerPanel::statusMessage,
             this,
-            &MainWindow::updateStatus);
+            [this](const QString& msg, int timeout_ms) {
+                // Its "Scanning known Windows Wi-Fi profiles..." (no time of its own) stayed for
+                // good once the result's time was up (screen check, 2027-01-01).
+                showPanelMessage(m_wifi_manager_panel.get(), msg, timeout_ms);
+            });
 
     auto* net_mgmt_wrapper = new QWidget(this);
     auto* net_mgmt_layout = new QVBoxLayout(net_mgmt_wrapper);
@@ -1227,6 +1314,7 @@ void MainWindow::createNetworkManagementPanel() {
     net_tabs->addTab(m_wifi_manager_panel.get(), tr("Wi-Fi Manager"));
     net_mgmt_layout->addWidget(net_tabs, 1);
     clearStatusWhenSubTabChanges(net_tabs);
+    clearStatusWhenSubTabChanges(m_network_diagnostic_panel->toolTabs());
     addWrapperLogFooter(net_mgmt_wrapper, net_mgmt_layout);
 
     connect(net_tabs, &QTabWidget::currentChanged, this, [net_hdr](int index) {
@@ -1333,8 +1421,9 @@ void MainWindow::createAboutPanel() {
     auto* about_panel = new QWidget(this);
     auto* about_layout = new QVBoxLayout(about_panel);
     about_layout->setSpacing(ui::kSpacingLarge);
+    // Every other page's margin: this one sat 4 px further in (screen check, 2027-01-01).
     about_layout->setContentsMargins(
-        ui::kMarginLarge, ui::kMarginLarge, ui::kMarginLarge, ui::kMarginLarge);
+        ui::kMarginMedium, ui::kMarginMedium, ui::kMarginMedium, ui::kMarginMedium);
 
     // Header  --  use splash screen image as icon
     auto* header_layout = new QHBoxLayout();
@@ -1365,11 +1454,11 @@ void MainWindow::createAboutPanel() {
     // Tabs inside about panel  --  all use QTextBrowser for uniform look
     auto* about_tabs = new QTabWidget(about_panel);
     about_tabs->setAccessibleName(tr("About information tabs"));
-    about_tabs->addTab(createHtmlBrowser(about_panel, kAboutTabHtml, tr("About S.A.K. Utility")),
+    about_tabs->addTab(createHtmlPage(about_panel, kAboutTabHtml, tr("About S.A.K. Utility")),
                        QStringLiteral("About"));
-    about_tabs->addTab(createHtmlBrowser(about_panel, kLicenseTabHtml, tr("License text")),
+    about_tabs->addTab(createHtmlPage(about_panel, kLicenseTabHtml, tr("License text")),
                        QStringLiteral("License"));
-    about_tabs->addTab(createHtmlBrowser(about_panel, kCreditsTabHtml, tr("Third-party credits")),
+    about_tabs->addTab(createHtmlPage(about_panel, kCreditsTabHtml, tr("Third-party credits")),
                        QStringLiteral("Credits"));
 
     about_layout->addWidget(about_tabs);
@@ -1537,7 +1626,7 @@ void MainWindow::wireBackupPanel() {
     connect(m_user_migration_panel.get(),
             &UserMigrationPanel::statusMessage,
             this,
-            [this](const QString& msg) { updateStatus(msg, kDefaultPanelStatusTimeoutMs); });
+            [this](const QString& msg) { showPanelMessage(m_user_migration_panel.get(), msg, 0); });
     connectPanelLog(m_user_migration_panel.get());
 }
 
@@ -1547,7 +1636,7 @@ void MainWindow::wireFileManagementPanels() {
             &OrganizerPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_organizer_panel.get(), msg, timeout_ms);
             });
     connect(m_organizer_panel.get(),
             &OrganizerPanel::progressUpdate,
@@ -1559,7 +1648,7 @@ void MainWindow::wireFileManagementPanels() {
             &AdvancedSearchPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_advanced_search_panel.get(), msg, timeout_ms);
             });
     connect(m_advanced_search_panel.get(),
             &AdvancedSearchPanel::progressUpdate,
@@ -1579,7 +1668,7 @@ void MainWindow::wirePartitionPanel() {
             &PartitionManagerPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_partition_manager_panel.get(), msg, timeout_ms);
             });
     connect(m_partition_manager_panel.get(),
             &PartitionManagerPanel::progressUpdate,
@@ -1622,7 +1711,7 @@ void MainWindow::wireImageFlasherPanel() {
     connect(m_image_flasher_panel.get(),
             &ImageFlasherPanel::statusMessage,
             this,
-            [this](const QString& msg) { updateStatus(msg, kDefaultPanelStatusTimeoutMs); });
+            [this](const QString& msg) { showPanelMessage(m_image_flasher_panel.get(), msg, 0); });
     connect(m_image_flasher_panel.get(),
             &ImageFlasherPanel::progressUpdate,
             this,
@@ -1640,7 +1729,7 @@ void MainWindow::wireDiagnosticPanel() {
             &DiagnosticBenchmarkPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_diagnostic_benchmark_panel.get(), msg, timeout_ms);
             });
     connect(m_diagnostic_benchmark_panel.get(),
             &DiagnosticBenchmarkPanel::progressUpdate,
@@ -1659,7 +1748,7 @@ void MainWindow::wireEmailPanels() {
             &EmailInspectorPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_email_inspector_panel.get(), msg, timeout_ms);
             });
     connect(m_email_inspector_panel.get(),
             &EmailInspectorPanel::progressUpdate,
@@ -1678,7 +1767,7 @@ void MainWindow::wireAppManagementPanels() {
             &AppInstallationPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_app_installation_panel.get(), msg, timeout_ms);
             });
     connect(m_app_installation_panel.get(),
             &AppInstallationPanel::progressUpdated,
@@ -1692,7 +1781,7 @@ void MainWindow::wireAppManagementPanels() {
             &AdvancedUninstallPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_advanced_uninstall_panel.get(), msg, timeout_ms);
             });
     connect(m_advanced_uninstall_panel.get(),
             &AdvancedUninstallPanel::progressUpdate,
@@ -1706,7 +1795,7 @@ void MainWindow::wireAppManagementPanels() {
             &VulnerabilityPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_vulnerability_panel.get(), msg, timeout_ms);
             });
     // The scan summary is the panel's status-bar section, shown while its sub-tab is.
     sak::PanelChrome* vulnerability_chrome = sak::PanelChrome::of(m_vulnerability_panel.get());
@@ -1728,7 +1817,7 @@ void MainWindow::wireNetworkPanels() {
             &NetworkDiagnosticPanel::statusMessage,
             this,
             [this](const QString& msg, int timeout_ms) {
-                updateStatus(msg, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+                showPanelMessage(m_network_diagnostic_panel.get(), msg, timeout_ms);
             });
     connect(m_network_diagnostic_panel.get(),
             &NetworkDiagnosticPanel::progressUpdate,
@@ -1919,6 +2008,18 @@ void MainWindow::refreshThemeButton() {
 bool MainWindow::progressShowsRunningWork() const {
     return m_progress_bar != nullptr && !m_progress_bar->isHidden() &&
            (m_progress_bar->maximum() == 0 || m_progress_bar->value() < m_progress_bar->maximum());
+}
+
+void MainWindow::showPanelMessage(const QWidget* panel, const QString& message, int timeout_ms) {
+    // "8 adapters found" came up on Help and Support: the scan it belongs to had outlived the visit
+    // to its page (screen check, 2027-01-01). Work the progress bar shows is on every page, and so
+    // is its message.
+    const QWidget* page = m_tab_widget->currentWidget();
+    const bool own_page = page != nullptr && (page == panel || page->isAncestorOf(panel));
+    const bool progress_shown = m_progress_bar != nullptr && !m_progress_bar->isHidden();
+    if (own_page || progress_shown) {
+        updateStatus(message, timeout_ms > 0 ? timeout_ms : kDefaultPanelStatusTimeoutMs);
+    }
 }
 
 void MainWindow::updateStatus(const QString& message, int timeout_ms) {

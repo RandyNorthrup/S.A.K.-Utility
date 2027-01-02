@@ -8,6 +8,7 @@
 
 #include "sak/email_constants.h"
 #include "sak/error_codes.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/mbox_header_parser.h"
@@ -521,7 +522,10 @@ std::expected<void, error_code> MboxParser::buildMessageIndex() {
         if (const auto progress = nextIndexProgress(file_size, bytes_read, last_progress)) {
             last_progress = *progress;
             Q_EMIT progressUpdated(*progress,
-                                   QStringLiteral("Indexed %1 messages...").arg(offsets.size()));
+                                   QStringLiteral("Indexed %1...")
+                                       .arg(sak::countOf(static_cast<qint64>(offsets.size()),
+                                                         QStringLiteral("message"),
+                                                         QStringLiteral("messages"))));
         }
     }
 

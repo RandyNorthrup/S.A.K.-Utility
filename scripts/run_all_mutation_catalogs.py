@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Mutation-catalog coverage ratchet (R5-G18-1).
 
 The per-catalog harness (run_mutation_test.py) proves that ONE catalog's

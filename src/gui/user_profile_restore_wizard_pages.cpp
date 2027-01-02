@@ -409,12 +409,11 @@ void UserProfileRestoreUserMappingPage::updateSummary() {
         }
     }
 
-    m_summaryLabel->setText(
-        tr("Summary: %1 of %2 users selected | %3 into accounts, %4 new folders")
-            .arg(selected_mappings)
-            .arg(total_mappings)
-            .arg(merges)
-            .arg(new_users));
+    m_summaryLabel->setText(tr("Summary: %1 of %2 selected | %3 into accounts, %4")
+                                .arg(selected_mappings)
+                                .arg(countOf(total_mappings, tr("user"), tr("users")))
+                                .arg(merges)
+                                .arg(countOf(new_users, tr("new folder"), tr("new folders"))));
 }
 
 UserMapping UserProfileRestoreUserMappingPage::buildMappingForRow(
@@ -676,10 +675,10 @@ void UserProfileRestoreFolderSelectionPage::updateSummary() {
         }
     }
 
-    m_summaryLabel->setText(tr("Selected: %1 of %2 folders | %3 files | %4")
+    m_summaryLabel->setText(tr("Selected: %1 of %2 | %3 | %4")
                                 .arg(selected_folders)
-                                .arg(total_folders)
-                                .arg(total_files)
+                                .arg(countOf(total_folders, tr("folder"), tr("folders")))
+                                .arg(countOf(total_files, tr("file"), tr("files")))
                                 .arg(sak::formatBytes(total_size)));
 }
 
@@ -1922,7 +1921,7 @@ void UserProfileRestoreAppRestorePage::setupUi() {
 
     m_summaryLabel = new QLabel(this);
     m_summaryLabel->setStyleSheet(sak::ui::notePanelStyle(sak::ui::kColorBgInfoPanel));
-    m_summaryLabel->setText(tr("No application data found in backup"));
+    m_summaryLabel->setText(tr("No list of applications found in this backup"));
     layout->addWidget(m_summaryLabel);
 }
 
@@ -1981,8 +1980,8 @@ void UserProfileRestoreAppRestorePage::loadApps() {
     const QString apps_file_path = wiz->backupPath() + "/installed_apps.json";
     QFile file(apps_file_path);
     if (!file.open(QIODevice::ReadOnly)) {
-        m_statusLabel->setText(tr("No installed_apps.json found in backup - skipping app restore"));
-        m_summaryLabel->setText(tr("No application data available in this backup"));
+        m_statusLabel->setText(tr("This backup has no list of applications to install again"));
+        m_summaryLabel->setText(tr("No list of applications found in this backup"));
         return;
     }
 
@@ -2023,7 +2022,7 @@ void UserProfileRestoreAppRestorePage::loadApps() {
 
     if (m_apps.isEmpty()) {
         m_statusLabel->setText(tr("No applications found in backup"));
-        m_summaryLabel->setText(tr("The backup does not contain any application data"));
+        m_summaryLabel->setText(tr("The backup's list of applications is empty"));
         return;
     }
 

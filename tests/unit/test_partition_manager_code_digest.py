@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """The code digest evidence is bound to: what it covers, and what it deliberately does not."""
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ class CodeDigestTests(unittest.TestCase):
             "artifacts/e.json": b"{}\n",
             ".github/workflows/ci.yml": b"on: push\n",
             ".gitignore": b"*.tmp\n",
+            ".bestpractices.json": b"{}\n",
         }.items():
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +72,7 @@ class CodeDigestTests(unittest.TestCase):
     def test_docs_and_evidence_do_not_change_the_digest(self) -> None:
         before = self.digest()
         for relative in ("docs/d.md", "docs/d.txt", "README.md", "artifacts/e.json",
-                         ".github/workflows/ci.yml", ".gitignore"):
+                         ".github/workflows/ci.yml", ".gitignore", ".bestpractices.json"):
             path = self.root / relative
             path.write_bytes(path.read_bytes() + b"more\n")
         self.assertEqual(self.digest(), before)

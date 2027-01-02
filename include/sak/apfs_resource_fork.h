@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // APFS transparent-compression resource-fork "cmpf" blob codec (com.apple.decmpfs
 // algorithm 4: ZLIB_RSRC). LZVN (8) / LZFSE (12) / LZBITMAP (14) resource forks use

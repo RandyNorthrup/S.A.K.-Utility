@@ -54,6 +54,8 @@
 ///    sak::ai::redactSecrets knows; a hit refuses that file. Files are written with no_follow
 ///    (app_paths::saveFile, never replacing a name).
 
+#pragma once
+
 #include "sak/ai/ai_chat_spend.h"
 #include "sak/ai/ai_model_cost.h"
 #include "sak/ai/ai_model_credential_source.h"

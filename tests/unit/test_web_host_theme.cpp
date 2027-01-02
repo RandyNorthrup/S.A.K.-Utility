@@ -6,7 +6,9 @@
 ///        the applied S.A.K. theme gives that role, in light and in dark. No Chromium is loaded;
 ///        the pixel at a live page's edge is test_web_host_pages' (W0).
 
+#include "sak/style_constants.h"
 #include "sak/web_host_policy.h"
+#include "sak/web_host_style_constants.h"
 #include "sak/windows11_theme.h"
 
 #include <QApplication>
@@ -70,6 +72,7 @@ class WebHostThemeTest : public QObject {
 private Q_SLOTS:
     void windowVariableMatchesTheAppliedPalette_light();
     void windowVariableMatchesTheAppliedPalette_dark();
+    void pageScrollBarsAreAsThickAsTheAppsOwn();
 };
 
 void WebHostThemeTest::windowVariableMatchesTheAppliedPalette_light() {
@@ -78,6 +81,21 @@ void WebHostThemeTest::windowVariableMatchesTheAppliedPalette_light() {
 
 void WebHostThemeTest::windowVariableMatchesTheAppliedPalette_dark() {
     compareWithAppliedPalette(ui::AppThemeMode::Dark, ThemeMode::Dark);
+}
+
+// The pages' scroll bars are written in CSS of their own: it says the app's sizes again, and here
+// the two are held together.
+void WebHostThemeTest::pageScrollBarsAreAsThickAsTheAppsOwn() {
+    const QString rules = QLatin1String(sak::web_host::kPageScrollBarRules);
+    const QString thickness = QString::number(ui::kUiScrollBarThickness);
+    QVERIFY2(
+        rules.contains(
+            QStringLiteral("::-webkit-scrollbar { width: %1px; height: %1px; }").arg(thickness)),
+        qPrintable(rules));
+    QVERIFY2(rules.contains(QStringLiteral("{ border: %1px solid transparent; border-radius: %2px;")
+                                .arg(ui::kUiScrollBarMargin)
+                                .arg(ui::kUiScrollBarRadius)),
+             qPrintable(rules));
 }
 
 QTEST_MAIN(WebHostThemeTest)

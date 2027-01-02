@@ -482,11 +482,18 @@ QList<AiChatHistoryRow> AiChatSessionHost::historyRows(const QVector<AiSessionIn
         if (!facts.has_value()) {
             continue;
         }
+        // Named by a rename or its first message: its title is no longer the default one.
+        const bool named = !isDefaultChatTitle(chat.title);
+        // Every start opens a chat. One nobody wrote in has nothing to go back to, and they filled
+        // the history (screen check, 2027-01-01). The open chat is always listed.
+        if (!named && facts->finished_turns == 0 && chat.id != open_id) {
+            continue;
+        }
         rows.append(AiChatHistoryRow{
             .session_id = chat.id,
-            .title = chat.title,
-            // Named by a rename or its first message: its title is no longer the default one.
-            .is_named = !isDefaultChatTitle(chat.title),
+            // Without a name it is called what the page's title calls it.
+            .title = named ? chat.title : tr("Untitled"),
+            .is_named = named,
             .created_at = chat.created_at,
             .updated_at = chat.updated_at,
             .running = running && chat.id == open_id,
@@ -1431,8 +1438,8 @@ std::function<void(UnattendedRestorePointDone)> AiChatSessionHost::restorePointM
                                   }
                                   done(std::unexpected(result.error_message));
                               });
-        const auto started = service->start(AiChatSessionHost::tr(
-            "S.A.K. creates a restore point before Unattended Full Access starts."));
+        const auto started = service->start(
+            AiChatSessionHost::tr("S.A.K. creates a restore point before Unattended starts."));
         if (!started) {
             QObject::disconnect(*connection);
             done(std::unexpected(aiRestorePointStartRefusalText(started.error())));

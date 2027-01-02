@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Mutation-test harness (R5-G18-1).
 
 Applies a catalog of single-site source mutations one at a time, rebuilds the

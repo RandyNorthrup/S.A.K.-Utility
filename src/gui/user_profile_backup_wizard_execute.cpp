@@ -143,7 +143,6 @@ void UserProfileBackupExecutePage::setupUi() {
 
     // Start button
     m_startButton = new QPushButton(tr("Start Backup"), this);
-    m_startButton->setIcon(QIcon::fromTheme("media-playback-start"));
     m_startButton->setStyleSheet(sak::ui::kPrimaryButtonStyle);
     connect(
         m_startButton, &QPushButton::clicked, this, &UserProfileBackupExecutePage::onStartBackup);

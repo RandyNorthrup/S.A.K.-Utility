@@ -1,6 +1,7 @@
 // Copyright (c) 2025 Randy Northrup. All rights reserved.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/running_operations.h"
@@ -280,8 +281,10 @@ void UserProfileRestoreExecutePage::onFileProgress(int current, int total) {
         const int percent = (current * kPercentMax) / total;
         m_currentProgressBar->setRange(0, kPercentMax);
         m_currentProgressBar->setValue(percent);
-        m_currentProgressBar->setFormat(
-            QString("%1% - %2 / %3 files").arg(percent).arg(current).arg(total));
+        m_currentProgressBar->setFormat(QString("%1% - %2 / %3")
+                                            .arg(percent)
+                                            .arg(current)
+                                            .arg(countOf(total, tr("file"), tr("files"))));
     }
 }
 

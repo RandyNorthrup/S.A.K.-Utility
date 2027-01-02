@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Tests scripts/check_no_raw_hardware_identifiers.ps1: what it fails, what it lets through, and that

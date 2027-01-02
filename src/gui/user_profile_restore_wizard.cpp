@@ -144,6 +144,7 @@ void UserProfileRestoreWelcomePage::setupUi() {
     m_backupPathEdit->setPlaceholderText(tr("Select backup directory or manifest.json file..."));
 
     m_browseButton = new QPushButton(tr("Browse..."), select_group);
+    m_browseButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);  // Next is the page's blue one
 
     select_layout->addWidget(backup_label);
     select_layout->addWidget(m_backupPathEdit, 1);
@@ -298,6 +299,7 @@ UserProfileRestoreWizard::UserProfileRestoreWizard(QWidget* parent)
     setButtonText(QWizard::BackButton, tr("Back"));
     setButtonText(QWizard::NextButton, tr("Next"));
     setOption(QWizard::HaveHelpButton, false);
+    setOption(QWizard::NoBackButtonOnStartPage, true);
     setOption(QWizard::NoCancelButton, false);
 
     // Add pages

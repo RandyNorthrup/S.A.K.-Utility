@@ -5,7 +5,9 @@
 
 #include "sak/ai/ai_model_cost.h"
 #include "sak/ai/ai_model_picker.h"
+#include "sak/screen_fit.h"
 #include "sak/style_constants.h"
+#include "sak/widget_helpers.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -13,6 +15,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -20,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -44,6 +48,8 @@ constexpr double kCapStepUsd = 0.25;
 constexpr int kContextMaximumTokens = 4'000'000;
 constexpr int kContextStepTokens = 1024;
 constexpr int kVendorIdRole = Qt::UserRole;
+/// Providers the list always shows whole; it takes what height the dialog has to spare.
+constexpr int kVendorRowsShown = 5;
 
 QPushButton* makeButton(const QString& text, const QString& style, QWidget* parent) {
     auto* button = new QPushButton(text, parent);
@@ -59,6 +65,14 @@ QLineEdit* makeEdit(const QString& name, QWidget* parent, bool secret) {
         edit->setEchoMode(QLineEdit::Password);
     }
     return edit;
+}
+
+/// @p button at its own width at the left, as the buttons of the other groups stand.
+QHBoxLayout* buttonRow(QPushButton* button) {
+    auto* row = new QHBoxLayout();
+    row->addWidget(button);
+    row->addStretch();
+    return row;
 }
 
 bool takesServerAddress(const ai::ModelVendorPreset& vendor) {
@@ -85,6 +99,8 @@ AiAccountsDialog::AiAccountsDialog(AiAccountsDialogServices services,
     setWindowTitle(tr("AI Accounts"));
     setMinimumSize(kDialogMinWidth, kDialogMinHeight);
     buildUi();
+    // With the largest group still in it, before refreshSelection takes that out.
+    ui::fitScrollingDialog(*this, *m_form_area, ui::roomForWindowHeight(*this));
     if (auto endpoints = ai::loadModelEndpointSettings(m_paths.endpoints); endpoints) {
         m_endpoints = *endpoints;
     } else {
@@ -108,6 +124,20 @@ void AiAccountsDialog::buildUi() {
     layout->setContentsMargins(
         ui::kMarginLarge, ui::kMarginLarge, ui::kMarginLarge, ui::kMarginLarge);
 
+    // The list and the groups scroll, and the notice and Close stay below them. Together they
+    // asked for 880 px: on a 1600x900 screen Save Cap's group was cut and Close was under the
+    // taskbar, and the list showed one provider (screen check, 2027-01-01).
+    m_form_area = new QScrollArea(this);
+    m_form_area->setObjectName(QStringLiteral("aiAccountsForm"));
+    m_form_area->setWidgetResizable(true);
+    m_form_area->setFrameShape(QFrame::NoFrame);
+    m_form_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* form = new QWidget(m_form_area);
+    auto* form_layout = new QVBoxLayout(form);
+    form_layout->setSpacing(ui::kSpacingDefault);
+    form_layout->setContentsMargins(
+        ui::kMarginNone, ui::kMarginNone, ui::kMarginNone, ui::kMarginNone);
+
     m_vendor_table = new QTableWidget(0, kVendorColumns, this);
     m_vendor_table->setObjectName(QStringLiteral("aiAccountsVendors"));
     m_vendor_table->setAccessibleName(tr("Model providers"));
@@ -120,12 +150,19 @@ void AiAccountsDialog::buildUi() {
     connect(m_vendor_table, &QTableWidget::itemSelectionChanged, this, [this] {
         refreshSelection();
     });
-    layout->addWidget(m_vendor_table, 1);
-    layout->addWidget(buildKeyGroup());
-    layout->addWidget(buildSignInGroup());
-    layout->addWidget(buildVaultGroup());
-    layout->addWidget(buildServerGroup());
-    layout->addWidget(buildCapGroup());
+    m_vendor_table->ensurePolished();
+    m_vendor_table->setMinimumHeight(
+        m_vendor_table->horizontalHeader()->sizeHint().height() +
+        (kVendorRowsShown * m_vendor_table->verticalHeader()->defaultSectionSize()) +
+        ui::kSpacingDefault);  // the frame and the theme's padding in it
+    form_layout->addWidget(m_vendor_table, 1);
+    form_layout->addWidget(buildKeyGroup());
+    form_layout->addWidget(buildSignInGroup());
+    form_layout->addWidget(buildServerGroup());
+    form_layout->addWidget(buildVaultGroup());
+    form_layout->addWidget(buildCapGroup());
+    m_form_area->setWidget(form);
+    layout->addWidget(m_form_area, 1);
 
     m_notice = new QLabel(this);
     m_notice->setObjectName(QStringLiteral("aiAccountsNotice"));
@@ -145,6 +182,7 @@ void AiAccountsDialog::buildUi() {
 QGroupBox* AiAccountsDialog::buildKeyGroup() {
     auto* group = new QGroupBox(tr("API key"), this);
     auto* form = new QFormLayout(group);
+    useGroupBoxPadding(form);
     m_key_edit = makeEdit(tr("API key"), group, true);
     m_key_edit->setObjectName(QStringLiteral("aiAccountsKey"));
     form->addRow(tr("Key"), m_key_edit);
@@ -173,6 +211,7 @@ QGroupBox* AiAccountsDialog::buildKeyGroup() {
 QGroupBox* AiAccountsDialog::buildSignInGroup() {
     m_sign_in_group = new QGroupBox(tr("Browser sign-in"), this);
     auto* form = new QFormLayout(m_sign_in_group);
+    useGroupBoxPadding(form);
     m_sign_in_button =
         makeButton(tr("Sign in with browser"), ui::kPrimaryButtonStyle, m_sign_in_group);
     m_sign_in_button->setObjectName(QStringLiteral("aiAccountsSignIn"));
@@ -215,7 +254,7 @@ void AiAccountsDialog::buildChatGptRows(QFormLayout* form) {
     m_continue_button->setObjectName(QStringLiteral("aiAccountsChatGptContinue"));
     connect(
         m_continue_button, &QPushButton::clicked, this, &AiAccountsDialog::acceptChatGptDisclosure);
-    form->addRow(m_continue_button);
+    form->addRow(buttonRow(m_continue_button));
     m_unattended_consent_check =
         new QCheckBox(QString::fromLatin1(ai::kChatGptUnattendedConsentQuestion), m_sign_in_group);
     m_unattended_consent_check->setObjectName(QStringLiteral("aiAccountsChatGptUnattended"));
@@ -259,6 +298,7 @@ void AiAccountsDialog::connectSignInAccounts() {
 QGroupBox* AiAccountsDialog::buildVaultGroup() {
     auto* group = new QGroupBox(tr("Key vault"), this);
     auto* box = new QVBoxLayout(group);
+    useGroupBoxPadding(box);
     m_vault_text = new QLabel(group);
     m_vault_text->setObjectName(QStringLiteral("aiAccountsVaultText"));
     m_vault_text->setAccessibleName(tr("Key vault state"));
@@ -306,6 +346,7 @@ QGroupBox* AiAccountsDialog::buildVaultGroup() {
 QGroupBox* AiAccountsDialog::buildServerGroup() {
     m_server_group = new QGroupBox(tr("Local server"), this);
     auto* form = new QFormLayout(m_server_group);
+    useGroupBoxPadding(form);
     m_server_edit = makeEdit(tr("Server address"), m_server_group, false);
     m_server_edit->setObjectName(QStringLiteral("aiAccountsServer"));
     connect(m_server_edit, &QLineEdit::textChanged, this, [this] { refreshPlainHttp(); });
@@ -323,7 +364,7 @@ QGroupBox* AiAccountsDialog::buildServerGroup() {
         makeButton(tr("Save Address"), ui::kSecondaryButtonStyle, m_server_group);
     m_save_server_button->setObjectName(QStringLiteral("aiAccountsSaveServer"));
     connect(m_save_server_button, &QPushButton::clicked, this, &AiAccountsDialog::saveServer);
-    form->addRow(m_save_server_button);
+    form->addRow(buttonRow(m_save_server_button));
 
     m_local_model_edit = makeEdit(tr("Local model"), m_server_group, false);
     m_local_model_edit->setObjectName(QStringLiteral("aiAccountsLocalModel"));
@@ -343,13 +384,14 @@ QGroupBox* AiAccountsDialog::buildServerGroup() {
         makeButton(tr("Save Model Facts"), ui::kSecondaryButtonStyle, m_server_group);
     m_save_facts_button->setObjectName(QStringLiteral("aiAccountsSaveFacts"));
     connect(m_save_facts_button, &QPushButton::clicked, this, &AiAccountsDialog::saveModelFacts);
-    form->addRow(m_save_facts_button);
+    form->addRow(buttonRow(m_save_facts_button));
     return m_server_group;
 }
 
 QGroupBox* AiAccountsDialog::buildCapGroup() {
     auto* group = new QGroupBox(tr("Spending cap per chat"), this);
     auto* row = new QHBoxLayout(group);
+    useGroupBoxPadding(row);
     m_cap_spin = new QDoubleSpinBox(group);
     m_cap_spin->setObjectName(QStringLiteral("aiAccountsCap"));
     m_cap_spin->setAccessibleName(tr("Spending cap per chat in dollars"));
@@ -443,6 +485,8 @@ void AiAccountsDialog::refreshSelection() {
     m_sign_out_button->setEnabled(vendor != nullptr && m_store->apiKeyPlace(vendor->id) !=
                                                            ai::ModelCredentialPlace::None);
     const bool server = vendor != nullptr && takesServerAddress(*vendor);
+    // Only for a provider with a server to set: disabled, it took a third of the dialog.
+    m_server_group->setVisible(server);
     m_server_group->setEnabled(server);
     if (server) {
         const QString url = m_endpoints.setting(vendor->id).url;

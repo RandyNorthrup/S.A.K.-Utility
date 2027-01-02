@@ -13,7 +13,6 @@
 #include <QHash>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -221,7 +220,6 @@ private:
     void loadQueueFromFile();
     bool parseQueueFile(const QString& file_path, QJsonArray& out_array);
     void importQueueEntries(const QJsonArray& arr, int& added, int& skipped);
-    QIcon publisherIcon(const QString& package_id) const;
     static QString lookupPublisher(const QString& package_id);
     std::shared_ptr<MigrationReport> buildInstallMigrationReport() const;
     void setInstallInProgressUi(bool running);
@@ -249,7 +247,7 @@ private:
     void refreshPackageOperationControls();
 
     // Publisher icon cache
-    static QHash<QString, QString> s_publisherMap;
+    static const QHash<QString, QString> s_publisherMap;
 
     // Search section
     QLineEdit* m_searchEdit{nullptr};

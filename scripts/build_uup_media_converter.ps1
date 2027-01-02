@@ -54,10 +54,10 @@ $UpstreamCommit = "885f2e3603d515918773c904e778f331bb239d1b"
 $PatchName = "UUPMediaCreator-885f2e36-sak.patch"
 $PatchSha256 = "C4D3C17C2258A4C501EFE5E0DC8717B8D5356AF738CF95C387E61CD463457922"
 
-# Latest .NET 10 SDK on 2026-10-31 (10.0.403, runtime 10.0.14, from
+# Latest .NET 10 SDK on 2027-01-01 (10.0.405, runtime 10.0.16, from
 # https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json). The runtime
-# packed into the self-contained executable is the runtime pack this SDK selects (10.0.14).
-$SdkVersion = "10.0.403"
+# packed into the self-contained executable is the runtime pack this SDK selects (10.0.16).
+$SdkVersion = "10.0.405"
 
 $ProjectPath = "src/Applications/UUPMediaConverter/UUPMediaConverter.csproj"
 $RuntimeIdentifier = "win-x64"
@@ -77,13 +77,13 @@ $NuGetPins = [ordered]@{
     "joveler.dynloader/2.3.1"                                = "daHkddep+EjNqTxEapR3lJFIHZYbPSdi031711dd9vyl2FE0g1hC+Ex23nqjmWX5Xk3uyAJDioFst5sOKirn0g=="
     "ltrdata.extensions/1.0.1"                               = "UL4gy1ufCBLrd/AoESBptZXPsnOWt5gybHgfG5UDw9PhjpWQ+WqMm53AVoYi8uwQimA9pcoWJ00xXvP5CDzU7g=="
     "managedwimlib/2.6.0"                                    = "z6LDvKRtNTi5TXntx5kp0NL0Df1zPEPSynWd+97OV91otQJIwy6I+dv3rZeEC6r3BI2Rgt/0RZRcvB4WJS9UOA=="
-    "microsoft.aspnetcore.app.runtime.win-x64/10.0.14"       = "1k8096BmENepiqExfgA3ndME94v7RqMqTqLrNMyN+FpqD7WD6jKL9tYrYWi4WKNCAgvRMFVlAidzA3s/FDmIQg=="
+    "microsoft.aspnetcore.app.runtime.win-x64/10.0.16"       = "CMcHZJagMnY4EbghsW3GXoGj5NVbxqEpKARSWPXnFoyZAogGrHsTb0dJR6iwJEUkh02C5DqhqNu1rb1oZ565nw=="
     "microsoft.bcl.hashcode/1.1.1"                           = "UMESB/MTHGSZ1lc9M8CVHt7NupRLzQh2K1qRK5pMnNOETUx/4ZaGwhliM2XW93QIGKglIAzkV1sUwHmx9/xvPg=="
     "microsoft.csharp/4.7.0"                                 = "LJaYhRX5VxTUuD9WUPGD3GpWTgs89SVfoOPvSEdt66tL3lQvny9sR/ZiC3px1qUV5EFebS44i2CBeiliHVaQ3w=="
-    "microsoft.net.illink.tasks/10.0.14"                     = "YgO/Gkx7Ebb/0FIjQoNRdqn2e1IuzCZaiT3KzPkIIbTvQ17QRGfYNGBCDwkcMOtx2JOzWn0Kwqnuh6SdbSfZqw=="
-    "microsoft.netcore.app.runtime.win-x64/10.0.14"          = "mLWGagTP5n7nMfJQI2XpXRYgvPcnyYvAc8ZiDfum8ShM0UcrPDyfW4Lqo45UtlCHCucERUHQuMTI6ybVweCN9A=="
+    "microsoft.net.illink.tasks/10.0.16"                     = "sgI8rcPxXLAOOISqIU+dkepnoIcblXM8JztjDEeXauzBYU5Ca3oKxPOezZqad/QmGrjFhS5DC42rNiasjOB8qg=="
+    "microsoft.netcore.app.runtime.win-x64/10.0.16"          = "gnVIqE78xDQTDYvgtPmXeD34YvMTOsNE31MFmnYTA3C+WtfW89ZOdaNaSsA44q5dKJwxEtxy1WKgVhJQmFxW9A=="
     "microsoft.win32.registry/6.0.0-preview.5.21301.5"       = "CLLk8ubWDWrRcU7Cki1wl0pIz8MsScuWZFDPoH51WXRhUoFiLhjB+jA28jzScnUyj0F9Z1Jx6rwvoXRjv07X8A=="
-    "microsoft.windowsdesktop.app.runtime.win-x64/10.0.14"   = "Hxj4llZzFIss9eBt/EKnxessXLi3/wj6Cwrqp2ZL1j74Pmg8VM+IZd9B7bWGt8flKre7z6cJwoRY5YpwJqX44Q=="
+    "microsoft.windowsdesktop.app.runtime.win-x64/10.0.16"   = "ypeUolAcxuzC9byZ7Aq3u5/PkYAfKZmcF3s/6awb+D7n3mfPvsY5IZOonfGu83vSWNVHLrO1FbjwBOuST2cTHQ=="
     "sharpziplib/1.4.2"                                      = "TggBlumyBCfRtaviOUPWR8NlYRJHz1cdPPJXWAi+cpS5lXBQrtV/o0Mm74llu7MU4DlEaTIWUC0OuZAlPfyU9A=="
     "system.data.datasetextensions/4.6.0-preview3.19128.7"   = "NwqVPC0Wi1WMVDhRRm+cxQksmS8MKmrsF+K8wYNP7yaNRysN0YR9gKV/yVUAWwHixmjYYFJCR/AafAVDOdlxcA=="
     "system.security.principal.windows/6.0.0-preview.5.21301.5" = "yPemPfyDrs5hW0A1AiO5ErOrW2AAo7vhBmGaHx/XpYvQQ+20n07iul4EI6PAT9ygxzhsMrmmVpN32eoh7wz2cg=="
@@ -91,7 +91,7 @@ $NuGetPins = [ordered]@{
 
 # SHA-256 of the executable this script produced for the commit that pinned it. The build is
 # deterministic (see BUILD-NOTES.md), so a rebuild on another machine is expected to match.
-$ExpectedExeSha256 = "D5C609FEA3A3F90AF5D119990E46CA7F5725726A8EFC690C8AE47DB63EFE8165"
+$ExpectedExeSha256 = "663E0A1EDE7BE6D4700ED20F689CEF256B8D7F38E34BF72BE4CB28EDB4A2A41E"
 
 # The other files the publish emits that the converter reads at run time. A change in any of
 # them means upstream (or a package) changed what the converter is built with, so the build

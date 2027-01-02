@@ -166,17 +166,9 @@ QTableWidget* EmailAttachmentsBrowserDialog::createAttachmentTable() {
     });
     configureStandardTable(m_table, QAbstractItemView::ExtendedSelection);
     m_table->setSortingEnabled(true);
-    m_table->horizontalHeader()->setStretchLastSection(true);
-
-    m_table->horizontalHeader()->setSectionResizeMode(ColSelect, QHeaderView::Fixed);
-    m_table->setColumnWidth(ColSelect, email::kAttachmentIndicatorColumnWidth);
-    m_table->setColumnWidth(ColFilename, email::kAttachmentFilenameColumnWidth);
-    m_table->setColumnWidth(ColSize, email::kSizeColumnWidth);
-    m_table->setColumnWidth(ColType, email::kTypeColumnWidth);
-    m_table->setColumnWidth(ColSourceSubject, email::kAttachmentSourceSubjectColumnWidth);
-    m_table->setColumnWidth(ColSourceSender, email::kAttachmentSourceSenderColumnWidth);
-    // The Select column's fixed width cut its header to "Selec" (UI re-check N4).
-    fitHeaderLabels(m_table);
+    // Fixed widths cut a sender to "Pat Example ..." beside an empty Date column (screen check,
+    // 2027-01-01).
+    fitColumnsToContents(m_table->horizontalHeader(), ColFilename);
 
     connect(m_table,
             &QTableWidget::itemSelectionChanged,
@@ -342,7 +334,8 @@ void EmailAttachmentsBrowserDialog::scanNextFolder() {
         m_progress_bar->setRange(0, m_details_total);
         m_progress_bar->setValue(0);
         m_progress_bar->setFormat(tr("Loading attachment details... %p%"));
-        m_status_label->setText(tr("Loading details for %1 items...").arg(m_details_total));
+        m_status_label->setText(
+            tr("Loading details for %1...").arg(countOf(m_details_total, tr("item"), tr("items"))));
         QTimer::singleShot(0, this, &EmailAttachmentsBrowserDialog::requestNextDetail);
         return;
     }
@@ -409,10 +402,12 @@ void EmailAttachmentsBrowserDialog::onFolderItemsLoaded(uint64_t folder_id,
     ++m_folders_scanned;
     m_current_folder_offset = 0;
     m_progress_bar->setValue(m_folders_scanned);
-    m_status_label->setText(tr("Scanning folder %1 of %2... (%3 items with attachments)")
+    m_status_label->setText(tr("Scanning folder %1 of %2... (%3)")
                                 .arg(m_folders_scanned)
                                 .arg(m_all_folder_ids.size())
-                                .arg(m_pending_detail_ids.size()));
+                                .arg(countOf(m_pending_detail_ids.size(),
+                                             tr("item with attachments"),
+                                             tr("items with attachments"))));
     QTimer::singleShot(0, this, &EmailAttachmentsBrowserDialog::scanNextFolder);
 }
 
@@ -575,17 +570,16 @@ void EmailAttachmentsBrowserDialog::updateStatusLabel() {
     const int visible = m_table->rowCount();
     const int total = static_cast<int>(m_all_attachments.size());
     const int checked = static_cast<int>(m_checked_attachment_keys.size());
+    const QString attachments = countOf(total, tr("attachment"), tr("attachments"));
     if (m_scan_complete) {
         if (visible == total) {
-            m_status_label->setText(tr("%1 attachments, %2 selected").arg(total).arg(checked));
+            m_status_label->setText(tr("%1, %2 selected").arg(attachments).arg(checked));
         } else {
-            m_status_label->setText(tr("%1 of %2 attachments (filtered), %3 selected")
-                                        .arg(visible)
-                                        .arg(total)
-                                        .arg(checked));
+            m_status_label->setText(
+                tr("%1 of %2 (filtered), %3 selected").arg(visible).arg(attachments).arg(checked));
         }
     } else {
-        m_status_label->setText(tr("Scanning... %1 attachments found so far").arg(total));
+        m_status_label->setText(tr("Scanning... %1 found so far").arg(attachments));
     }
 }
 

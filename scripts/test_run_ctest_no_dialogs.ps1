@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Proves what a test under run_ctest_no_dialogs.ps1 inherits, by running a test that reports it.
 param()
 

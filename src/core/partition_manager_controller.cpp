@@ -56,14 +56,13 @@ QString runtimeFilesystemManifestPath() {
     return PartitionFileSystemToolManifest::resolveRuntimeManifestPath();
 }
 
-// The INCOMPLETE status for the disks whose partitions could not be listed: "disk 0 ... on it"
-// for one, "disks 0, 2 ... on them" for several.
+// The status for the disks whose partitions could not be listed: "disk 0 ... on it" for one,
+// "disks 0, 2 ... on them" for several.
 QString incompleteInventoryMessage(const QStringList& failed_disks) {
     const bool one = failed_disks.size() == 1;
     return QStringLiteral(
-               "Partition Manager: inventory INCOMPLETE -- partition enumeration "
-               "failed for %1 %2; operations on %3 are refused until a "
-               "refresh succeeds")
+               "The partition list is incomplete: the partitions of %1 %2 could not be "
+               "listed. Operations on %3 are refused until a refresh succeeds.")
         .arg(one ? QStringLiteral("disk") : QStringLiteral("disks"),
              failed_disks.join(QStringLiteral(", ")),
              one ? QStringLiteral("it") : QStringLiteral("them"));
@@ -329,11 +328,10 @@ QString incompleteScanText(const PartitionInventory& inventory) {
 QString emptyInventoryStatusMessage(const PartitionInventory& inventory) {
     const QString warnings = inventory.warnings.join(QStringLiteral("; "));
     if (inventory.scan_did_not_finish) {
-        return QStringLiteral("Partition Manager: %1").arg(incompleteScanText(inventory));
+        return incompleteScanText(inventory);
     }
     const QString detail = warnings.isEmpty() ? QString() : QStringLiteral(": %1").arg(warnings);
-    return QStringLiteral("Partition Manager: inventory FAILED -- no disks were returned%1")
-        .arg(detail);
+    return QStringLiteral("The disks could not be read: Windows returned none%1").arg(detail);
 }
 
 }  // namespace
@@ -343,7 +341,8 @@ QString PartitionManagerController::inventoryStatusMessage(const PartitionInvent
         return emptyInventoryStatusMessage(inventory);
     }
     if (inventory.layout_hash.isEmpty()) {
-        return QStringLiteral("Partition Manager: inventory FAILED -- layout identity missing");
+        return QStringLiteral(
+            "The disks could not be read: the scan has no layout to check changes against");
     }
     QStringList failed;
     for (const auto& disk : inventory.disks) {
@@ -352,12 +351,12 @@ QString PartitionManagerController::inventoryStatusMessage(const PartitionInvent
         }
     }
     if (failed.isEmpty() && inventory.warnings.isEmpty()) {
-        return QStringLiteral("Partition Manager: inventory ready");
+        return QStringLiteral("Disks and partitions are up to date");
     }
     if (!failed.isEmpty()) {
         return incompleteInventoryMessage(failed);
     }
-    return QStringLiteral("Partition Manager: inventory PARTIAL -- %1")
+    return QStringLiteral("The disks were read only in part: %1")
         .arg(inventory.warnings.join(QStringLiteral("; ")));
 }
 
@@ -794,7 +793,7 @@ void PartitionManagerController::startInventoryScan(InventoryScanPurpose purpose
     setState(next_state);
     Q_EMIT progressUpdate(0, kPercentMax);
     Q_EMIT statusMessage(purpose == InventoryScanPurpose::Refresh
-                             ? QStringLiteral("Partition Manager: refreshing storage inventory")
+                             ? QStringLiteral("Reading the disks and partitions...")
                              : (purpose == InventoryScanPurpose::ApplyPreflight
                                     ? QStringLiteral("Validating queued operations against fresh "
                                                      "storage inventory")

@@ -4,7 +4,7 @@
 # llvm: 23.1.3
 # config-sha256: 31618faf3b29352f89d6f17be6416bc44cf7bc67f0ac118394db7108cc46ef5b
 # identity: 2
-# total: 16076
+# total: 16073
 include/sak/action_constants.h	cppcoreguidelines-avoid-c-arrays	0c964462797672be	1
 include/sak/action_constants.h	cppcoreguidelines-avoid-c-arrays	1f48783522a0094a	1
 include/sak/action_constants.h	cppcoreguidelines-avoid-c-arrays	378fd154bb1878c4	1
@@ -10322,7 +10322,6 @@ src/core/storage_inventory_worker.cpp	readability-trailing-comma	c9a9a095344db59
 src/core/storage_inventory_worker.cpp	readability-trailing-comma	d5c407321ac8ceda	1
 src/core/storage_inventory_worker.cpp	readability-trailing-comma	d8299126ff551ff7	1
 src/core/storage_inventory_worker.cpp	readability-trailing-comma	e1201daf8dd7d833	1
-src/core/streaming_decompressor.cpp	clang-analyzer-cplusplus.PureVirtualCall	cfbe6063d8c0e2d0	1
 src/core/streaming_decompressor.cpp	readability-identifier-naming	1ac1b00945a58aa1	1
 src/core/streaming_decompressor.cpp	readability-identifier-naming	2d8c74a1966f4772	1
 src/core/streaming_decompressor.cpp	readability-identifier-naming	9746fb26bc47260b	1
@@ -10656,7 +10655,6 @@ src/core/uup_dump_api.cpp	cppcoreguidelines-pro-bounds-avoid-unchecked-container
 src/core/uup_dump_api.cpp	cppcoreguidelines-pro-bounds-avoid-unchecked-container-access	af2c1d3b77f04af1	1
 src/core/uup_dump_api.cpp	cppcoreguidelines-pro-bounds-avoid-unchecked-container-access	bb0954941f6cdf44	1
 src/core/uup_dump_api.cpp	cppcoreguidelines-pro-bounds-avoid-unchecked-container-access	ee694e2ac2f4ca29	1
-src/core/uup_dump_api.cpp	cppcoreguidelines-pro-bounds-avoid-unchecked-container-access	f233feb1806c51b5	1
 src/core/uup_dump_api.cpp	cppcoreguidelines-pro-bounds-avoid-unchecked-container-access	f2c30489f6e0fbf2	1
 src/core/uup_dump_api.cpp	modernize-use-auto	668ac54334170b2b	4
 src/core/uup_dump_api.cpp	performance-implicit-conversion-in-loop	957bc0e36895bdf7	1
@@ -10731,7 +10729,6 @@ src/core/uup_iso_builder.cpp	readability-identifier-naming	18576a5da6675ee0	1
 src/core/uup_iso_builder.cpp	readability-identifier-naming	1959069605c67740	1
 src/core/uup_iso_builder.cpp	readability-identifier-naming	1a9804ae625362a0	1
 src/core/uup_iso_builder.cpp	readability-identifier-naming	1b01250c810568a1	1
-src/core/uup_iso_builder.cpp	readability-identifier-naming	1d0498931fa12969	1
 src/core/uup_iso_builder.cpp	readability-identifier-naming	1d4c6b5df814a807	1
 src/core/uup_iso_builder.cpp	readability-identifier-naming	2117e64d631cd707	1
 src/core/uup_iso_builder.cpp	readability-identifier-naming	2642d715c4aec86e	1

@@ -10,6 +10,7 @@
 #include "sak/app_paths.h"
 #include "sak/button_label_layout.h"
 #include "sak/detachable_log_window.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/location_picker.h"
 #include "sak/logger.h"
@@ -323,7 +324,7 @@ PreferencesDialogUi buildPreferencesDialog(QWidget* parent, const SearchPreferen
     PreferencesDialogUi ui;
 
     ui.dialog = new QDialog(parent);
-    ui.dialog->setWindowTitle(QObject::tr("Search Preferences"));
+    ui.dialog->setWindowTitle(QObject::tr("Advanced Search Settings"));
     ui.dialog->setMinimumWidth(kPreferencesDialogMinWidth);
 
     auto* layout = new QVBoxLayout(ui.dialog);
@@ -439,13 +440,21 @@ QVector<FileSortEntry> buildSortedFileEntries(
     return sorted_files;
 }
 
+/// A file's row: its path as Windows writes one ("C:/SAK-Samples/Docs/...", review 2, S21) and how
+/// many matches it has. The tooltip has the path whole, for a row too narrow for it.
+void setFileRowText(QTreeWidgetItem* item, const QString& path, qsizetype match_count) {
+    const QString shown = QDir::toNativeSeparators(path);
+    item->setText(0, QStringLiteral("%1  (%2)").arg(shown, QString::number(match_count)));
+    item->setToolTip(0, shown);
+}
+
 void populateSortedResultsTree(QTreeWidget* tree,
                                const QWidget* icon_source,
                                const QVector<FileSortEntry>& sorted_files) {
     tree->setUpdatesEnabled(false);
     for (const auto& entry : sorted_files) {
         auto* file_item = new QTreeWidgetItem(tree);
-        file_item->setText(0, QString("%1  (%2)").arg(entry.path).arg(entry.matches.size()));
+        setFileRowText(file_item, entry.path, entry.matches.size());
         file_item->setData(0, Qt::UserRole, entry.path);
         file_item->setData(0, Qt::UserRole + 1, -1);  // Not a specific match
         file_item->setIcon(0, icon_source->style()->standardIcon(QStyle::SP_FileIcon));
@@ -604,7 +613,8 @@ void populateMetadataTree(QTreeWidget* tree, const QMap<QString, QString>& metad
 }
 
 /// The shell's Properties dialog for @p file_path. W-D9: the working directory is named, never
-/// this process's of the moment (data\webwd while a page's QtWebEngine objects are made, W-D7).
+/// this process's of the moment (the run folder's webwd while a page's QtWebEngine objects are
+/// made, W-D7).
 void showShellProperties(const QString& file_path) {
     const QString native = QDir::toNativeSeparators(file_path);
     const QString directory = QDir::toNativeSeparators(sak::app_paths::childWorkingDirectory());
@@ -799,6 +809,7 @@ void AdvancedSearchPanel::createThreePanelSplitter(QVBoxLayout* layout) {
     // Default proportions: 250 : 350 : 600
     m_splitter->setSizes(
         {kFileExplorerPaneDefaultWidth, kResultsPaneDefaultWidth, kPreviewPaneDefaultWidth});
+    padPanesFromDividers(m_splitter);
 
     layout->addWidget(m_splitter, 1);  // stretch = 1 to fill space
 }
@@ -887,16 +898,19 @@ void AdvancedSearchPanel::createResultsTree() {
     m_results_tree->setHeaderHidden(true);
     m_results_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     m_results_tree->setRootIsDecorated(true);
+    // A path too long for the pane keeps its file's name: cut at the end, the files of one folder
+    // all read the same (UI standard, tables and lists).
+    m_results_tree->setTextElideMode(Qt::ElideMiddle);
     m_results_tree->setToolTip(tr("Click a result to preview, double-click to open"));
     setAccessible(m_results_tree,
                   tr("Search results tree"),
                   tr("Click results to preview, double-click to open in editor"));
     container_layout->addWidget(m_results_tree);
 
-    // Designed empty/loading state (R5-G20-7): the QTreeWidget's internal model
-    // exists at construction, so the overlay binds now and self-manages. Parented
-    // to the tree; setLoading/clearLoading are driven from the search handlers.
-    m_results_empty = new sak::ui::ViewEmptyState(m_results_tree, tr("No matches found."));
+    // Designed empty/loading state (R5-G20-7), parented to the tree and managing itself;
+    // setLoading and finishLoading are driven from the search handlers.
+    m_results_empty = new sak::ui::ViewEmptyState(
+        m_results_tree, tr("Enter what to look for, choose where, and click Search"));
 
     // Connect results signals
     connect(
@@ -924,6 +938,7 @@ void AdvancedSearchPanel::createPreviewPane() {
 
     // Header with match navigation, one row height as every pane's header row.
     auto* header_row = new QHBoxLayout();
+    header_row->setSpacing(ui::kSpacingSmall);
     header_row->addStrut(ui::kUiFieldHeight);
 
     m_preview_header_label = new QLabel(tr("Preview:"), container);
@@ -951,6 +966,7 @@ void AdvancedSearchPanel::createPreviewPane() {
     m_match_counter_label->setProperty(sak::kCountInControlProperty, true);
     m_match_counter_label->setMinimumWidth(kMatchCounterMinWidth);
     m_match_counter_label->setAlignment(Qt::AlignCenter);
+    m_match_counter_label->hide();  // a count with nothing to say leaves no gap (UI standard)
     header_row->addWidget(m_match_counter_label);
 
     m_next_match_button = new QPushButton(container);
@@ -969,6 +985,7 @@ void AdvancedSearchPanel::createPreviewPane() {
     m_preview_edit->setReadOnly(true);
     m_preview_edit->setFont(QFont("Consolas", ui::kFontSizeBody));
     m_preview_edit->setToolTip(tr("File preview with highlighted matches"));
+    m_preview_edit->setPlaceholderText(tr("Click a result to see it here"));
     m_preview_edit->setStyleSheet(
         ui::textEditPreviewStyle(ui::kColorBgWhite, ui::kColorTextBody, ui::kColorBorderDefault));
     setAccessible(m_preview_edit,
@@ -1058,6 +1075,16 @@ FileManagementTarget AdvancedSearchPanel::currentSearchTarget() const {
     return (m_location != nullptr) ? m_location->currentTarget() : FileManagementTarget{};
 }
 
+QString AdvancedSearchPanel::locationRootPath() const {
+    const auto target = currentSearchTarget();
+    if (target.root_path.isEmpty()) {
+        return {};
+    }
+    return target.local_file_system
+               ? QDir::cleanPath(QDir::fromNativeSeparators(m_location->location()))
+               : QStringLiteral("/");
+}
+
 void AdvancedSearchPanel::populateFileExplorerRoot() {
     Q_ASSERT(m_file_explorer);
     // Expanding the root lists the target's root directory synchronously, so
@@ -1085,11 +1112,7 @@ void AdvancedSearchPanel::populateFileExplorerRoot() {
                        (chosen_target || !target.local_file_system)
                            ? target.label
                            : QDir::toNativeSeparators(m_location->location()));
-    root_item->setData(0,
-                       Qt::UserRole,
-                       target.local_file_system
-                           ? QDir::cleanPath(QDir::fromNativeSeparators(m_location->location()))
-                           : QStringLiteral("/"));
+    root_item->setData(0, Qt::UserRole, locationRootPath());
     root_item->setData(0, Qt::UserRole + 1, true);
     root_item->setIcon(0,
                        style()->standardIcon(target.local_file_system ? QStyle::SP_DriveHDIcon
@@ -1160,20 +1183,20 @@ void AdvancedSearchPanel::onSearchClicked() {
 
     if (config.pattern.isEmpty() && config.root_path.isEmpty()) {
         sak::logWarning("Search: no directory selected and no pattern entered");
-        Q_EMIT statusMessage(tr("Please select a directory and enter a search pattern"),
+        Q_EMIT statusMessage(tr("Choose a folder to search and enter what to look for"),
                              sak::kTimerStatusMessageMs);
         return;
     }
 
     if (config.pattern.isEmpty()) {
         sak::logWarning("Search: empty search pattern");
-        Q_EMIT statusMessage(tr("Please enter a search pattern"), sak::kTimerStatusMessageMs);
+        Q_EMIT statusMessage(tr("Enter what to look for"), sak::kTimerStatusMessageMs);
         return;
     }
 
     if (config.root_path.isEmpty()) {
         sak::logWarning("Search: no directory selected");
-        Q_EMIT statusMessage(tr("Please select a directory to search"), sak::kTimerStatusMessageMs);
+        Q_EMIT statusMessage(tr("Choose a folder to search"), sak::kTimerStatusMessageMs);
         return;
     }
 
@@ -1206,11 +1229,11 @@ SearchConfig AdvancedSearchPanel::buildSearchConfig() const {
     Q_ASSERT(m_controller);
     SearchConfig config;
 
-    // Get selected directory from file explorer
+    // What is picked in the tree, or else the location above it: a folder typed there is the one
+    // to search without clicking it again in the tree.
     const auto* selected_item = m_file_explorer->currentItem();
-    if (selected_item != nullptr) {
-        config.root_path = selected_item->data(0, Qt::UserRole).toString();
-    }
+    config.root_path = selected_item != nullptr ? selected_item->data(0, Qt::UserRole).toString()
+                                                : locationRootPath();
     config.file_system_target = currentSearchTarget();
     config.use_file_system_target = !config.file_system_target.root_path.isEmpty() &&
                                     !config.file_system_target.local_file_system;
@@ -1276,18 +1299,13 @@ QTreeWidgetItem* AdvancedSearchPanel::findOrCreateFileItem(
             // appends only the newly-arrived matches. Deleting and rebuilding every child
             // on each batch is quadratic in a file's total match count, which lets a file
             // with many matches freeze the UI thread.
-            item->setText(0,
-                          QString("%1  (%2)")
-                              .arg(QDir::toNativeSeparators(file_path))
-                              .arg(file_matches.size()));
+            setFileRowText(item, file_path, file_matches.size());
             return item;
         }
     }
     auto* file_item = new QTreeWidgetItem(m_results_tree);
-    // Shown as Windows writes a path ("C:/SAK-Samples/Docs/...", review 2, S21); the item keeps
-    // the path it was found under for opening it.
-    file_item->setText(
-        0, QString("%1  (%2)").arg(QDir::toNativeSeparators(file_path)).arg(file_matches.size()));
+    setFileRowText(file_item, file_path, file_matches.size());
+    // The item keeps the path it was found under for opening it.
     file_item->setData(0, Qt::UserRole, file_path);
     file_item->setData(0, Qt::UserRole + 1, -1);
     file_item->setIcon(0, style()->standardIcon(QStyle::SP_FileIcon));
@@ -1336,34 +1354,32 @@ void AdvancedSearchPanel::onResultsReceived(QVector<sak::SearchMatch> matches) {
 
 void AdvancedSearchPanel::onSearchFinished(int total_matches, int total_files, bool complete) {
     setSearchRunning(false);
-    Q_EMIT statusMessage(tr("Found %1 matches in %2 files").arg(total_matches).arg(total_files),
-                         sak::kTimerStatusDefaultMs);
+    const QString matches = countOf(total_matches, tr("match"), tr("matches"));
+    const QString files = countOf(total_files, tr("file"), tr("files"));
+    Q_EMIT statusMessage(tr("Found %1 in %2").arg(matches, files), sak::kTimerStatusDefaultMs);
     // The run is over, whatever it found. (0, 0) is the busy indicator, so a search with no
     // matches left the status bar's bar running beside its message (review 2, N6).
     Q_EMIT progressUpdate(sak::kPercentMax, sak::kPercentMax);
     // The run's totals are the panel's status, shown in the main window's status bar.
-    PanelChrome::of(this)->setPrimary(
-        tr("%1 matches, %2 files").arg(total_matches).arg(total_files));
-    // Lift the loading overlay; the shared empty state shows "No matches found."
-    // automatically when the run ends with zero rows in the results tree.
+    PanelChrome::of(this)->setPrimary(tr("%1, %2").arg(matches, files));
+    // Lift the loading overlay; with zero rows in the results tree the view says so.
     if (m_results_empty != nullptr) {
-        m_results_empty->clearLoading();
+        m_results_empty->finishLoading(tr("No matches found"));
     }
     if (!complete) {
         // The log pane is the durable record of the run. Writing "Search complete"
         // here for a run that skipped files would contradict the status bar and
         // let the user read a partial result as an authoritative "not found".
-        logMessage(tr("Search INCOMPLETE: %1 matches in %2 files; these could not be searched, "
+        logMessage(tr("Search INCOMPLETE: %1 in %2; these could not be searched, "
                       "so results may be missing matches:")
-                       .arg(total_matches)
-                       .arg(total_files));
+                       .arg(matches, files));
         // Which ones, so a technician can look at them: the message alone named none.
         for (const QString& reason : m_controller->incompleteReasons()) {
             logMessage(QStringLiteral("  ") + reason);
         }
         return;
     }
-    logMessage(tr("Search complete: %1 matches in %2 files").arg(total_matches).arg(total_files));
+    logMessage(tr("Search complete: %1 in %2").arg(matches, files));
 }
 
 void AdvancedSearchPanel::onSearchFailed(const QString& error) {
@@ -1562,6 +1578,7 @@ void AdvancedSearchPanel::clearResults() {
     m_current_match_index = -1;
     PanelChrome::of(this)->clearStatus();
     m_match_counter_label->clear();
+    m_match_counter_label->hide();
     m_preview_header_label->setText(tr("Preview:"));
     m_prev_match_button->setEnabled(false);
     m_next_match_button->setEnabled(false);
@@ -1937,6 +1954,7 @@ void AdvancedSearchPanel::onNextMatch() {
 
 void AdvancedSearchPanel::updateMatchCounter() {
     Q_ASSERT(m_match_counter_label);
+    m_match_counter_label->setVisible(!m_current_matches.isEmpty());
     if (m_current_matches.isEmpty()) {
         m_match_counter_label->clear();
         return;

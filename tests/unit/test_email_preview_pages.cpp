@@ -18,6 +18,7 @@
 #include "sak/email_preview_pane.h"
 #include "sak/email_preview_view_adapter.h"
 #include "sak/email_safe_text_browser.h"
+#include "sak/style_constants.h"
 #include "sak/web_host_policy.h"
 #include "sak/web_host_runtime.h"
 #include "sak/windows11_theme.h"
@@ -258,6 +259,7 @@ private Q_SLOTS:
     void theWebViewIsMadeOnlyOnFirstPreview();
     void normalEmailShowsItsImages();
     void theDarkThemeStillPaintsMailOnWhite();
+    void aLongEmailHasTheAppsOwnScrollBar();
     void justUnderTheDocumentLimitStillShowsImages();
     void overTheImageCapIsTextOnlyWithTheNotice();
     void anInertEmailStaysInert();
@@ -343,6 +345,20 @@ void EmailPreviewPagesTests::theDarkThemeStillPaintsMailOnWhite() {
     QVERIFY(showAndWait(host.pane, input));
     QTest::qWait(kSettleMs);
     QVERIFY(closeTo(pixelAt(host.pane, 600, 400), QColor(255, 255, 255)));
+}
+
+// A long email had Chromium's thick gray bar with a filled triangle at either end beside S.A.K.'s
+// thin ones (screen check, 2027-01-01).
+void EmailPreviewPagesTests::aLongEmailHasTheAppsOwnScrollBar() {
+    Host host = makeHost();
+    PreviewInput input;
+    input.body_html = QStringLiteral("<div style=\"height: 5000px\">long</div>");
+    QVERIFY(showAndWait(host.pane, input));
+    const QString bar =
+        QStringLiteral("String(window.innerWidth - document.documentElement.clientWidth)");
+    QTRY_COMPARE_WITH_TIMEOUT(runInApplicationWorld(engineView(host.pane)->page(), bar).toString(),
+                              QString::number(sak::ui::kUiScrollBarThickness),
+                              kReadyTimeoutMs);
 }
 
 void EmailPreviewPagesTests::justUnderTheDocumentLimitStillShowsImages() {

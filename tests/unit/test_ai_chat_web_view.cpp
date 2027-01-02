@@ -38,7 +38,9 @@
 #include "sak/busy_feedback.h"
 #include "sak/config_manager.h"
 #include "sak/panel_chrome.h"
+#include "sak/style_constants.h"
 #include "sak/web_host_policy.h"
+#include "sak/windows11_theme.h"
 
 #include "support/ai_fake_chat_web_view.h"
 #include "support/ai_scripted_question_clock.h"
@@ -49,11 +51,13 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLayout>
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QtTest/QtTest>
 
 #include <memory>
@@ -178,6 +182,7 @@ class TestAiChatWebView : public QObject {
 private Q_SLOTS:
     void view_staysIdleUntilShown();
     void view_placeholderPaintsFirst_thenTheWebViewIsMade();
+    void view_placeholderHidesThePageUnderIt_onAnInnerTabPage();
     void view_unavailable_showsTheReasonAndDetails_noRetry();
     void view_readyPage_isUncovered();
     void view_reload_sendsTheStateAgain();
@@ -239,8 +244,9 @@ void TestAiChatWebView::view_placeholderPaintsFirst_thenTheWebViewIsMade() {
     auto* strip = view.findChild<sak::BusyStrip*>();
     QVERIFY(strip != nullptr);
     QVERIFY(strip->isBusy());
-    // The placeholder covers the whole view from its first paint, not its size hint.
-    QCOMPARE(strip->parentWidget()->geometry(), view.rect());
+    // The placeholder covers the view from its first paint, not its size hint: all of it but the
+    // edge that leaves the tab row's frame its round corners.
+    QCOMPARE(strip->parentWidget()->geometry(), view.layout()->contentsRect());
     QTRY_COMPARE(log.made, 1);
     QCOMPARE(log.availability_calls, 1);
     QCOMPARE(view.stage(), AiChatWebView::Stage::Loading);
@@ -248,6 +254,38 @@ void TestAiChatWebView::view_placeholderPaintsFirst_thenTheWebViewIsMade() {
     // The page loads under the placeholder, which still covers it.
     QVERIFY(strip->isVisible());
     QVERIFY(view.webView()->widget()->isVisible());
+}
+
+// The chat's page starts dark and takes S.A.K.'s theme a moment later. In the light theme that
+// showed as a near black chat at every start, once the theme had made plain widgets on inner tab
+// pages transparent, the placeholder among them (2027-01-01). The page is red here, and none of it
+// shows while it loads.
+void TestAiChatWebView::view_placeholderHidesThePageUnderIt_onAnInnerTabPage() {
+    const QString before = qApp->styleSheet();
+    const QPalette palette_before = QApplication::palette();
+    const auto restore = qScopeGuard([&before, &palette_before] {
+        qApp->setStyleSheet(before);
+        QApplication::setPalette(palette_before);
+    });
+    sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+    FakeChatViewLog log;
+    QTabWidget window;
+    auto* tools = new QTabWidget;
+    auto* view = new AiChatWebView(fakeChatViewDeps(log), nullptr, aiChatDefaultOptions());
+    tools->addTab(view, QStringLiteral("Chat"));
+    window.addTab(tools, QStringLiteral("AI Assistant"));
+    window.resize(640, 480);
+    window.show();
+    QTRY_COMPARE(view->stage(), AiChatWebView::Stage::Loading);
+    QWidget* page = view->webView()->widget();
+    page->setAttribute(Qt::WA_StyledBackground);
+    page->setStyleSheet(QStringLiteral("background: #ff0000;"));
+    QCoreApplication::processEvents();
+    const QPoint middle(page->width() / 2, page->height() / 2);
+    QCOMPARE(page->grab().toImage().pixelColor(middle), QColor(Qt::red));
+    const QImage shown = window.grab().toImage();
+    QCOMPARE(shown.pixelColor(page->mapTo(&window, middle)),
+             QApplication::palette().color(QPalette::Window));
 }
 
 void TestAiChatWebView::view_unavailable_showsTheReasonAndDetails_noRetry() {
@@ -260,6 +298,7 @@ void TestAiChatWebView::view_unavailable_showsTheReasonAndDetails_noRetry() {
     QVERIFY(view.errorDetail().contains(QStringLiteral("sak_web_host.dll")));
     QPushButton* details = buttonNamed(view, QStringLiteral("Details"));
     QVERIFY(details != nullptr && details->isVisible());
+    QCOMPARE(details->styleSheet(), sak::ui::kSecondaryButtonStyle);
     QPushButton* retry = buttonNamed(view, QStringLiteral("Retry"));
     QVERIFY(retry != nullptr && !retry->isVisible());
 }
@@ -759,6 +798,11 @@ void TestAiChatWebView::presenter_opensOneWindowModalDialog_withNoDefaultButton(
     for (const QPushButton* button : buttons) {
         QVERIFY(!button->isDefault());
         QVERIFY(!button->autoDefault());
+        // The way out never looks like the choice that runs the step.
+        QCOMPARE(button->styleSheet(),
+                 button->objectName() == QString(kAiApprovalChoiceAbort)
+                     ? sak::ui::kSecondaryButtonStyle
+                     : sak::ui::kPrimaryButtonStyle);
     }
     presenter.present(highStakesRequest(QStringLiteral("a1")));
     QCOMPARE(window.findChildren<QDialog*>().size(), 1);

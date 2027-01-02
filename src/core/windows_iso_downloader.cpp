@@ -174,9 +174,9 @@ void WindowsISODownloader::onFilesFetched(const QString& updateName,
                  sak::formatBytes(totalBytes).toStdString());
 
     Q_EMIT downloadStarted(static_cast<int>(files.size()), totalBytes);
-    Q_EMIT statusMessage(QString("Downloading %1 files (%2)...")
-                             .arg(files.size())
-                             .arg(sak::formatBytes(totalBytes)));
+    Q_EMIT statusMessage(QString("Downloading %1 (%2)...")
+                             .arg(sak::countOf(files.size(), tr("file"), tr("files")),
+                                  sak::formatBytes(totalBytes)));
 
     m_builder->startBuild({
         .files = files,

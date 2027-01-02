@@ -9,10 +9,13 @@
 #include "sak/ost_converter_controller.h"
 #include "sak/ost_converter_types.h"
 
+#include <QFileInfo>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
+
+#include <memory>
 
 /// Helper: create a dummy file in a temp directory and return its path
 static QString createTempFile(QTemporaryDir& dir, const QString& name) {
@@ -346,6 +349,35 @@ private Q_SLOTS:
         QCOMPARE(batch.files_succeeded + batch.files_failed + batch.files_cancelled,
                  batch.files_total);
         // ctrl destructs at end of scope -> cancelAll() again on no active workers: must not abort.
+    }
+
+    // Destroying the controller mid-batch ran the whole completion path -- allConversionsComplete
+    // and its status line -- into the widget whose own destructor was deleting the controller.
+    void testDestroyingARunningBatchSaysNothing() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+
+        auto ctrl = std::make_unique<sak::OstConverterController>();
+        for (int i = 0; i < 4; ++i) {
+            ctrl->addFile(createTempFile(temp, QStringLiteral("f%1.ost").arg(i)));
+        }
+        QSignalSpy started_spy(ctrl.get(), &sak::OstConverterController::conversionStarted);
+        QSignalSpy complete_spy(ctrl.get(), &sak::OstConverterController::allConversionsComplete);
+
+        sak::OstConversionConfig config;
+        config.output_directory = temp.path();
+        config.max_threads = 4;
+        ctrl->startConversion(config);
+        QCOMPARE(started_spy.count(), 1);
+        QVERIFY(ctrl->isRunning());
+        QSignalSpy status_spy(ctrl.get(), &sak::OstConverterController::statusMessage);
+
+        ctrl.reset();
+
+        QCOMPARE(complete_spy.count(), 0);
+        QCOMPARE(status_spy.count(), 0);
+        // What the batch did is still on record.
+        QVERIFY(QFileInfo::exists(temp.filePath(QStringLiteral("conversion_report.html"))));
     }
 
     // ====================================================================

@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Every size the application shows comes from sak::formatBytes.
 
 Review 4 (Y10, X7): beside the two styles format_utils.h named, seven more formatters had been

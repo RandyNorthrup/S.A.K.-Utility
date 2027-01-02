@@ -20,11 +20,14 @@
 #include "sak/detachable_log_window.h"
 #include "sak/email_file_scanner_dialog.h"
 #include "sak/field_height_policy.h"
+#include "sak/field_label_policy.h"
+#include "sak/file_explorer_breadcrumb.h"
 #include "sak/file_explorer_style.h"
 #include "sak/file_explorer_style_constants.h"
 #include "sak/image_flasher_settings_dialog.h"
 #include "sak/image_release_resolver.h"
 #include "sak/item_view_rows.h"
+#include "sak/layout_constants.h"
 #include "sak/linux_iso_download_dialog.h"
 #include "sak/linux_iso_downloader.h"
 #include "sak/main_window.h"
@@ -46,6 +49,7 @@
 #include <QCalendarWidget>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTimeEdit>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -59,6 +63,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QMap>
+#include <QMargins>
 #include <QMenu>
 #include <QPixmap>
 #include <QProgressBar>
@@ -156,11 +161,12 @@ const QSet<int>& iconScale() {
     return kScale;
 }
 
-/// The one chevron set: the outlined selector chevrons and their themed and on-tone drawings.
+/// The one chevron set: the outlined selector chevrons and their themed, on-tone and disabled
+/// drawings.
 bool isChevronSetImage(const QString& url) {
-    static const QRegularExpression kChevron(
-        QStringLiteral(R"((icons8-selector-chevron-(up|down|left|right)(-dark|-on-tone)?)"
-                       R"(|branch-chevron-(right|down)(-dark)?)\.svg)"));
+    static const QRegularExpression kChevron(QStringLiteral(
+        R"((icons8-selector-chevron-(up|down|left|right)(-disabled)?(-dark|-on-tone)?)"
+        R"(|branch-chevron-(right|down)(-dark)?)\.svg)"));
     return kChevron.match(url).hasMatch();
 }
 
@@ -178,6 +184,7 @@ bool isTriangleCodePoint(char32_t code) {
 
 enum class Rule {
     FieldHeight,
+    FieldText,
     ButtonHeight,
     RowCentre,
     LayoutTokens,
@@ -202,6 +209,9 @@ enum class Rule {
     FormLabels,
     Toggles,
     WizardInset,
+    NativeFrame,
+    ScreenFit,
+    FieldLabels,
     /// Not a rule yet: every background a widget's own style sheet or palette sets, and every frame
     /// Qt draws natively (square corners), for the audit's surface-token list (owner, 2026-11-19).
     SurfaceInventory,
@@ -243,6 +253,7 @@ constexpr std::string_view kNotARuleYet = "not a rule yet: an inventory for the 
 /// flip to assert when phase C clears
 constexpr std::array<RuleFamily, kRuleCount> kRuleFamilies{{
     {Rule::FieldHeight, "field-height", GateMode::Assert, {}},
+    {Rule::FieldText, "field-text", GateMode::Assert, {}},
     {Rule::ButtonHeight, "button-height", GateMode::Assert, {}},
     {Rule::RowCentre, "row-centre", GateMode::Assert, {}},
     {Rule::LayoutTokens, "layout-tokens", GateMode::Assert, {}},
@@ -267,6 +278,9 @@ constexpr std::array<RuleFamily, kRuleCount> kRuleFamilies{{
     {Rule::FormLabels, "form-labels", GateMode::ReportOnly, kColonsPostMerge},
     {Rule::Toggles, "toggles", GateMode::Assert, {}},
     {Rule::WizardInset, "wizard-inset", GateMode::Assert, {}},
+    {Rule::NativeFrame, "native-frame", GateMode::Assert, {}},
+    {Rule::ScreenFit, "screen-fit", GateMode::Assert, {}},
+    {Rule::FieldLabels, "field-labels", GateMode::Assert, {}},
     {Rule::SurfaceInventory, "surface-inventory", GateMode::Inventory, kNotARuleYet},
     {Rule::EmptyBandInventory, "empty-band-inventory", GateMode::Inventory, kNotARuleYet},
     {Rule::HeaderInventory, "header-inventory", GateMode::Inventory, kNotARuleYet},
@@ -676,6 +690,12 @@ bool buttonHeightFits(const QAbstractButton* button, int height) {
     return height == kStandardButtonHeight ||
            (height == kCompactButtonHeight && !showsText(button)) ||
            (height == kLargeButtonHeight && onActionCard(button));
+}
+
+/// A step of File Explorer's address path: it stands inside the address field, so it has the room
+/// inside the field's border (theAddressPathIsCenteredInItsField holds it there).
+bool isAddressPathStep(const QAbstractButton* button) {
+    return qobject_cast<const sak::FileExplorerBreadcrumb*>(button->parentWidget()) != nullptr;
 }
 
 /// A push button's text box, inside its border and padding as the style sheet draws it: shorter
@@ -1095,6 +1115,29 @@ bool isNativeSquareFrame(const QFrame& frame) {
            !frame.styleSheet().contains(QStringLiteral("radius"));
 }
 
+/// A 1920x1080 laptop at 150% shows 1280x720: less Windows 11's taskbar (48) and a title bar.
+constexpr int kSmallestScreenRoomPx = 720 - 48 - sak::kDialogWindowFrameAllowance;
+
+/// A frame or line Qt draws itself, near-black on Windows 10: shaped, not a scroll area or a
+/// label, and not named by a style sheet of its own or of a widget around it.
+bool isDrawnByQt(const QFrame& frame) {
+    if (frame.frameShape() == QFrame::NoFrame || frame.property("sakCard").toBool() ||
+        qobject_cast<const QAbstractScrollArea*>(&frame) != nullptr ||
+        qobject_cast<const QLabel*>(&frame) != nullptr) {
+        return false;
+    }
+    if (frame.objectName().isEmpty()) {
+        return true;
+    }
+    const QString name = QLatin1Char('#') + frame.objectName();
+    for (const QWidget* holder = &frame; holder != nullptr; holder = holder->parentWidget()) {
+        if (holder->styleSheet().contains(name)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// A layout's spacings: a grid's or form's horizontal and vertical, otherwise its one spacing.
 QList<int> layoutSpacings(const QLayout* layout) {
     if (const auto* grid = qobject_cast<const QGridLayout*>(layout)) {
@@ -1183,6 +1226,7 @@ public:
             QStringLiteral("QTreeView::branch:open:has-children"),
             QStringLiteral("QPushButton::menu-indicator"),
             QStringLiteral("QToolButton::menu-indicator"),
+            QStringLiteral("QMenu::right-arrow"),
         };
         // Header rows round their outer ends to the section radius (owner, 2026-11-19).
         static const QStringList kRounded = {
@@ -1365,6 +1409,20 @@ public:
         }
     }
 
+    /// The least height @p dialog can be made fits the smallest screen in common use.
+    void checkLeastHeight(const QWidget* dialog) {
+        const int least = std::max(dialog->minimumHeight(), dialog->minimumSizeHint().height());
+        record(QStringLiteral("dialog least height"), least);
+        if (least > kSmallestScreenRoomPx) {
+            add(Rule::ScreenFit,
+                QStringLiteral("%1 cannot be less than %2 px tall; a small screen has %3: let its "
+                               "groups scroll (fitScrollingDialog)")
+                    .arg(describe(dialog))
+                    .arg(least)
+                    .arg(kSmallestScreenRoomPx));
+        }
+    }
+
 private:
     void checkWidget(QWidget* widget, const QWidget* main_status_bar_owner) {
         checkHeights(widget);
@@ -1380,20 +1438,57 @@ private:
         checkColumnSizing(widget);
         checkCheckableView(widget);
         checkFormLabel(widget);
+        checkDisabledFieldLabel(widget);
         checkToggle(widget);
         checkWizardButton(widget);
         checkArrowButton(widget);
         recordRowsAndTabs(widget);
         recordHeaderLabel(widget);
         recordSurface(widget);
+        checkFrame(widget);
         if (!widget->styleSheet().isEmpty()) {
             checkStyleSheetImages(describe(widget), widget->styleSheet());
+        }
+    }
+
+    void checkFrame(const QWidget* widget) {
+        const auto* frame = qobject_cast<const QFrame*>(widget);
+        if (frame != nullptr && isDrawnByQt(*frame)) {
+            add(Rule::NativeFrame,
+                QStringLiteral("%1: frame shape %2 is drawn by Qt; use makeSeparatorLine, or give "
+                               "it the border color in a style sheet")
+                    .arg(describe(widget))
+                    .arg(static_cast<int>(frame->frameShape())));
+        }
+    }
+
+    /// A number box's text starts where a line edit's does (alignSpinBoxText).
+    void checkFieldText(const QWidget* widget) {
+        const auto* box = qobject_cast<const QAbstractSpinBox*>(widget);
+        const auto* date_box = qobject_cast<const QDateTimeEdit*>(widget);
+        if (box == nullptr || (date_box != nullptr && date_box->calendarPopup())) {
+            return;
+        }
+        const auto* edit = box->findChild<QLineEdit*>(Qt::FindDirectChildrenOnly);
+        QStyleOptionFrame option;
+        option.initFrom(edit);
+        const int start =
+            edit->x() + edit->textMargins().left() +
+            edit->style()->subElementRect(QStyle::SE_LineEditContents, &option, edit).left();
+        record(QStringLiteral("number box text inset"), start);
+        if (start != sak::ui::kUiFieldTextInsetPx) {
+            add(Rule::FieldText,
+                QStringLiteral("%1: text starts %2 px in, not %3")
+                    .arg(describe(widget))
+                    .arg(start)
+                    .arg(sak::ui::kUiFieldTextInsetPx));
         }
     }
 
     void checkHeights(const QWidget* widget) {
         if (isStandardField(widget)) {
             checkFieldHeight(widget);
+            checkFieldText(widget);
             return;
         }
         checkButtonHeight(qobject_cast<const QAbstractButton*>(widget));
@@ -1450,7 +1545,7 @@ private:
         if (!text) {
             checkIconButtonWidth(button);
         }
-        if (!buttonHeightFits(button, height)) {
+        if (!buttonHeightFits(button, height) && !isAddressPathStep(button)) {
             add(Rule::ButtonHeight,
                 QStringLiteral("%1 is %2 px, not %3 (standard)%4")
                     .arg(describe(button))
@@ -1778,11 +1873,12 @@ private:
                     .arg(columns));
         }
         const auto* tree = qobject_cast<const QTreeView*>(view);
-        if (columns > 1 && tree != nullptr && !tree->allColumnsShowFocus()) {
+        // Qt draws that frame without naming the widget, so the theme's "outline: 0" misses it: a
+        // dotted black box around the row on Windows 10 (screen check, 2027-01-01).
+        if (tree != nullptr && tree->allColumnsShowFocus()) {
             add(Rule::FullRowSelection,
-                QStringLiteral("%1 (%2 columns) draws focus on one cell, not the row")
-                    .arg(describe(widget))
-                    .arg(columns));
+                QStringLiteral("%1 has Qt's dotted focus frame around its row")
+                    .arg(describe(widget)));
         }
     }
 
@@ -2036,6 +2132,47 @@ private:
         }
     }
 
+    /// What stands nearest to @p field's left, on its line: its label, or null when that is no
+    /// label. Read off the page, not off the layouts the label policy reads.
+    static const QLabel* labelLeftOf(const QWidget* field) {
+        const QWidget* window = field->window();
+        const auto spotOf = [window](const QWidget* widget) {
+            return QRect(widget->mapTo(window, QPoint(0, 0)), widget->size());
+        };
+        const QRect spot = spotOf(field);
+        constexpr int kLabelReachPx = 200;
+        int nearest = kLabelReachPx;
+        const QLabel* label = nullptr;
+        for (const QWidget* other : window->findChildren<QWidget*>()) {
+            if (!other->isVisible() || other->isAncestorOf(field) || field->isAncestorOf(other)) {
+                continue;
+            }
+            const QRect place = spotOf(other);
+            const int gap = spot.left() - place.right();
+            const int line = spot.center().y();
+            if (gap < 0 || gap > nearest || place.top() > line || place.bottom() < line) {
+                continue;
+            }
+            nearest = gap;
+            label = qobject_cast<const QLabel*>(other);
+        }
+        return label;
+    }
+
+    /// A disabled field's label is dimmed with it.
+    void checkDisabledFieldLabel(const QWidget* field) {
+        if (!sak::ui::isLabeledField(field) || field->isEnabled() || !field->isVisible()) {
+            return;
+        }
+        const QLabel* label = labelLeftOf(field);
+        if (label != nullptr && label->isEnabled() &&
+            (label->buddy() == field || label->text().trimmed().endsWith(QLatin1Char(':')))) {
+            add(Rule::FieldLabels,
+                QStringLiteral("%1 looks enabled, and its field %2 is not")
+                    .arg(describe(label), describe(field)));
+        }
+    }
+
     /// The slider switch is the Log switch only; any other on/off control is a check box (owner,
     /// 2026-11-19: Email Inspector's Images and HTML, Wi-Fi's Location header).
     void checkToggle(const QWidget* widget) {
@@ -2087,6 +2224,19 @@ private:
         const int centre_gap = std::abs(label.center().y() - frame.top());
         record(QStringLiteral("group title center minus border"), label.center().y() - frame.top());
         record(QStringLiteral("group title left inset"), label.left() - frame.left());
+        // Saved Networks' search row stood 11 px lower than the first field of Network Details
+        // beside it, and a settings dialog's groups were indented by 9 px more than another's
+        // (screen check, 2027-01-01).
+        if (group->layout() != nullptr && !group->layout()->contentsMargins().isNull()) {
+            const QMargins extra = group->layout()->contentsMargins();
+            add(Rule::GroupBoxTitle,
+                QStringLiteral("%1: its layout adds %2, %3, %4, %5 px to the theme's padding")
+                    .arg(describe(widget))
+                    .arg(extra.left())
+                    .arg(extra.top())
+                    .arg(extra.right())
+                    .arg(extra.bottom()));
+        }
         if (centre_gap > kLegendCentreTolerancePx) {
             add(Rule::GroupBoxTitle,
                 QStringLiteral("%1: title center %2 px from the border line")
@@ -2413,8 +2563,13 @@ class UiUniformityTests : public QObject {
 
 private Q_SLOTS:
     void initTestCase();
+    void theAddressPathIsCenteredInItsField();
     void cleanupTestCase();
     void fieldsAreOneHeight();
+    void numberBoxTextStartsWhereALineEditsDoes();
+    void noFrameIsDrawnByQt();
+    void everyDialogFitsASmallScreen();
+    void aDisabledFieldsLabelIsDimmed();
     void buttonsAreStandardOrCompact();
     void sameRowControlsShareACentreLine();
     void layoutsUseTheSpacingScale();
@@ -2469,6 +2624,27 @@ private:
     /// Vendor look-ups the stand-in answered (pool threads count them).
     std::shared_ptr<std::atomic<int>> m_vendor_lookups = std::make_shared<std::atomic<int>>(0);
 };
+
+// Each segment of File Explorer's path took a text button's 32 px inside the 32 px field and its
+// margins, so the path stood 2 px lower than the search box's text (screen check, 2027-01-01).
+void UiUniformityTests::theAddressPathIsCenteredInItsField() {
+    sak::FileExplorerBreadcrumb crumb;
+    crumb.setFixedHeight(sak::ui::kUiFieldHeight);
+    crumb.setPath(QStringLiteral("C:/a/b/c/d/e/f/g"));
+    crumb.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&crumb));
+    const auto buttons = crumb.findChildren<QPushButton*>(Qt::FindDirectChildrenOnly);
+    QVERIFY(buttons.size() > 1);
+    for (const QPushButton* button : buttons) {
+        const int off = button->geometry().center().y() - crumb.rect().center().y();
+        QVERIFY2(std::abs(off) <= 1,
+                 qPrintable(QStringLiteral("\"%1\" is %2 px off the field's middle")
+                                .arg(button->text())
+                                .arg(off)));
+        QVERIFY2(crumb.rect().adjusted(1, 1, -1, -1).contains(button->geometry()),
+                 qPrintable(button->text()));
+    }
+}
 
 void UiUniformityTests::initTestCase() {
     // Installed first and kept for the whole run, never put back: a look-up still running on a
@@ -2635,6 +2811,7 @@ void UiUniformityTests::auditDialogs(const QString& theme) {
             m_audit.setView(view);
             saveShot(window.get(), theme, view);
             m_audit.check(window.get(), nullptr);
+            m_audit.checkLeastHeight(window.get());
             if (wizard != nullptr) {
                 // The page's margins follow its geometry (WizardPageInset): one more pass lets the
                 // last layout request land before the inset is measured.
@@ -2885,6 +3062,26 @@ void UiUniformityTests::reportOnlyFamiliesSayWhy() {
 
 void UiUniformityTests::fieldsAreOneHeight() {
     expectNoFindings(Rule::FieldHeight);
+}
+
+void UiUniformityTests::numberBoxTextStartsWhereALineEditsDoes() {
+    expectNoFindings(Rule::FieldText);
+}
+
+// Qt draws an unstyled frame or line near-black on Windows 10: Partition Manager's ribbon and
+// actions pane, and the separators there and in Email Tools (screen check, 2027-01-01).
+void UiUniformityTests::noFrameIsDrawnByQt() {
+    expectNoFindings(Rule::NativeFrame);
+}
+
+void UiUniformityTests::everyDialogFitsASmallScreen() {
+    expectNoFindings(Rule::ScreenFit);
+}
+
+// "Start offset:", "Donor partition:" and "Key" stood bright beside gray fields (screen check,
+// 2027-01-01).
+void UiUniformityTests::aDisabledFieldsLabelIsDimmed() {
+    expectNoFindings(Rule::FieldLabels);
 }
 
 void UiUniformityTests::buttonsAreStandardOrCompact() {

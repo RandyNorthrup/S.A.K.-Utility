@@ -1,3 +1,6 @@
+# Copyright (c) 2025 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.28 FATAL_ERROR)
 
 # Load persistent build configuration (vcpkg, Qt, static runtime) - optional for CI
@@ -231,7 +234,8 @@ endif()
 # ============================================================================
 
 # Qt6 - Required. CorePrivate provides QZipReader/QZipWriter for the explorer
-# zip compress/extract (no third-party archive library is vendored).
+# zip compress/extract (no third-party archive library is vendored); WidgetsPrivate the
+# main tab strip's scroll offset (src/gui/whole_tabs_tab_bar.cpp).
 # Qt warns that private headers tie the build to one Qt version. The package ships the Qt it
 # was built with, and WindowsProcessJob refuses a runtime qVersion() that differs from
 # QT_VERSION_STR, so the warning says nothing this build does not already enforce.
@@ -240,6 +244,7 @@ find_package(Qt6 6.11 REQUIRED COMPONENTS
     Core
     CorePrivate
     Widgets
+    WidgetsPrivate
     Concurrent
     Network
     Xml
@@ -992,8 +997,12 @@ set(SAK_GUI_SOURCES
     src/gui/dialog_button_tones.cpp
     src/gui/field_height_policy.cpp
     include/sak/field_height_policy.h
+    src/gui/field_label_policy.cpp
+    include/sak/field_label_policy.h
     src/gui/item_view_rows.cpp
     include/sak/item_view_rows.h
+    src/gui/screen_fit.cpp
+    include/sak/screen_fit.h
     src/gui/section_separator.cpp
     include/sak/section_separator.h
     include/sak/dialog_button_tones.h
@@ -1007,6 +1016,7 @@ set(SAK_GUI_SOURCES
     src/gui/info_button.cpp
     include/sak/info_button.h
     # WiFi Manager panel + bundled QR library
+    src/gui/whole_tabs_tab_bar.cpp
     src/gui/wifi_manager_panel.cpp
     include/sak/wifi_manager_panel.h
     src/third_party/qrcodegen/qrcodegen.cpp
@@ -2041,6 +2051,8 @@ target_link_libraries(sak_gui
         sak_core
         sak_web_host_policy
         Qt6::Widgets
+    PRIVATE
+        Qt6::WidgetsPrivate
 )
 # main_window.h lays the window out differently with and without the assistant, so every
 # translation unit that includes it has to see the same value: PUBLIC, not PRIVATE.

@@ -440,7 +440,7 @@ void AiExecutionBrokerTests::startProcess_launchesProgramDirectly() {
 }
 
 // W-D9: an AI command starts in app_paths::childWorkingDirectory(), never this process's own of
-// the moment (data\webwd while the web host makes a page's QtWebEngine objects, W-D7).
+// the moment (the run folder's webwd while the web host makes a page's QtWebEngine objects, W-D7).
 void AiExecutionBrokerTests::startProcess_childStartsInTheChildWorkingDirectoryNotOurs() {
     QTemporaryDir foreign;
     QVERIFY(foreign.isValid());

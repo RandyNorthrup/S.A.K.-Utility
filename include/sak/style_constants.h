@@ -110,6 +110,9 @@ constexpr int kUiGroupBoxTitlePaddingHorizontal = kSpacingSmall;
 /// Vertical padding of a spin box or date edit: one pixel less than a combo's or line edit's 6,
 /// because the text box inside a spin box carries its own margin. With it the two are one height.
 constexpr int kUiSpinBoxPaddingVerticalPx = 5;
+/// Where a field's text starts, from the field's left edge: its 1 px border and the theme's 10 px
+/// padding (kWindows11ThemeInputStyles, "padding: 6px 10px").
+constexpr int kUiFieldTextInsetPx = kUiSeparatorWidth + kSpacingDefault;
 constexpr int kUiSpinBoxStepperWidth = kUiSelectorButtonWidth;
 constexpr int kUiSpinBoxStepperMargin = kUiSelectorButtonMargin;
 /// Scroll bars are thin pills (owner, 2026-11-19): an 8 px bar in a 2 px margin, 12 across, the
@@ -128,6 +131,14 @@ inline const QString kIconSelectorChevronUp =
     QStringLiteral(":/icons/icons/icons8-selector-chevron-up.svg");
 inline const QString kIconSelectorChevronUpDark =
     QStringLiteral(":/icons/icons/icons8-selector-chevron-up-dark.svg");
+inline const QString kIconSelectorChevronDownDisabled =
+    QStringLiteral(":/icons/icons/icons8-selector-chevron-down-disabled.svg");
+inline const QString kIconSelectorChevronDownDisabledDark =
+    QStringLiteral(":/icons/icons/icons8-selector-chevron-down-disabled-dark.svg");
+inline const QString kIconSelectorChevronUpDisabled =
+    QStringLiteral(":/icons/icons/icons8-selector-chevron-up-disabled.svg");
+inline const QString kIconSelectorChevronUpDisabledDark =
+    QStringLiteral(":/icons/icons/icons8-selector-chevron-up-disabled-dark.svg");
 inline const QString kIconSelectorChevronUpOnTone =
     QStringLiteral(":/icons/icons/icons8-selector-chevron-up-on-tone.svg");
 inline const QString kIconSelectorChevronDownOnTone =
@@ -412,6 +423,14 @@ inline constexpr auto kWindows11ThemeBaseAndChromeStyles = R"SAK(
             background-color: %13;
         }
 
+        /* The app's own line between a menu's groups: Qt's was all but the menu's own color in the
+           dark theme (screen check, 2027-01-01). */
+        QMenu::separator {
+            height: 1px;
+            background: %6;
+            margin: 2px 8px;
+        }
+
         /* A disabled entry in the disabled label's color: under the QWidget color above it kept
            the enabled text's, and only its icon faded (review 4, Y1). */
         QMenu::item:disabled {
@@ -430,22 +449,28 @@ inline constexpr auto kWindows11ThemeTabAndButtonStyles = R"SAK(
             border: 1px solid %1;
             border-radius: 12px;
             padding: 0px;
-            background-color: %2;
+            background: transparent;
+        }
+
+        /* A page of a tab row inside a tool page shows the page color behind the frame, and never
+           paints over the frame's rounded corners. */
+        QTabWidget QTabWidget .QWidget {
+            background: transparent;
         }
 
         QTabBar::tab {
-            background: %3;
+            background: %2;
             border: 2px solid transparent;
             border-radius: 10px;
             padding: 4px 10px;
             margin: 2px;
-            color: %4;
+            color: %3;
         }
 
         QTabBar::tab:selected {
-            background: %5;
-            border-color: %6;
-            color: %4;
+            background: %4;
+            border-color: %5;
+            color: %3;
         }
     )SAK";
 
@@ -461,6 +486,12 @@ inline constexpr auto kWindows11ThemeInputStyles = R"SAK(
             placeholder-text-color: %7;
         }
 
+        /* A field's clear button draws its X in its own text color, which is the white of the
+           theme's blue tool buttons: white on the white field (screen check, 2027-01-01). */
+        QLineEdit QToolButton {
+            color: %6;
+        }
+
         QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QSpinBox:focus,
             QDoubleSpinBox:focus, QDateEdit:focus, QDateTimeEdit:focus, QTimeEdit:focus {
             border: 1px solid %4;
@@ -471,6 +502,7 @@ inline constexpr auto kWindows11ThemeInputStyles = R"SAK(
             QSpinBox:disabled, QDoubleSpinBox:disabled, QDateEdit:disabled,
             QDateTimeEdit:disabled, QTimeEdit:disabled {
             color: %8;
+            placeholder-text-color: %8;
             background-color: %9;
             border: 1px solid %10;
         }
@@ -631,15 +663,11 @@ inline constexpr auto kWindows11ThemeContainerAndTableStyles = R"SAK(
 
         /* A check-box view whose code also reads the selection (sak::ui::kSubtleSelectionProperty,
            kept by the row painter): its band is a subtle shade, not the accent, so a selected row
-           is not taken for a ticked one. Its selected cells are transparent over that band and
-           keep the view's normal text color. */
+           is not taken for a ticked one. Its selected cells keep the view's normal text color and
+           take the band's own (subtleSelectionCellStyle in windows11_theme.cpp). */
         QAbstractItemView[sakSubtleSelection="true"] {
             selection-background-color: transparent;
             selection-color: %18;
-        }
-
-        QAbstractItemView[sakSubtleSelection="true"]::item:selected {
-            background: transparent;
         }
 
         QAbstractItemView::item {
@@ -808,6 +836,10 @@ inline constexpr auto kWindows11DarkBaseChromeStyles = R"SAK(
             background-color: %6;
         }
 
+        QMenu::separator {
+            background: %5;
+        }
+
         QMenu::item:disabled {
             color: %7;
         }
@@ -819,7 +851,6 @@ inline constexpr auto kWindows11DarkBaseChromeStyles = R"SAK(
 
 inline constexpr auto kWindows11DarkTabAndInputStyles = R"SAK(
         QTabWidget::pane {
-            background-color: %1;
             border: 1px solid %2;
         }
 
@@ -844,6 +875,10 @@ inline constexpr auto kWindows11DarkTabAndInputStyles = R"SAK(
             placeholder-text-color: %12;
         }
 
+        QLineEdit QToolButton {
+            color: %6;
+        }
+
         QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus, QSpinBox:focus,
             QDoubleSpinBox:focus, QDateEdit:focus, QDateTimeEdit:focus, QTimeEdit:focus {
             background-color: %8;
@@ -854,6 +889,7 @@ inline constexpr auto kWindows11DarkTabAndInputStyles = R"SAK(
             QSpinBox:disabled, QDoubleSpinBox:disabled, QDateEdit:disabled,
             QDateTimeEdit:disabled, QTimeEdit:disabled {
             color: %13;
+            placeholder-text-color: %13;
             background-color: %14;
             border: 1px solid %15;
         }
@@ -960,7 +996,10 @@ inline constexpr auto kEmailRibbonButtonStyle =
     "QToolButton:hover { background: %8; border: %1px solid %9; }"
     "QToolButton:pressed { background: %10; border: %1px solid %11; }"
     "QToolButton:disabled { color: %12; }";
-inline constexpr auto kEmailRibbonSeparatorStyle = "background: %1; margin: %2px 0px;";
+/// The frame around an HTML email: one line in the border color. Qt's own is near-black on
+/// Windows 10.
+inline const QString kEmailPreviewFrameStyle =
+    QStringLiteral("QFrame#emailPreviewFrame { border: 1px solid palette(mid); }");
 inline constexpr auto kAiWorkflowMarkdownStyle =
     "body{font-family:'Segoe UI',Arial,sans-serif;font-size:%1pt;color:%2;background:%3;}"
     "h1{font-size:%4pt;margin:0 0 %5px;color:%6;}h2{font-size:%7pt;margin:%8px 0 "
@@ -1351,19 +1390,38 @@ inline QString selectorIconStyle(const char* selector,
         .arg(size_px);
 }
 
+/// One theme's drawings of the chevron set, for the arrows Qt would otherwise draw itself.
+struct ChevronIconPaths {
+    QString up;
+    QString down;
+    /// A field's arrows while it is off, in the color of its disabled text.
+    QString up_disabled;
+    QString down_disabled;
+    /// A tree's branch, closed and open: the solid single-stroke pair.
+    QString branch_closed;
+    QString branch_open;
+};
+
+/// @p selector's arrow while its field is off: its text went gray and its arrow stayed as on a
+/// field that is on (screen check, 2027-01-01).
+inline QString disabledSelectorIconStyle(const char* selector, const QString& icon_path) {
+    return QStringLiteral("%1 { image: url(\"%2\"); }")
+        .arg(selectorsInState(QString::fromLatin1(selector), ":disabled"), icon_path);
+}
+
 inline QString comboBoxSelectorStyle(const QString& border,
                                      const QString& background,
                                      const QString& hover_background,
-                                     const QString& down_icon_path) {
+                                     const ChevronIconPaths& icons) {
     return selectorDropDownStyle(kSelectorComboDropDown, border, background, hover_background) +
-           selectorIconStyle(kSelectorComboDownArrow, down_icon_path);
+           selectorIconStyle(kSelectorComboDownArrow, icons.down) +
+           disabledSelectorIconStyle(kSelectorComboDownArrow, icons.down_disabled);
 }
 
 inline QString spinBoxSelectorStyle(const QString& border,
                                     const QString& background,
                                     const QString& hover_background,
-                                    const QString& up_icon_path,
-                                    const QString& down_icon_path) {
+                                    const ChevronIconPaths& icons) {
     const QString width = QString::number(kUiSpinBoxStepperWidth);
     const QString margin = QString::number(kUiSpinBoxStepperMargin);
     const QString border_width = QString::number(kCssBorderWidthDefaultPx);
@@ -1390,8 +1448,10 @@ inline QString spinBoxSelectorStyle(const QString& border,
                .arg(down_button, width, margin, border_width, border, radius, background) +
            QStringLiteral("%1:hover, %2:hover { background: %3; }")
                .arg(up_button, down_button, hover_background) +
-           selectorIconStyle(kSelectorSpinUpArrow, up_icon_path, kUiIconTiny) +
-           selectorIconStyle(kSelectorSpinDownArrow, down_icon_path, kUiIconTiny);
+           selectorIconStyle(kSelectorSpinUpArrow, icons.up, kUiIconTiny) +
+           selectorIconStyle(kSelectorSpinDownArrow, icons.down, kUiIconTiny) +
+           disabledSelectorIconStyle(kSelectorSpinUpArrow, icons.up_disabled) +
+           disabledSelectorIconStyle(kSelectorSpinDownArrow, icons.down_disabled);
 }
 
 /// A date edit's popup button is a drop-down: it takes the combo box's chevron, not a calendar
@@ -1399,20 +1459,12 @@ inline QString spinBoxSelectorStyle(const QString& border,
 inline QString datePickerSelectorStyle(const QString& border,
                                        const QString& background,
                                        const QString& hover_background,
-                                       const QString& down_icon_path) {
+                                       const ChevronIconPaths& icons) {
     return selectorDropDownStyle(
                kSelectorDatePickerDropDown, border, background, hover_background) +
-           selectorIconStyle(kSelectorDatePickerDownArrow, down_icon_path);
+           selectorIconStyle(kSelectorDatePickerDownArrow, icons.down) +
+           disabledSelectorIconStyle(kSelectorDatePickerDownArrow, icons.down_disabled);
 }
-
-/// One theme's drawings of the chevron set, for the arrows Qt would otherwise draw itself.
-struct ChevronIconPaths {
-    QString up;
-    QString down;
-    /// A tree's branch, closed and open: the solid single-stroke pair.
-    QString branch_closed;
-    QString branch_open;
-};
 
 /// The arrows Qt would otherwise draw natively take the chevron set (UI standard section 8): a
 /// header's sort indicator, at the right of its text and vertically centered; a tree's branch,
@@ -1420,6 +1472,7 @@ struct ChevronIconPaths {
 /// @p branch_padding: the padding that brings a tree's branch area to the 12 px indicator size.
 /// Qt scales an SVG branch image to the branch's contents rect, so the padding is what is left of
 /// the style's indentation around 12 px (see branchChevronPadding).
+/// A submenu's arrow is the closed branch's chevron: the Windows 10 style drew a filled triangle.
 inline QString chevronArrowStyles(const ChevronIconPaths& icons, int branch_padding) {
     return QStringLiteral(
                "QHeaderView::up-arrow { image: url(\"%1\"); width: %4px; height: %4px; "
@@ -1430,13 +1483,15 @@ inline QString chevronArrowStyles(const ChevronIconPaths& icons, int branch_padd
                "QTreeView::branch:open:has-children { image: url(\"%6\"); padding: %5px; }"
                "QPushButton::menu-indicator, QToolButton::menu-indicator { image: url(\"%2\"); "
                "width: %4px; height: %4px; }"
-               "QToolButton::menu-arrow { image: url(\"%2\"); width: %4px; height: %4px; }")
+               "QToolButton::menu-arrow { image: url(\"%2\"); width: %4px; height: %4px; }"
+               "QMenu::right-arrow { image: url(\"%3\"); width: %4px; height: %4px; right: %7px; }")
         .arg(icons.up,
              icons.down,
              icons.branch_closed,
              QString::number(kUiIconTiny),
              QString::number(branch_padding),
-             icons.branch_open);
+             icons.branch_open,
+             QString::number(kSpacingDefault));
 }
 
 inline QString calendarPopupSelectorStyle(const CalendarPopupSelectorTone& tone) {
@@ -1527,7 +1582,7 @@ inline QString htmlBrowserDocumentStyleSheet() {
     const QString link = color(kColorPrimary);
 
     return QString::fromLatin1(kHtmlBrowserDocumentStyle)
-        .arg(kMarginSmall)
+        .arg(kMarginNone)  // the document's own margin holds the text off the frame
         .arg(body, heading)
         .arg(kSpacingTight)
         .arg(secondary)
@@ -1607,6 +1662,14 @@ inline const QString kDiscordCompactButtonStyle =
 inline const QString kMutedLabelStyle = QStringLiteral("color: %1;").arg(cssColor(kColorTextMuted));
 inline const QString kTransparentWidgetStyle =
     QStringLiteral("border: none; background: transparent;");
+
+/// The selected cells of a view whose selection is subtle (kSubtleSelectionProperty), filled with
+/// @p fill.
+inline QString subtleSelectionItemStyle(const QString& fill) {
+    return QStringLiteral(
+               "QAbstractItemView[sakSubtleSelection=\"true\"]::item:selected { background: %1; }")
+        .arg(fill);
+}
 
 inline QString textColorStyle(const char* color) {
     return QStringLiteral("color: %1;").arg(cssColor(color));
@@ -1727,6 +1790,7 @@ inline QString cardDescriptionTextStyle() {
         .arg(cssColor(kColorTextSecondary));
 }
 
+/// A card: one corner radius with the group boxes and tables beside it (UI standard section 6).
 inline QString panelBorderStyle(const char* selector, const char* background, const char* border) {
     return QStringLiteral(
                "%1 { background: %2; border: %3px solid %4; "
@@ -1735,7 +1799,7 @@ inline QString panelBorderStyle(const char* selector, const char* background, co
         .arg(cssColor(background))
         .arg(kCssBorderWidthDefaultPx)
         .arg(cssColor(border))
-        .arg(kCssRadiusSmallPx);
+        .arg(kCssRadiusXLargePx);
 }
 
 inline QString topOrBottomBarStyle(const char* background,
@@ -1809,6 +1873,14 @@ inline QString textBrowserSurfaceStyle(const char* background, const char* borde
         .arg(cssColor(border))
         .arg(kCssRadiusSmallPx)
         .arg(kCssPaddingLargePx);
+}
+
+/// Text that is a whole tab page: the tab row's frame is its frame, so it draws none of its own and
+/// leaves the frame's rounded corners clear. The page around it holds its margin: the theme's
+/// padding reached every such text but the one on the page that opens first.
+inline QString tabPageTextStyle() {
+    return QStringLiteral(
+        "QTextEdit, QTextBrowser { background: transparent; border: none; padding: 0px; }");
 }
 
 /// A file preview's box, set in Consolas: the theme's "* { font-family: Segoe UI }" beat the

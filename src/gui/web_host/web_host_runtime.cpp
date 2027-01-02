@@ -38,8 +38,8 @@ std::expected<void, QString> createEngineObjects(
     // renderer starts later, under the restored directory, and stays up. SetDllDirectory and
     // SetDefaultDllDirectories stay as hardenProcessStart set them.
     //
-    // THE seam of W-D7 is the program's engine_folder: the empty data\webwd with the run folder's
-    // DACL (plus engineFolderReaderAces, none today).
+    // THE seam of W-D7 is the program's engine_folder: webwd in the run folder, with the run
+    // folder's DACL (plus engineFolderReaderAces, none today).
     if (!services.engine_folder) {
         return std::unexpected(
             QStringLiteral("The web host was given no folder to start QtWebEngine in."));

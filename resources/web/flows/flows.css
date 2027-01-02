@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Randy Northrup. All rights reserved. */
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+
 /* S.A.K. Utility -- Workflows canvas. Every color, radius and font is one of the web host's
    theme variables (--sak-*), which S.A.K. sets on the root element from the same palette as its
    own windows and sets again when the theme changes; this sheet writes no color of its own.
@@ -5,7 +8,8 @@
    margins. A finding's severity is said in words and by the weight of its border, so it does not
    depend on color; the border takes the status bar's error or warning color (--flows-error,
    --flows-warning, which the canvas's bridge sends from S.A.K.'s theme), and keeps the theme's
-   text or border color until they arrive. */
+   text or border color until they arrive. The scroll bars are the web host's (a scrollbar-width
+   or scrollbar-color here would turn its rules off). */
 
 [hidden] {
   display: none !important;
@@ -42,10 +46,45 @@ body {
 }
 
 .btn:disabled,
-.control:disabled,
 .toolbar-select:disabled {
   color: var(--sak-disabled);
   cursor: default;
+}
+
+/* A list of a built-in workflow: its value is still there to read, so only its arrow fades. */
+.control:disabled {
+  color: var(--sak-text);
+  opacity: 1;
+  cursor: default;
+}
+
+/* A list and its arrow: the thin chevron S.A.K.'s own lists have. */
+.select-box {
+  position: relative;
+  display: block;
+}
+
+.select-box select {
+  padding-right: 28px;
+  appearance: none;
+}
+
+.select-box::after {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 6px;
+  height: 6px;
+  margin-top: -5px;
+  border: solid var(--sak-text);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+  content: "";
+}
+
+.select-box:has(select:disabled)::after {
+  border-color: var(--sak-disabled);
 }
 
 .btn:focus-visible,
@@ -115,9 +154,9 @@ body {
 
 .empty {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
 }
 
 /* -- Board -------------------------------------------------------------------------------- */
@@ -332,6 +371,11 @@ body {
 .control {
   width: 100%;
   padding: 4px 8px;
+}
+
+/* In the toolbar a list is as wide as its longest entry, as the buttons beside it are. */
+.control.toolbar-select {
+  width: auto;
 }
 
 textarea.control {

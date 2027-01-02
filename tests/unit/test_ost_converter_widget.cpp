@@ -4,13 +4,18 @@
 /// @file test_ost_converter_widget.cpp
 /// @brief The converter tab: what a queue row says, and the options it hands the worker.
 
+#include "sak/field_label_policy.h"
 #include "sak/ost_converter_constants.h"
 #include "sak/ost_converter_widget.h"
 #include "sak/panel_chrome.h"
+#include "sak/style_constants.h"
+#include "sak/view_empty_state.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QDateEdit>
+#include <QGroupBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -68,6 +73,39 @@ private Q_SLOTS:
         QVERIFY(widget.m_date_from_edit->isVisible());
         QCOMPARE(left(widget.m_sender_filter_edit), left(widget.m_date_from_edit));
         QCOMPARE(left(widget.m_recipient_filter_edit), left(widget.m_date_from_edit));
+    }
+
+    // "Sender:", "Recipient:" and the dates' "to" stayed black beside their gray fields (screen
+    // check, 2027-01-01).
+    void aFilterLabelDimsWithItsField() {
+        sak::ui::installFieldLabelPolicy(*qApp);
+        sak::OstConverterWidget widget;
+        widget.show();  // the policy takes a label on when it is first polished
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        int labels = 0;
+        const auto agree = [&widget, &labels]() {
+            labels = 0;
+            for (const QLabel* label : widget.m_filter_group->findChildren<QLabel*>()) {
+                if (label->buddy() == nullptr ||
+                    label->isEnabled() != label->buddy()->isEnabled()) {
+                    qWarning() << label->text() << label->isEnabled();
+                    return false;
+                }
+                ++labels;
+            }
+            return true;
+        };
+        widget.m_filters_enabled_check->setChecked(false);  // an earlier test's choice was kept
+        QVERIFY(!widget.m_sender_filter_edit->isEnabled());
+        QVERIFY(agree());
+        QCOMPARE(labels, 3);
+        widget.m_filters_enabled_check->setChecked(true);
+        QVERIFY(widget.m_sender_filter_edit->isEnabled());
+        QVERIFY(!widget.m_date_to_edit->isEnabled());
+        QVERIFY(agree());
+        widget.m_date_filter_check->setChecked(true);
+        QVERIFY(widget.m_date_to_edit->isEnabled());
+        QVERIFY(agree());
     }
 
     // A partial conversion once read Complete, because the row had its own rule: "failed" only
@@ -130,6 +168,21 @@ private Q_SLOTS:
         QVERIFY(QDateTime(QDate(2026, 3, 9), QTime(17, 30)) <= config.date_to);
     }
 
+    // The empty queue was a blank box (screen check, 2027-01-01), and Browse was filled beside the
+    // page's one filled button, Convert.
+    void anEmptyQueueSaysHowToFillIt() {
+        sak::OstConverterWidget widget;
+        const auto* empty = widget.m_queue_table->findChild<sak::ui::ViewEmptyState*>();
+        QVERIFY(empty != nullptr);
+        QVERIFY(empty->isOverlayVisible());
+        QCOMPARE(empty->overlayText(),
+                 QStringLiteral("Click Add Files to choose OST or PST files"));
+        addQueueRow(widget);
+        QVERIFY(!empty->isOverlayVisible());
+        QCOMPARE(widget.m_browse_button->styleSheet(), sak::ui::kCompactSecondaryButtonStyle);
+        QCOMPARE(widget.m_browse_button->text(), QStringLiteral("Browse..."));
+    }
+
     void theQueueHasNoItemsColumn() {
         sak::OstConverterWidget widget;
         QCOMPARE(widget.m_queue_table->columnCount(), static_cast<int>(sak::ost::ColCount));
@@ -161,15 +214,30 @@ private Q_SLOTS:
              {widget.m_view_report_button, widget.m_convert_button, widget.m_cancel_button}) {
             QVERIFY2(chrome->footerActions()->isAncestorOf(button), qPrintable(button->text()));
         }
-        QVERIFY(widget.m_convert_button->isEnabled());
+        // Nothing queued: nothing to convert, remove or clear (screen check, 2027-01-01).
+        QVERIFY(!widget.m_convert_button->isEnabled());
+        QVERIFY(!widget.m_remove_button->isEnabled());
+        QVERIFY(!widget.m_clear_button->isEnabled());
         QVERIFY(!widget.m_cancel_button->isEnabled());
         QVERIFY(!widget.m_view_report_button->isEnabled());
+        sak::OstConversionJob job;
+        job.source_path = QStringLiteral("C:/mail/one.ost");
+        widget.onFileAdded(0, job);
+        QVERIFY(widget.m_convert_button->isEnabled());
+        QVERIFY(widget.m_clear_button->isEnabled());
+        QVERIFY(!widget.m_remove_button->isEnabled());
+        widget.m_queue_table->setCurrentCell(0, 0);
+        QVERIFY(widget.m_remove_button->isEnabled());
         widget.setConvertingState(true);
         QVERIFY(!widget.m_convert_button->isEnabled());
         QVERIFY(widget.m_cancel_button->isEnabled());
+        QVERIFY(!widget.m_remove_button->isEnabled());
         widget.setConvertingState(false);
         QVERIFY(widget.m_convert_button->isEnabled());
         QVERIFY(!widget.m_cancel_button->isEnabled());
+        widget.onQueueCleared();
+        QVERIFY(!widget.m_convert_button->isEnabled());
+        QVERIFY(!widget.m_clear_button->isEnabled());
     }
 
     // A whole store holding nothing is an answer, not a blank line in the queue.

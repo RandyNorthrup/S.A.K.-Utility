@@ -590,6 +590,7 @@ void DiagnosticControllerTests::aRefusedDiskTestNeverStarts() {
             drive_path, refused, /*in_drive_root=*/true, /*elevated=*/false);
     };
     QSignalSpy refused_spy(&controller, &DiagnosticController::diskTestRefused);
+    QSignalSpy step_spy(&controller, &DiagnosticController::suiteStepRefused);
     QSignalSpy error_spy(&controller, &DiagnosticController::errorOccurred);
 
     DiskBenchmarkConfig benchmark;
@@ -604,6 +605,7 @@ void DiagnosticControllerTests::aRefusedDiskTestNeverStarts() {
         QCOMPARE(refusal.at(0).toString(), needsAdministratorText(drive));
         QVERIFY(refusal.at(1).toBool());  // No suite runs: the restart is offered.
     }
+    QCOMPARE(step_spy.count(), 0);        // No suite, so no step of one.
     QCOMPARE(error_spy.count(), 0);       // Not "Disk benchmark failed: Read error".
     QCOMPARE(entriesIn(refused), QStringList());
 }
@@ -624,6 +626,7 @@ void DiagnosticControllerTests::aRefusedSuiteStepIsReportedAsThatRefusal() {
             drive_path, refused, /*in_drive_root=*/true, /*elevated=*/false);
     };
     QSignalSpy refused_spy(&controller, &DiagnosticController::diskTestRefused);
+    QSignalSpy step_spy(&controller, &DiagnosticController::suiteStepRefused);
     QSignalSpy complete_spy(&controller, &DiagnosticController::suiteComplete);
 
     // The suite has reached its stress step, which includes the disk.
@@ -636,6 +639,10 @@ void DiagnosticControllerTests::aRefusedSuiteStepIsReportedAsThatRefusal() {
     QCOMPARE(complete_spy.count(), 1);
     QCOMPARE(refused_spy.count(), 1);
     QVERIFY(!refused_spy.first().at(1).toBool());  // No question in the middle of a suite.
+    // Which step it was, for the list of steps.
+    QCOMPARE(step_spy.count(), 1);
+    QCOMPARE(step_spy.first().at(0).value<DiagnosticController::SuiteState>(),
+             DiagnosticController::SuiteState::StressTest);
     const QString warnings = controller.m_report_data.warnings.join(QLatin1Char('\n'));
     QVERIFY2(warnings.contains(QStringLiteral("Stress test was not run: ") +
                                needsAdministratorText(drive)),

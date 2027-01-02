@@ -782,8 +782,8 @@ int runApplication(int argc, char* argv[]) {
     if (!hardenProcessStart(argc, argv, options)) {
         return 1;
     }
-    // Before anything can move it (the web host makes its QtWebEngine objects in data\webwd,
-    // W-D7), so every program S.A.K. starts is given this one (W-D9).
+    // Before anything can move it (the web host makes its QtWebEngine objects in the run folder's
+    // webwd, W-D7), so every program S.A.K. starts is given this one (W-D9).
     sak::app_paths::captureChildWorkingDirectory();
     // Chromium's switches and the render configuration are process-wide and read by QtWebEngine
     // when it starts; they are set here, before the application object, from the policy DLL,

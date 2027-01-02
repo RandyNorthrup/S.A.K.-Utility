@@ -49,14 +49,17 @@ QString rawWriteRefusal(const QString& path) {
         return {};
     }
     return QStringLiteral(
-               "%1 does not start when it is written to a drive raw. Use \"Add to a "
-               "Ventoy drive\" instead: S.A.K. makes the drive a Ventoy drive if it is "
-               "not one yet, and copies the image onto it.")
+               "%1 does not start when it is written to a drive raw. Select it in Image "
+               "Flasher with one USB drive: S.A.K. makes that a Ventoy drive if it is not one "
+               "yet, and copies the image onto it.")
         .arg(entry->name);
 }
 
 bool needsVentoyDrive(const QString& path) {
-    return !rawWriteRefusal(path).isEmpty();
+    // With no library to look in, no image is known to need one; rawWriteRefusal then says why it
+    // cannot be written.
+    const auto& library = builtInLibrary();
+    return library && ventoyOnlyEntry(*library, IsoAnalyzer::analyze(path).volume_label) != nullptr;
 }
 
 }  // namespace sak::image_catalog

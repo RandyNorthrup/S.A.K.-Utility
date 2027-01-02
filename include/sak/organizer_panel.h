@@ -96,6 +96,8 @@ private Q_SLOTS:
     void onDedupCancelClicked();
     void onDedupSettingsClicked();
     void onDedupTargetChanged();
+    /// Adds a folder on this PC to the list, once.
+    void addDedupDirectory(const QString& dir);
     void onDedupWorkerStarted();
     void onDedupWorkerFinished();
     void onDedupWorkerFailed(int error_code, const QString& error_message);
@@ -141,6 +143,8 @@ private:
     void startOrganizerWorker(const OrganizerWorker::Config& config);
     void setOperationRunning(bool running);
     void setDedupRunning(bool running);
+    /// Remove Selected, Clear All and Find Duplicates, live only when the list has folders.
+    void updateDedupButtons();
     void updateDirectorySummary();
     void updateDedupDirectorySummary();
     /// The last scan's results in the Duplicate Finder page's status (empty removes them), in
@@ -195,6 +199,8 @@ private:
     /// line. setFuture drops an older count; the generation drops one the list has since outdated.
     QFutureWatcher<QPair<int, QString>> m_dedup_summary_watcher;
     int m_dedup_summary_generation{0};
+    /// The raw disk or image the listed folders are inside, or nothing for folders on this PC.
+    QString m_dedup_list_owner;
     QProgressBar* m_dedup_progress_bar{nullptr};
     QSpinBox* m_dedup_min_size{nullptr};
     QCheckBox* m_dedup_recursive{nullptr};

@@ -84,6 +84,14 @@ public:
     /// @brief Access the adapter section widget for external tab placement
     [[nodiscard]] QWidget* adapterWidget() const { return m_adapterWidget; }
 
+    /// @brief The diagnostic tools' tabs, whose change clears the status bar (MainWindow)
+    [[nodiscard]] QTabWidget* toolTabs() const { return m_toolTabs; }
+
+    /// @brief The audit's conflicts as the Conflicts box shows them: each sentence once, with how
+    ///        many pairs of rules it stands for when more than one.
+    [[nodiscard]] static QString firewallConflictsText(
+        const QVector<sak::FirewallConflict>& conflicts);
+
 Q_SIGNALS:
     void statusMessage(const QString& message, int timeout_ms);
     void progressUpdate(int current, int maximum);
@@ -188,6 +196,10 @@ private Q_SLOTS:
 
     // Controller
     void onOperationFinished(int finished_state);
+    /// Says in the status bar what is running for as long as it runs. The line a tool writes when
+    /// it starts is a message that goes after a few seconds, and "Ready" stood there while a ping
+    /// went on (screen check, 2027-01-01).
+    void showRunningWork();
     void onError(QString error);
 
     // Button reset helpers for onOperationFinished
@@ -465,6 +477,8 @@ private:
     ui::ViewEmptyState* m_wifiEmptyState = nullptr;  ///< Empty/loading overlay (R5-G20-7)
     QLabel* m_wifiChannelLabel = nullptr;
     QPushButton* m_wifiScanBtn = nullptr;
+    /// The running Wi-Fi scan reported an error, so an empty list does not mean no networks.
+    bool m_wifiScanFailed = false;
     QPushButton* m_wifiContBtn = nullptr;
     QPushButton* m_wifiStopBtn = nullptr;
 

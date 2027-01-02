@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     The certification rig's Hyper-V backend (v0.9.4): a rig VM on a Windows host reached over ssh.

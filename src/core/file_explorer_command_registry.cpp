@@ -565,9 +565,10 @@ QVector<FileExplorerCommand> createItemCommands() {
                     QStringLiteral("Ctrl+Shift+N"),
                     {.write_operation = true}),
         // Files CreateFileAction ("File" in the New flyout): name prompt,
-        // then an empty file; no default hotkey in Files.
+        // then an empty file; no default hotkey in Files. "New File" here: the
+        // command palette lists it with no New above it to explain a bare "File".
         makeCommand(FileExplorerCommandId::CreateEmptyFile,
-                    QStringLiteral("File"),
+                    QStringLiteral("New File"),
                     QStringLiteral("Create an empty file in the current location."),
                     {},
                     {.write_operation = true}),
@@ -607,7 +608,7 @@ QVector<FileExplorerCommand> writeCommands() {
                     {.destructive = true, .selection_required = true, .write_operation = true}),
         // Files DeleteItemPermanentlyAction: Shift+Delete skips the Recycle Bin.
         makeCommand(FileExplorerCommandId::DeletePermanently,
-                    QStringLiteral("Delete permanently"),
+                    QStringLiteral("Delete Permanently"),
                     QStringLiteral("Delete selected item permanently (skips the Recycle Bin)."),
                     QStringLiteral("Shift+Del"),
                     {.destructive = true, .selection_required = true, .write_operation = true}),
@@ -615,13 +616,13 @@ QVector<FileExplorerCommand> writeCommands() {
         // It MOVES the selected items (their originals are relocated), so it is a
         // destructive relocation like FlattenFolder, not a plain create (Codex-3).
         makeCommand(FileExplorerCommandId::CreateFolderWithSelection,
-                    QStringLiteral("Create folder with selection"),
+                    QStringLiteral("Create Folder with Selection"),
                     QStringLiteral("Create a new folder and move the selected items into it."),
                     {},
                     {.destructive = true, .selection_required = true, .write_operation = true}),
         // Files RemoveTagsAction: clears app-level tags; never touches the file system.
         makeCommand(FileExplorerCommandId::RemoveTags,
-                    QStringLiteral("Remove tags"),
+                    QStringLiteral("Remove Tags"),
                     QStringLiteral("Remove all S.A.K. tags from the selected items."),
                     {},
                     {.selection_required = true}),
@@ -660,7 +661,7 @@ QVector<FileExplorerCommand> historyCommands() {
                     {.write_operation = true}),
         // Files FlattenFolderAction: experimental, gated by ShowFlattenOptions.
         makeCommand(FileExplorerCommandId::FlattenFolder,
-                    QStringLiteral("Flatten folder"),
+                    QStringLiteral("Flatten Folder"),
                     QStringLiteral("Move all contents from subfolders into the selected folder."),
                     {},
                     {.destructive = true, .selection_required = true, .write_operation = true}),
@@ -673,29 +674,29 @@ QVector<FileExplorerCommand> archiveCommands() {
         // Files CompressIntoZipAction: the menu overrides the label with the
         // computed "Create {name}.zip".
         makeCommand(FileExplorerCommandId::CompressIntoZip,
-                    QStringLiteral("Create zip archive"),
+                    QStringLiteral("Create ZIP Archive"),
                     QStringLiteral("Compress the selection into a zip archive."),
                     {},
                     {.selection_required = true, .write_operation = true}),
         // Files DecompressArchive: Ctrl+E opens the extract dialog (one archive).
         makeCommand(FileExplorerCommandId::ExtractFiles,
-                    QStringLiteral("Extract files"),
+                    QStringLiteral("Extract Files"),
                     QStringLiteral("Extract the selected archive to a chosen local folder."),
                     QStringLiteral("Ctrl+E"),
                     {.selection_required = true}),
         makeCommand(FileExplorerCommandId::ExtractHere,
-                    QStringLiteral("Extract here"),
+                    QStringLiteral("Extract Here"),
                     QStringLiteral("Extract the selected archives into the current folder."),
                     {},
                     {.selection_required = true, .write_operation = true}),
         // Files DecompressArchiveHereSmart: flattens a single-root archive.
         makeCommand(FileExplorerCommandId::ExtractHereSmart,
-                    QStringLiteral("Extract here (Smart)"),
+                    QStringLiteral("Extract Here (Smart)"),
                     QStringLiteral("Extract here, skipping a redundant top-level folder."),
                     QStringLiteral("Ctrl+Shift+E"),
                     {.selection_required = true, .write_operation = true}),
         makeCommand(FileExplorerCommandId::ExtractToChildFolder,
-                    QStringLiteral("Extract to subfolder"),
+                    QStringLiteral("Extract to Subfolder"),
                     QStringLiteral("Extract each archive into a folder named after it."),
                     {},
                     {.selection_required = true, .write_operation = true}),

@@ -134,7 +134,7 @@ constexpr int kQuickPeekReadSize = 1024;
 // ============================================================================
 
 /// Minimum width for the folder tree panel
-constexpr int kFolderTreeMinWidth = 200;
+constexpr int kFolderTreeMinWidth = 190;
 
 /// Default width for the folder tree panel
 constexpr int kFolderTreeDefaultWidth = 280;
@@ -145,8 +145,11 @@ constexpr int kItemListMinHeight = 150;
 /// Minimum height for detail panel
 constexpr int kDetailPanelMinHeight = 200;
 
-/// Minimum width for detail/preview panel
-constexpr int kDetailPanelMinWidth = 400;
+/// Minimum width for detail/preview panel: its four tabs are 336 px wide in a frame of 38. At 360
+/// a piece of the last tab showed under the scroll arrow; at 400 the panes were wider together than
+/// the narrowest window (1024 px) and the preview ran past its right edge (screen check,
+/// 2027-01-01).
+constexpr int kDetailPanelMinWidth = 380;
 
 /// Default width for item-list pane. 480: at 400 the pane lost the 48 px the old count label had
 /// held open for it once that label wrapped (F46), and senders were cut to "Marisc" (review 3,
@@ -165,15 +168,6 @@ constexpr int kPageSizeComboWidth = 80;
 /// Minimum width for the page indicator label
 constexpr int kPageIndicatorMinWidth = 110;
 
-/// Width for the attachment indicator column
-constexpr int kAttachmentIndicatorColumnWidth = 42;
-
-/// Width for size columns
-constexpr int kSizeColumnWidth = 80;
-
-/// Width for type columns
-constexpr int kTypeColumnWidth = 90;
-
 /// Contacts dialog split widths
 constexpr int kContactsListPaneWidth = 550;
 constexpr int kContactsDetailPaneWidth = 350;
@@ -184,9 +178,6 @@ constexpr int kContactsDetailMinWidth = 280;
 /// Attachment browser dimensions
 constexpr int kAttachmentBrowserExtraWidth = 100;
 constexpr int kAttachmentTypeFilterMinWidth = 140;
-constexpr int kAttachmentFilenameColumnWidth = 220;
-constexpr int kAttachmentSourceSubjectColumnWidth = 200;
-constexpr int kAttachmentSourceSenderColumnWidth = 140;
 
 /// Delay before triggering search (milliseconds)
 constexpr int kSearchDebounceMs = 300;

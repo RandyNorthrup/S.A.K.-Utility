@@ -514,6 +514,23 @@ private Q_SLOTS:
         QCOMPARE(panel.m_controller->fileInfo().file_size_bytes, static_cast<qint64>(bytes.size()));
     }
 
+    // "Inbox (1 messages)", and "1 items" in the status bar (screen check, 2027-01-01).
+    void aMailboxOfOneMessageSaysMessage() {
+        QByteArray bytes = sixMessageMailbox();
+        bytes.truncate(bytes.indexOf("\nFrom ") + 1);
+        const QString path = writeFile(QStringLiteral(".mbox"), bytes);
+        sak::EmailInspectorPanel panel;
+        const QSignalSpy said(&panel, &sak::EmailInspectorPanel::statusMessage);
+        openAndWait(panel, path);
+        QCOMPARE(panel.m_folder_tree->topLevelItem(0)->text(0),
+                 QStringLiteral("Inbox (1 message)"));
+        for (const auto& message : said) {
+            QVERIFY2(!message.first().toString().contains(QStringLiteral("1 messages")) &&
+                         !message.first().toString().contains(QStringLiteral("1 items")),
+                     qPrintable(message.first().toString()));
+        }
+    }
+
     void refusesAFileThatIsNotAMailboxAfterOpening() {
         const QString path = writeFile(QStringLiteral(".mbox"), "not a mailbox\n");
         sak::EmailInspectorPanel panel;

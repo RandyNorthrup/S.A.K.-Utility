@@ -297,6 +297,8 @@ QGroupBox* DiagnosticBenchmarkPanel::createHardwareSection() {
     m_hw_copy_button->setAccessibleDescription(QStringLiteral("Copy Hardware Info"));
     m_hw_copy_button->setToolTip(QStringLiteral("Copy hardware inventory to the clipboard"));
     m_hw_copy_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
+    // Nothing to copy until a scan has read the hardware (onHardwareScanComplete).
+    m_hw_copy_button->setEnabled(false);
     button_layout->addWidget(m_hw_copy_button);
 
     layout->addLayout(button_layout);
@@ -1105,6 +1107,10 @@ void DiagnosticBenchmarkPanel::connectSuiteSignals() {
             &DiagnosticController::suiteStateChanged,
             this,
             &DiagnosticBenchmarkPanel::onSuiteStateChanged);
+    connect(m_controller.get(),
+            &DiagnosticController::suiteStepRefused,
+            this,
+            &DiagnosticBenchmarkPanel::onSuiteStepRefused);
     connect(m_controller.get(),
             &DiagnosticController::suiteProgress,
             this,

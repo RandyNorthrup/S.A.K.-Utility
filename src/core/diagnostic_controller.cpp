@@ -10,6 +10,7 @@
 #include "sak/diagnostic_report_generator.h"
 #include "sak/disk_benchmark_worker.h"
 #include "sak/elevation_manager.h"
+#include "sak/format_utils.h"
 #include "sak/hardware_inventory_scanner.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
@@ -351,6 +352,7 @@ bool DiagnosticController::refuseDiskTest(const QString& step, const QString& dr
                refusal->message.toStdString());
     if (m_running_suite) {
         m_suite_refusals.append({step, refusal->message});
+        Q_EMIT suiteStepRefused(m_suite_state);
     }
     Q_EMIT diskTestRefused(refusal->message, refusal->administrator_would_help && !m_running_suite);
     return true;
@@ -884,7 +886,8 @@ void DiagnosticController::aggregateStressTest() {
     }
     if (stress.thermal_throttle_events > 0) {
         m_report_data.warnings.append(
-            QString("Thermal throttling detected (%1 events)").arg(stress.thermal_throttle_events));
+            QString("Thermal throttling detected (%1)")
+                .arg(countOf(stress.thermal_throttle_events, tr("event"), tr("events"))));
         m_report_data.recommendations.append(
             "Improve system cooling"
             " -- check thermal paste, fans, and airflow");

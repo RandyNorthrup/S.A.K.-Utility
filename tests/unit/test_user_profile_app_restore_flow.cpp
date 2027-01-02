@@ -208,6 +208,7 @@ private Q_SLOTS:
     void restoreTablesGiveTheirRoomToOneColumn();
     void backupListsShowPublishersAndPathsWhole();
     void wizardPagesLeaveTheFilledButtonToTheirWork();
+    void neitherWizardStartsWithABackButton();
     void theRestoreOptionsShareOneWidth();
 
 private:
@@ -404,12 +405,23 @@ void UserProfileAppRestoreFlowTests::wizardPagesLeaveTheFilledButtonToTheirWork(
                     continue;
                 }
                 ++checked;
-                QVERIFY2(button->styleSheet() != sak::ui::kPrimaryButtonStyle,
+                // A button with no style of its own is filled too: the theme's default.
+                QVERIFY2(button->styleSheet() != sak::ui::kPrimaryButtonStyle &&
+                             !button->styleSheet().isEmpty(),
                          qPrintable(QStringLiteral("%1: %2").arg(wizard->windowTitle(), text)));
             }
         }
     }
     QVERIFY(checked > 5);
+}
+
+// The restore wizard's first page had a Back button that could only ever be gray; the backup
+// wizard's has none (screen check, 2027-01-01).
+void UserProfileAppRestoreFlowTests::neitherWizardStartsWithABackButton() {
+    const sak::UserProfileBackupWizard backup_wizard;
+    const sak::UserProfileRestoreWizard restore_wizard;
+    QVERIFY(backup_wizard.testOption(QWizard::NoBackButtonOnStartPage));
+    QVERIFY(restore_wizard.testOption(QWizard::NoBackButtonOnStartPage));
 }
 
 // Review 4 (Y24): the last step's two option boxes were 205 px and 159 px wide.

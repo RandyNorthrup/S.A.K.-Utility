@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Find, and optionally remove, the trailing colon of user-visible form labels.
 
 Owner rule (2026-11-19): form labels carry NO trailing colon. This tool finds the label
@@ -234,10 +237,9 @@ def _identifier_chain_start(text: str, pos: int) -> int:
         i = _skip_space_back(text, opening - 1)
     start = -1
     while i >= 0 and (text[i].isalnum() or text[i] == "_"):
-        word_end = i
         while i >= 0 and (text[i].isalnum() or text[i] == "_"):
             i -= 1
-        if text[i + 1].isdigit() or i + 1 > word_end:
+        if text[i + 1].isdigit():
             break
         start = i + 1
         j = _skip_space_back(text, i)

@@ -136,6 +136,7 @@ private Q_SLOTS:
     void onCancelSuiteClicked();
     void onSkipStepClicked();
     void onSuiteStateChanged(sak::DiagnosticController::SuiteState state);
+    void onSuiteStepRefused(sak::DiagnosticController::SuiteState state);
     void onSuiteProgress(int percent, const QString& message);
     void onSuiteComplete();
 
@@ -225,6 +226,8 @@ private:
     void createSuiteStepLabels(QVBoxLayout* layout);
     /// Show @p step with @p mark and @p text, both in @p style.
     void showSuiteStep(int step, char16_t mark, const QString& text, const QString& style);
+    /// A step the suite has passed: done, skipped or never started.
+    void showPassedSuiteStep(int step);
     QHBoxLayout* createSuiteButtonRow();
     void connectSuiteButtons();
     QGroupBox* createReportSection();
@@ -380,6 +383,8 @@ private:
     /// Per-step skip flags: a skipped step is reported distinctly instead of being
     /// shown with the same "done" checkmark as a completed one.
     bool m_suite_step_skipped[kSuiteStepCount]{};
+    /// Per-step flags of a step refused before it started (no room, no rights): not done either.
+    bool m_suite_step_refused[kSuiteStepCount]{};
 };
 
 }  // namespace sak

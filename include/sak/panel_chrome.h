@@ -220,6 +220,8 @@ protected:
 private:
     void relayout();
     void refreshToolTip();
+    /// The space between the primary and the legend: none when there is no primary.
+    [[nodiscard]] int legendGap() const;
     [[nodiscard]] int legendWidth() const;
     [[nodiscard]] int secondariesWidth() const;
     [[nodiscard]] int stripHeight() const;

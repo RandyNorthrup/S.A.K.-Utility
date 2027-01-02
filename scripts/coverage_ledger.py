@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Coverage ledger (R5-G14): per-subsystem line and branch coverage with a ratchet.
 
 The nightly's coverage job builds the test suite with clang-cl source-based coverage, runs it, and

@@ -119,6 +119,8 @@ private:
      * @brief Initialize UI components
      */
     void setupUi();
+    /// Has the window start on the surface a web page in it needs (see the definition).
+    void startOnTheWebPagesSurface();
 
     /**
      * @brief Create status bar
@@ -155,6 +157,9 @@ private:
     void addWrapperLogFooter(QWidget* wrapper, QVBoxLayout* layout);
     /// A status message belongs to the sub-tab that sent it, as it does to a tab.
     void clearStatusWhenSubTabChanges(QTabWidget* sub_tabs);
+    /// Shows a message @p panel sent, for @p timeout_ms or the usual time when that is 0, unless
+    /// the person has left its page and the progress bar shows no work.
+    void showPanelMessage(const QWidget* panel, const QString& message, int timeout_ms);
     /// Clears the status bar's message and says Ready.
     void clearTabStatus();
     void connectLogToggle(LogToggleSwitch* toggle);

@@ -146,7 +146,6 @@ void UserProfileBackupCustomizeDataPage::setupUi() {
     // Customize button (for selected row)
     auto* button_layout = new QHBoxLayout();
     m_customizeButton = new QPushButton(tr("Customize Selected User"), this);
-    m_customizeButton->setIcon(QIcon::fromTheme("configure"));
     m_customizeButton->setEnabled(false);
     m_customizeButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     connect(m_customizeButton,
@@ -209,7 +208,8 @@ void UserProfileBackupCustomizeDataPage::populateUserList() {
                 selected_count++;
             }
         }
-        auto* folder_item = new QTableWidgetItem(tr("%1 folders selected").arg(selected_count));
+        auto* folder_item = new QTableWidgetItem(
+            tr("%1 selected").arg(countOf(selected_count, tr("folder"), tr("folders"))));
         m_userTable->setItem(row, kUserFolderColumnFolders, folder_item);
 
         row++;
@@ -252,7 +252,8 @@ void UserProfileBackupCustomizeDataPage::onCustomizeUser() {
         static_cast<int>(std::count_if(user->folder_selections.begin(),
                                        user->folder_selections.end(),
                                        [](const auto& f) { return f.selected; }));
-    m_userTable->item(selected_row, 1)->setText(tr("%1 folders selected").arg(selected_count));
+    m_userTable->item(selected_row, 1)
+        ->setText(tr("%1 selected").arg(countOf(selected_count, tr("folder"), tr("folders"))));
     updateSummary();
 }
 
@@ -425,7 +426,6 @@ void UserProfileBackupSmartFiltersPage::setupUi_exclusionsAndControls(QVBoxLayou
     // Reset button
     auto* reset_layout = new QHBoxLayout();
     m_resetButton = new QPushButton(tr("Reset to Defaults"), this);
-    m_resetButton->setIcon(QIcon::fromTheme("edit-undo"));
     m_resetButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     connect(m_resetButton,
             &QPushButton::clicked,
@@ -971,7 +971,6 @@ void UserProfileBackupInstalledAppsPage::setupUi() {
 void UserProfileBackupInstalledAppsPage::setupScanControls(QVBoxLayout* layout) {
     auto* scan_layout = new QHBoxLayout();
     m_scanButton = new QPushButton(tr("Scan Applications"), this);
-    m_scanButton->setIcon(QIcon::fromTheme("view-refresh"));
     m_scanButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     connect(
         m_scanButton, &QPushButton::clicked, this, &UserProfileBackupInstalledAppsPage::onScanApps);

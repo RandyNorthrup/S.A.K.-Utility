@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     bundle_smartmontools.ps1 trusts a correctly pinned smartctl.exe, and a re-bundle changes no file.

@@ -22,6 +22,33 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   starts on the PC and Windows account that saved it, or, if the vault already has a passphrase, when you unlock
   the vault in AI Accounts there (anywhere else it is left as it is, until you save a new OpenAI key, which
   replaces it); without a passphrase, anyone with the drive can then read it.
+- **Download Boot Image: 32 images, each checked against its publisher** - Image Flasher's list of Linux downloads
+  is now a library of 32 boot images: desktops, servers, rescue and antivirus disks, disk and memory tools, Raspberry
+  Pi OS and ChromeOS Flex. S.A.K. asks each publisher for its current release when you open the list, and checks every
+  download against that publisher's signature or checksum before it gets its name. A download goes on where it
+  stopped, tries the publisher's other servers when one fails, and is saved under a name with its version in it.
+- **Hiren's BootCD PE goes on a Ventoy drive** - Hiren's does not start when it is written to a USB drive raw, so
+  S.A.K. makes the drive a Ventoy drive and copies the image onto it. Making one erases the drive, so it asks you to
+  type ERASE first; a drive that has Ventoy on it already is not erased.
+- **Download and Build ISO makes the build you choose** - An ISO came out as the version its base files have
+  (26100.1) whichever build was chosen. S.A.K. now puts the build's updates in, with Windows' own servicing tool, and
+  refuses to finish an ISO that is not the chosen build or lacks an edition you asked for. One ISO can hold several
+  editions. Before anything is downloaded it checks that the drive S.A.K. is on has room and is NTFS, which the work
+  needs.
+- **Uninstall Selected in App Installation** - A package found in the search can be uninstalled there; before, only
+  the AI Assistant could do it. Chocolatey also installs into S.A.K.'s data folder now: one package installed by
+  v0.9.3 put unsigned files among S.A.K.'s own program files, and S.A.K. then refused to start as administrator.
+- **Advanced Uninstall looks further and removes less by mistake** - It reads what a program's own installer recorded,
+  and the services, scheduled tasks, firewall rules, file types and shortcuts that point at the program. Items other
+  programs share are kept and shown with the reason. It lists the programs of every account on the PC, signed in or
+  not; each leftover says whose account it is in, and one in another account is deleted only when you confirm that
+  account. Every change a cleanup makes is written down first in `data\uninstall-journal`, and the AI Assistant can
+  put it back.
+- **Network Adapters lists disabled adapters, and Enable DHCP waits for the address** - An adapter you disabled left
+  the list, so S.A.K. could not enable it again; it stays, marked Disabled. Enable DHCP renews the address and says
+  when none has come yet, where it left a PC with no gateway. Set Static IP has a field for the DNS servers and keeps
+  the ones in use; it used to clear them. The iPerf3 server shows the last test it served, and its button says what
+  iPerf3 cannot do on Windows: a UDP test with several streams, or both ways at once.
 - **The AI chat's "/" menu offers /report, and the chat names no other coding agent** - The chat's "/" menu
   offers /report beside /compact and /clear, the chat's menu has an Instructions entry that adds a file of
   instructions to the chat, and the chat page names no other coding agent or editor (chat UI bundle
@@ -297,7 +324,8 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   inspector and the OST converter), File Organizer and Duplicate Finder each drew their own status row, count labels
   or button bar. Their status and counts ("12 matches, 3 files", "251 programs", "Total: 40 GB", "100 items") and
   Advanced Uninstall's name-color key are in the main window's status bar while the page shows, and their actions
-  (Settings, View Report, Save Selected Email, Convert All, Cancel, Stop) are at the right of the page's Log row.
+  (Settings, View Report, Save Selected Email, Convert All, Cancel, Stop) are at the right of the page's Log row;
+  Duplicate Finder's Settings and Cancel are beside Find Duplicates.
   The email preview's Images and HTML switches are check boxes there.
 - **Image Flasher's steps are in the footer row** - The image page offered Next and a Back with nothing to go back
   to, and the step buttons had a row of their own above the Log switch. Once an image is chosen, Flash to Disk opens
@@ -392,8 +420,9 @@ Every file added or changed since v0.9.4 passed the commit hooks.
   not fit is now shortened in its middle, keeping what happened and the file or folder it names, and the whole
   message is in its tooltip.
 - **The tab strip shows whole tabs** - With the window too narrow for every tab, the strip scrolls, and the tab
-  beside an arrow showed as a piece ("ager" of Partition Manager). Only whole tabs show now; the arrows say there is
-  more.
+  beside an arrow showed as a piece ("ager" of Partition Manager). Only whole tabs show now, the first against the
+  left arrow and the open tab always among them. Each press of an arrow brings in the next tab, and an arrow with no
+  more tabs its way is gray. On Windows 10 too an arrow stands at each end, where both stood at the right.
 - **A full format says how long it has left** - While Windows carries out a step S.A.K. Utility cannot stop (Wipe
   Disk's full format, a full format of a new or existing partition, a file system scan), the notice said "No time
   estimate is available". It now shows how far Windows says it is and, once the share has grown five points, the time
@@ -405,7 +434,9 @@ Every file added or changed since v0.9.4 passed the commit hooks.
 - **Sanitize Disk** - A Partition Manager operation for an NVMe drive: the drive's own firmware erase (NVMe
   Sanitize: Block Erase, or Crypto Erase where the drive offers it), sent through the elevated helper. It refuses the
   disk Windows runs from, a disk with a mounted volume, a drive that is not NVMe, a method the drive does not offer
-  and a drive already sanitizing, and the review asks for a typed confirmation. How far it is and the time left come
+  and a drive already sanitizing. The disks must have been scanned with S.A.K. running as administrator, which is
+  when a drive says what it offers, and adding the erase to the queue asks for a typed confirmation. How far it is and
+  the time left come
   from the drive itself; the result from the drive's Sanitize Status and a read of the drive's start, middle and end
   before and after.
 - **Create Partition no longer prints the new partition's raw data** - Its log ended with several kilobytes of the
@@ -503,6 +534,62 @@ Every file added or changed since v0.9.4 passed the commit hooks.
 - **Reset Network keeps its Winsock and firewall backups** - Reset Network now keeps its Winsock and firewall
   backups in the data folder beside the settings record. Before, they sat in S.A.K.'s temporary folder and were
   deleted when S.A.K. closed.
+- **Every screen checked and put right** - Every page and dialog was looked at in both themes and three window
+  sizes, and what was wrong was corrected:
+  - An empty list says how to fill it before you start, and that nothing was found only after S.A.K. has looked.
+    Before, lists such as Port Scan, Wi-Fi and Advanced Search said "nothing found" from the start.
+  - Buttons that need something first (a network, a folder in the list, a file in the queue, a finished scan) are
+    gray until it is there.
+  - Partition Manager says "Not known" for the used and free space of a partition Windows cannot read, not "0 B",
+    and says in plain words when a disk scan is incomplete or failed.
+  - The firewall audit says each conflict once, with how many pairs of rules it stands for, and names the ports in
+    words.
+  - The window no longer vanishes and comes back a few seconds after the start, when the AI chat loads.
+  - A status message no longer stays after its work is done or its page is left, in Wi-Fi Manager and in Network
+    Diagnostics' tools.
+  - In the light theme, the cross that clears a search field and the one that closes a File Explorer tab can be
+    seen; both were white on white.
+  - The frames of inner pages keep their round corners, the chat's text box has one focus ring in the accent color,
+    and several icons that were lost on the dark theme are readable, the Linux penguin among them.
+  - Workflows no longer says it cannot reach S.A.K. while it is working. The text of a built-in workflow can be
+    read, scrolled, selected and copied; it was too faint to read and could not be selected.
+  - File Explorer gives a wider window's room to the Name column, not to an empty Tags column. Its file operations
+    list is solid and closes when you click elsewhere; the page showed through it, and it stayed over other pages.
+  - App Installation names a program's publisher only when it knows the program. It guessed from the first letters,
+    so it gave TeamSpeak to Microsoft and KeePassXC to the author of KeePass.
+  - Settings windows are named for what they set, a button that opens a folder or file picker is always
+    "Browse...", and blue is left to the button a page's work needs.
+  - The AI chat's history leaves out chats nobody wrote in, and "Show Archived", which had nothing to show, is gone.
+    The chat's footer shows Browser Control alone, and the page no longer offers the tools of the chat it replaced.
+  - The AI Assistant's access modes have one name each everywhere: Chat and Research, Assisted and Unattended. The
+    status bar and the window that turns Unattended on still called them "Full Access".
+  - The About page describes the AI Assistant, File Explorer and Partition Manager as they are, and Credits names
+    every component S.A.K. carries.
+  - Duplicate Finder's Browse adds the folder you choose to the list, where it did nothing you could see, and the list
+    keeps its folders when you go from one drive to another, so two drives can be compared.
+  - Advanced Search searches the folder typed above the tree; before, it had to be clicked again in the tree.
+  - Advanced Uninstall's leftovers have a Details column: what each item is, whose account it is in, and why it is not
+    ticked. The question before a delete says what goes to the Recycle Bin when that option is on.
+  - File Explorer's Properties gives the checksums of a file of any size. Over 512 MB it said "(read failed)".
+  - Partition Manager's Copy Partition wizard waits for a target; without one it ran to its end and did nothing. Extend
+    Partition on the right-click menu is the one in the sidebar. Erase SSD says why it is not offered for a disk.
+  - Data Recovery refuses a place it cannot restore to before the scan, and says so. It used to scan the whole drive,
+    restore nothing, and report the drive as changed.
+  - A disk test the full diagnostic suite could not start says "(not started)"; it was marked as done.
+  - ChromeOS Flex's image, a ".bin" file, is taken as the disk image it is.
+  - No window opens taller than the screen. On a 1366x768 screen, or a 1920x1080 one at 150%, the first window's footer
+    and the buttons of AI Accounts were under the taskbar. AI Accounts scrolls, and shows the local server's address only
+    for a provider that has one.
+  - On Windows 10 the dark line over the tabs is gone, frames and separators are in the theme's colors, a number no
+    longer touches the edge of its box, and a menu's arrows are the app's own.
+  - The chat, Workflows and email pages have the app's thin scroll bars, where they had a browser's.
+  - Advanced Search keeps a long path's file name in view, and no longer prints "Searching..." over the matches that are
+    in.
+  - Network Diagnostics says in the status bar what is running, until it ends; it said "Ready".
+  - A disabled field's hint, arrow and label are dimmed with it, and the lines between a menu's groups can be seen in
+    the dark theme.
+  - In a table with check boxes a selected row no longer has a blue mark in every cell.
+  - Counts agree with their noun ("1 item", "1 message"), where about 50 texts said "1 items".
 
 ## v0.9.4 (2026-11-20)
 
@@ -836,7 +923,7 @@ of its own put on the PC.
 
 - **A slow PC no longer reads as having no disks** - Partition Manager's disk scan stopped after 30 seconds and then
   said "The disk scan found no disks". It now keeps going while it is still moving, says "Scanning disk N of M" as it
-  goes, and stops only after 30 seconds with no progress or 5 minutes in all. A scan that stops says "The disk scan did
+  goes, and stops only after 90 seconds with no progress or 5 minutes in all. A scan that stops says "The disk scan did
   not finish" and the last step it reached, and Apply refuses on it as before. A volume or partition list that does not
   answer within 20 seconds is that volume's or that disk's error, and the other disks still list. Apply's own re-read
   works the same way. The scan no longer loads the BitLocker module, or compiles its dynamic-disk probe, when it has no

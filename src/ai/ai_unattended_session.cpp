@@ -216,14 +216,14 @@ UnattendedSession::~UnattendedSession() {
 UnattendedPrompt UnattendedSession::dangerPrompt() {
     return {
         .kind = UnattendedPromptKind::Danger,
-        .window_title = QStringLiteral("Turn On Unattended Full Access"),
+        .window_title = QStringLiteral("Turn On Unattended"),
         .heading = QStringLiteral("The assistant will change this PC without asking first."),
         .body = QStringLiteral(
             "Unattended runs every other change without asking, but it never erases "
             "disks, changes partitions, edits boot settings or deletes backups: those "
             "need Assisted. It also refuses commands it cannot inspect and desktop or "
             "clipboard input. Turn this on only for work you have reviewed."),
-        .command_text = QStringLiteral("Local tool access: Unattended Full Access"),
+        .command_text = QStringLiteral("Access: Unattended"),
         .accept_text = QStringLiteral("Turn On"),
         .secondary_text = {},
         .cancel_text = QStringLiteral("Cancel"),

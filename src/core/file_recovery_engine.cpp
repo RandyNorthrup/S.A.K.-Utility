@@ -397,7 +397,8 @@ std::optional<QDir> prepareRestoreDestination(const QFileInfo& imageInfo,
                                         "path, because the destination cannot be checked "
                                         "against it. Scan the volume's own path, such as "
                                         "\\\\.\\D:, instead")
-                       : QStringLiteral("Restore destination must be separate from source"));
+                       : QStringLiteral("Recovered files cannot be restored to the drive or folder "
+                                        "they are recovered from. Choose another one"));
         return std::nullopt;
     }
     return destination;
@@ -830,6 +831,14 @@ FileRecoveryScanResult FileRecoveryEngine::scanOfflineImage(const FileRecoverySc
     return result;
 }
 
+QString FileRecoveryEngine::restoreDestinationRefusal(const QString& image_path,
+                                                      const QString& destination_directory) {
+    QStringList reasons;
+    const auto destination =
+        prepareRestoreDestination(QFileInfo(image_path), destination_directory, &reasons);
+    return destination ? QString() : reasons.join(QStringLiteral("; "));
+}
+
 FileRecoveryRestoreResult FileRecoveryEngine::restoreCandidates(
     const FileRecoveryRestoreOptions& options) {
     FileRecoveryRestoreResult result;
@@ -861,6 +870,7 @@ FileRecoveryRestoreResult FileRecoveryEngine::restoreCandidates(
                                  .destination = *destination,
                                  .overwrite_existing = options.overwrite_existing,
                                  .result = &result};
+    result.started = true;
     for (const auto& candidate : options.candidates) {
         restoreCandidate(context, candidate);
     }

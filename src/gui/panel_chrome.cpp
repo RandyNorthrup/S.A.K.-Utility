@@ -362,12 +362,17 @@ QString PanelStatusStrip::displayedPrimary() const {
     return m_displayed_primary;
 }
 
+int PanelStatusStrip::legendGap() const {
+    // A legend alone starts where the primary would.
+    return m_chrome->primary().isEmpty() ? 0 : kGroupGap;
+}
+
 int PanelStatusStrip::legendWidth() const {
     if (m_chrome.isNull() || m_chrome->legend().isEmpty()) {
         return 0;
     }
     const QFontMetrics metrics = fontMetrics();
-    int width = kGroupGap - kItemGap;
+    int width = legendGap() - kItemGap;
     const QList<StatusLegendEntry> entries = m_chrome->legend();
     for (const StatusLegendEntry& entry : entries) {
         width += kItemGap + kLegendDotDiameter + kDotLabelGap +
@@ -470,7 +475,7 @@ void PanelStatusStrip::paintLegend(QPainter& painter, int left) const {
     const QColor text = palette().color(QPalette::WindowText);
     QColor outline = text;
     outline.setAlpha(kLegendOutlineAlpha);
-    int x = left + kGroupGap;
+    int x = left + legendGap();
     const QList<StatusLegendEntry> entries = m_chrome->legend();
     for (const StatusLegendEntry& entry : entries) {
         QRect dot(0, 0, kLegendDotDiameter, kLegendDotDiameter);

@@ -740,6 +740,20 @@ bool FirewallRuleAuditor::rulesConflict(const FirewallRule& a, const FirewallRul
            servicesMatch(a.serviceName, b.serviceName);
 }
 
+QString FirewallRuleAuditor::conflictPortsText(const QString& a, const QString& b) {
+    const auto any_port = [](const QString& ports) {
+        return ports.trimmed().isEmpty() || ports.trimmed() == QLatin1String("*");
+    };
+    if (any_port(a) && any_port(b)) {
+        return QStringLiteral("every port");
+    }
+    if (any_port(a) || a == b) {
+        return QStringLiteral("local ports %1").arg(b);
+    }
+    return any_port(b) ? QStringLiteral("local ports %1").arg(a)
+                       : QStringLiteral("local ports %1 and %2").arg(a, b);
+}
+
 static FirewallConflict buildConflict(const FirewallRule& a, const FirewallRule& b) {
     FirewallConflict conflict;
     conflict.ruleA = a;
@@ -751,8 +765,12 @@ static FirewallConflict buildConflict(const FirewallRule& a, const FirewallRule&
                                                                     : QStringLiteral("BLOCK");
 
     conflict.conflictDescription =
-        QStringLiteral("\"%1\" (%2) conflicts with \"%3\" (%4) on ports %5/%6")
-            .arg(a.name, action_a, b.name, action_b, a.localPorts, b.localPorts);
+        QStringLiteral("\"%1\" (%2) conflicts with \"%3\" (%4) on %5")
+            .arg(a.name,
+                 action_a,
+                 b.name,
+                 action_b,
+                 FirewallRuleAuditor::conflictPortsText(a.localPorts, b.localPorts));
 
     if (!a.applicationPath.isEmpty() &&
         a.applicationPath.compare(b.applicationPath, Qt::CaseInsensitive) == 0) {

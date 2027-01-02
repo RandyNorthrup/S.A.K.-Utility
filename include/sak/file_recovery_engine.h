@@ -84,6 +84,9 @@ struct FileRecoveryRestoreOptions {
 struct FileRecoveryRestoreResult {
     QStringList restored_paths;
     QStringList warnings;
+    /// True once files were being restored. False when the restore was refused first, and then
+    /// warnings say why and nothing was written.
+    bool started{false};
     bool source_opened_read_only{false};
     /// True when the hashed source WINDOW (the first source_hash_bytes, or the
     /// whole file when that is 0) was byte-identical before and after the restore.
@@ -105,6 +108,11 @@ public:
         const FileRecoveryScanOptions& options, const std::atomic<bool>* cancel = nullptr);
     [[nodiscard]] static FileRecoveryRestoreResult restoreCandidates(
         const FileRecoveryRestoreOptions& options);
+    /// Why files found in @p image_path cannot be restored into @p destination_directory, or
+    /// empty. restoreCandidates refuses for the same reasons; asked before a scan, it saves the
+    /// scan.
+    [[nodiscard]] static QString restoreDestinationRefusal(const QString& image_path,
+                                                           const QString& destination_directory);
 
 private:
     FileRecoveryEngine() = default;

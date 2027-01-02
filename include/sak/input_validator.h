@@ -89,8 +89,7 @@ public:
     /// @brief Check if path contains traversal sequences (../, ..\, etc.)
     /// @param path Path to check
     /// @return True if path contains potentially dangerous traversal sequences
-    [[nodiscard]] static bool containsTraversalSequences(
-        const std::filesystem::path& path) noexcept;
+    [[nodiscard]] static bool containsTraversalSequences(const std::filesystem::path& path);
 
     /// @brief Ensure path is within allowed base directory
     /// @param path Path to validate
@@ -102,8 +101,7 @@ public:
     /// @brief Check if path contains suspicious patterns
     /// @param path Path to check
     /// @return True if path contains suspicious patterns (UNC paths, device names, etc.)
-    [[nodiscard]] static bool containsSuspiciousPatterns(
-        const std::filesystem::path& path) noexcept;
+    [[nodiscard]] static bool containsSuspiciousPatterns(const std::filesystem::path& path);
 
     /// @brief Decompose a path into every cumulative prefix, root-to-leaf.
     /// @param path Path to decompose.

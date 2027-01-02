@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // S.A.K. Utility -- Workflows canvas: the page's side of the web host's bridge.
 //
 // The page never sees a Qt object. It talks to S.A.K. only with document CustomEvents whose
@@ -116,8 +119,11 @@
     onReadyCallback = onReady;
     onLostCallback = onLost;
     document.addEventListener('sak-to-page', onHostEvent);
-    sayHello();
+    // The timer first: a host that is ready answers the first hello before sayHello returns, and
+    // hostReady stops the timer. Set afterward, it ran on, and after HELLO_TRIES the page said it
+    // could not reach S.A.K. while it was working.
     helloTimer = setInterval(sayHello, HELLO_RETRY_MS);
+    sayHello();
   }
 
   function onPush(type, handler) {

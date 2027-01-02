@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 name: CI (T2)
 
 # Tier T2 (AGENTS.md, "The gate"): every push to dev or main and every pull request to them.
@@ -117,6 +120,11 @@ jobs:
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
       shell: pwsh
       run: '& scripts/check_third_party_licenses.ps1'
+
+    - name: Copyright and license lines (whole tree)
+      if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+      shell: pwsh
+      run: python scripts/license_headers.py
 
     - name: Blocking patterns
       if: ${{ !cancelled() && steps.setup.outcome == 'success' }}

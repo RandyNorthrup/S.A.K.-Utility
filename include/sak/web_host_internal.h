@@ -29,7 +29,7 @@ inline constexpr quint32 kSakBridgeWorld = QWebEngineScript::UserWorld + 1;
 using RefusalSink = std::function<void(const QString& reason)>;
 
 /// W-D7, scoped: runs @p create, which makes a page's QtWebEngine profile and view, with the
-/// working directory the empty data\webwd (@p services' engine_folder), and sets it back to
+/// working directory the run folder's webwd (@p services' engine_folder), and sets it back to
 /// @p services' child_working_directory before returning, whatever @p create did (one RAII
 /// scope, the GUI thread only; runInEngineWorkingDirectory). Chromium stops in a CHECK during its
 /// set-up (breakpoint, exit 0x80000003) when the working directory is the system folder. The DLL

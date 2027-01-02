@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Generated mutation testing (R5-G18) over the high-risk subsystems, with a survivor ratchet.
 
 The hand-written catalogs under scripts/mutation_catalogs/ prove that the mutants a person thought

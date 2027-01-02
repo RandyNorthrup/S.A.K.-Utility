@@ -10,6 +10,7 @@
 #include "sak/linux_iso_downloader.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/screen_fit.h"
 #include "sak/style_constants.h"
 #include "sak/view_empty_state.h"
 #include "sak/windows_iso_downloader.h"
@@ -22,7 +23,6 @@
 #include <QHBoxLayout>
 #include <QListWidget>
 #include <QMessageBox>
-#include <QScreen>
 #include <QScrollArea>
 #include <QVBoxLayout>
 
@@ -80,7 +80,7 @@ QString noBuildChosenText() {
 WindowsISODownloadDialog::WindowsISODownloadDialog(WindowsISODownloader* downloader,
                                                    QWidget* parent)
     : QDialog(parent), m_downloader(downloader) {
-    setWindowTitle("Download Windows ISO");
+    setWindowTitle("Download and Build ISO");
     setModal(true);
     resize(sak::kIsoDialogWidthWin, sak::kIsoDialogHeightWin);
 
@@ -125,19 +125,11 @@ void WindowsISODownloadDialog::fitToScreen() {
     // As tall as the groups and the buttons need, unless the screen is shorter: then as tall as
     // the screen's free area, less a title bar, and the groups scroll. Sized before it is shown,
     // so QDialog places it inside the screen at this size.
-    const QScreen* shown_on = parentWidget() != nullptr ? parentWidget()->screen() : screen();
-    if (shown_on == nullptr) {
-        return;
-    }
-    fitToHeight(shown_on->availableGeometry().height() - sak::kDialogWindowFrameAllowance);
+    fitToHeight(sak::ui::roomForWindowHeight(*this));
 }
 
 void WindowsISODownloadDialog::fitToHeight(int room) {
-    // In the theme's padding: hints read before the style sheet polishes the groups are short.
-    ensurePolished();
-    const int wanted = sizeHint().height() - m_formArea->sizeHint().height() +
-                       m_formArea->widget()->sizeHint().height();
-    resize(width(), std::min(wanted, room));
+    sak::ui::fitScrollingDialog(*this, *m_formArea, room);
 }
 
 // ----------------------------------------------------------------------------
@@ -185,7 +177,8 @@ void WindowsISODownloadDialog::setupUi_buildConfig(QVBoxLayout* main_layout) {
     config_layout->setColumnStretch(1, 1);
 
     m_fetchBuildsButton = new QPushButton("Fetch Builds", config_group);
-    // Download & Build ISO is the dialog's work; Fetch Builds and Browse are its tools (review 6).
+    // Download and Build ISO is the dialog's work; Fetch Builds and Browse are its tools (review
+    // 6).
     m_fetchBuildsButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     config_layout->addWidget(m_fetchBuildsButton,
                              0,
@@ -331,7 +324,7 @@ void WindowsISODownloadDialog::setupUi_buttons(QVBoxLayout* main_layout) {
     auto* button_layout = new QHBoxLayout();
     button_layout->addStretch();
 
-    m_startButton = new QPushButton("Download && Build ISO", this);
+    m_startButton = new QPushButton("Download and Build ISO", this);
     m_startButton->setEnabled(false);
     m_startButton->setStyleSheet(sak::ui::kPrimaryButtonStyle);
     button_layout->addWidget(m_startButton);

@@ -370,7 +370,11 @@ ExecutionBroker::~ExecutionBroker() {
         }
     }
     if (m_job) {
-        static_cast<void>(m_job->terminate());
+        if (const auto terminated = m_job->terminate(); !terminated) {
+            // Custody still holds the Job, whose kill-on-close ends the processes at exit.
+            sak::logError("Could not terminate the AI command's Job before handing it over: {}",
+                          terminated.error().toStdString());
+        }
         quarantineCommandJob(std::move(m_job),
                              QStringLiteral("the broker was destroyed with the command's "
                                             "processes still active"));
@@ -942,7 +946,8 @@ bool ExecutionBroker::prepareContainedProcess() {
     m_job = std::move(*job);
     m_process = std::make_unique<QProcess>(this);
     // W-D9: the command starts in the working directory captured at start, never this process's
-    // own of the moment (data\webwd while the web host makes a page's QtWebEngine objects).
+    // own of the moment (the run folder's webwd while the web host makes a page's QtWebEngine
+    // objects).
     m_process->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
     connectProcessSignals();
     if (const auto installed = m_job->installOn(*m_process); !installed) {

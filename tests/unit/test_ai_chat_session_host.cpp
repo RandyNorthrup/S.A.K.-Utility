@@ -50,6 +50,7 @@
 #include "sak/flows_panel.h"
 #include "sak/logger.h"
 #include "sak/panel_chrome.h"
+#include "sak/style_constants.h"
 
 #include "support/ai_chat_waiting_card.h"
 #include "support/ai_fake_chat_web_view.h"
@@ -733,7 +734,8 @@ void TestAiChatSessionHost::finishATurn(const QString& text) {
 std::expected<std::shared_ptr<ConversationStore>, QString> TestAiChatSessionHost::openChatStore() {
     auto store = std::make_shared<ConversationStore>(m_dir->filePath(QStringLiteral("sessions")));
     QString error;
-    if (!store->startSession(QStringLiteral("host test"), &error)) {
+    // Titled as the panel titles a new chat (ai_assistant_panel.cpp, openChatStore).
+    if (!store->startSession(QStringLiteral("AI Session"), &error)) {
         return std::unexpected(error);
     }
     m_log.store = store;
@@ -2462,6 +2464,8 @@ void TestAiChatSessionHost::workflowChip_isInTheFooterRow_andListsOnlyTheCatalog
     QCOMPARE(listed, catalog);
     QVERIFY(chip->chipButton()->isHidden());
     QVERIFY(chip->removeButton()->isHidden());
+    QCOMPARE(chip->chipButton()->styleSheet(), sak::ui::kSecondaryButtonStyle);
+    QCOMPARE(chip->removeButton()->styleSheet(), sak::ui::kSecondaryButtonStyle);
     // Read again when it opens: a workflow deleted in the Workflows tab is gone from the list.
     m_workflows.removeLast();
     chip->picker()->showPopup();
@@ -3715,7 +3719,9 @@ void TestAiChatSessionHost::sessionList_namesTurnsCopiesTheRunningChatAndItsQues
     QCOMPARE(list.value(QStringLiteral("archivedIds")).toArray(), QJsonArray());
     QCOMPARE(list.value(QStringLiteral("openQuestionCounts")).toObject(), (QJsonObject{{fork, 1}}));
     const QHash<QString, QJsonObject> rows = listedRows(to_page);
-    QCOMPARE(rows.size(), qsizetype{3});
+    // The chat nobody wrote in is not history: every start makes one (screen check, 2027-01-01).
+    QVERIFY(!rows.contains(unnamed));
+    QCOMPARE(rows.size(), qsizetype{2});
     QCOMPARE(rows.value(fork).value(QStringLiteral("status")).toString(),
              QStringLiteral("running"));
     QCOMPARE(rows.value(fork).value(QStringLiteral("isFork")).toBool(), true);
@@ -3724,8 +3730,6 @@ void TestAiChatSessionHost::sessionList_namesTurnsCopiesTheRunningChatAndItsQues
     QCOMPARE(rows.value(past).value(QStringLiteral("isFork")).toBool(), false);
     QCOMPARE(rows.value(past).value(QStringLiteral("turnCount")).toInt(), 1);
     QCOMPARE(rows.value(past).value(QStringLiteral("isNamed")).toBool(), true);
-    QCOMPARE(rows.value(unnamed).value(QStringLiteral("isNamed")).toBool(), false);
-    QCOMPARE(rows.value(unnamed).value(QStringLiteral("turnCount")).toInt(), 0);
     // Most recently active first.
     QStringList updated;
     for (const QJsonValue row : list.value(QStringLiteral("sessions")).toArray()) {
@@ -3741,7 +3745,8 @@ void TestAiChatSessionHost::sessionList_namesTurnsCopiesTheRunningChatAndItsQues
 }
 
 // Once a page asked for the list it is kept fresh: a new chat and a rename from the page post it
-// again; before any page asked, nothing is listed.
+// again; before any page asked, nothing is listed. Of the chats nobody wrote in only the open one
+// is listed, called what the page's title calls it.
 void TestAiChatSessionHost::sessionList_isPostedAgainWhenTheOpenChatChangesOrIsRenamed() {
     m_host = std::make_unique<AiChatSessionHost>(deps());
     QVERIFY(readyView() != nullptr);
@@ -3751,13 +3756,16 @@ void TestAiChatSessionHost::sessionList_isPostedAgainWhenTheOpenChatChangesOrIsR
 
     m_view_log.bridge->receive(QStringLiteral(R"({"type":"listSessions"})"));
     QCOMPARE(typesOf(to_page).count(QStringLiteral("sessionList")), qsizetype{1});
-    QCOMPARE(listedRows(to_page).size(), qsizetype{2});
+    QCOMPARE(listedRows(to_page).keys(), QStringList{m_host->openChatId()});
 
     m_host->startNewChat();
     QCOMPARE(typesOf(to_page).count(QStringLiteral("sessionList")), qsizetype{2});
-    QCOMPARE(listedRows(to_page).size(), qsizetype{3});
-
     const QString open = m_host->openChatId();
+    QCOMPARE(listedRows(to_page).keys(), QStringList{open});
+    QCOMPARE(listedRows(to_page).value(open).value(QStringLiteral("title")).toString(),
+             QStringLiteral("Untitled"));
+    QCOMPARE(listedRows(to_page).value(open).value(QStringLiteral("isNamed")).toBool(), false);
+
     m_view_log.bridge->receive(
         QStringLiteral(R"({"type":"renameSession","name":"Printer spooler"})"));
     QCOMPARE(typesOf(to_page).count(QStringLiteral("sessionList")), qsizetype{3});

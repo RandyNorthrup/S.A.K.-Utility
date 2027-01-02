@@ -8,6 +8,7 @@
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
+#include "sak/section_separator.h"
 #include "sak/style_constants.h"
 #include "sak/user_profile_backup_worker.h"
 #include "sak/widget_helpers.h"
@@ -152,7 +153,11 @@ QTreeWidgetItem* entryItem(const ProfileFolderEntry& entry, Qt::CheckState state
         item->setText(FolderColFiles, "-");
         break;
     case Kind::More:
-        item->setText(FolderColName, QString("... (%1 more items)").arg(entry.more_count));
+        item->setText(FolderColName,
+                      QString("... (%1)")
+                          .arg(countOf(entry.more_count,
+                                       QObject::tr("more item"),
+                                       QObject::tr("more items"))));
         item->setFlags(Qt::ItemIsEnabled);
         // It follows its folder's choice, and says so: a row with no check state among the
         // children made Qt's tri-state folder show no check box at all, so a Downloads with more
@@ -238,6 +243,7 @@ void PerUserCustomizationDialog::setupUi_foldersSection(QVBoxLayout* main_layout
     // Standard folders section
     auto* folders_group = new QGroupBox("Standard Folders");
     auto* folders_layout = new QVBoxLayout(folders_group);
+    useGroupBoxPadding(folders_layout);
     folders_layout->setSpacing(sak::ui::kSpacingTight);
 
     // Selection buttons
@@ -332,10 +338,7 @@ void PerUserCustomizationDialog::setupUi_appDataSection(QVBoxLayout* main_layout
 
 void PerUserCustomizationDialog::setupUi_dialogButtons(QVBoxLayout* main_layout) {
     // Separator
-    auto* separator2 = new QFrame();
-    separator2->setFrameShape(QFrame::HLine);
-    separator2->setFrameShadow(QFrame::Sunken);
-    main_layout->addWidget(separator2);
+    sak::ui::addSeparatorLine(main_layout);
 
     // Dialog buttons
     auto* button_layout = new QHBoxLayout();
@@ -1028,7 +1031,8 @@ void PerUserCustomizationDialog::updateSummary() {
                                        m_profile.folder_selections.end(),
                                        [](const auto& sel) { return sel.selected; }));
 
-    QString summary = QString("<b>Backup Summary:</b> %1 folders selected").arg(selected_count);
+    QString summary = QString("<b>Backup Summary:</b> %1 selected")
+                          .arg(countOf(selected_count, tr("folder"), tr("folders")));
 
     if (total_size > 0) {
         summary += QString(" | Estimated size: <b>%1</b>")

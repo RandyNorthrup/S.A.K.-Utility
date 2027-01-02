@@ -7,6 +7,7 @@
 ///        rendering when the caps are passed (W-D11).
 
 #include "sak/html_scanner.h"
+#include "sak/theme_palette_spec.h"
 #include "sak/web_host_policy.h"
 #include "sak/web_host_style_constants.h"
 
@@ -238,11 +239,26 @@ QStringList referencedContentIds(const QString& html) {
     return ids;
 }
 
+namespace {
+
+/// The scroll bars of S.A.K.'s own pages, in the light colors an email is shown in.
+QByteArray lightScrollBarStyle() {
+    const ui::ThemePaletteSpec& light = ui::kLightPaletteSpec;
+    return QString::fromLatin1(kContentScrollBarStyle)
+        .arg(QLatin1String(light.disabled),
+             QLatin1String(light.border),
+             QLatin1String(light.highlight),
+             QLatin1String(kPageScrollBarRules))
+        .toUtf8();
+}
+
+}  // namespace
+
 QByteArray contentDocumentHead() {
     // The CSP meta element FIRST: a later meta CSP the content might carry can only add
     // restrictions, never lift these (and the sanitizer drops every meta anyway).
     return QByteArray(kDocumentOpen) + cspMetaElement(untrustedCsp()) +
-           QByteArray(kLightColorScheme) + QByteArray(kDocumentBody);
+           QByteArray(kLightColorScheme) + lightScrollBarStyle() + QByteArray(kDocumentBody);
 }
 
 QString contentAsText(const QString& html) {

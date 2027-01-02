@@ -161,6 +161,7 @@ class PanelChromeTests : public QObject {
 
 private Q_SLOTS:
     void budgetDropsTheLegendThenTheSecondariesThenElidesThePrimary();
+    void aLegendAloneStartsWhereThePrimaryWould();
     void stripToolTipsKeepEverythingTheBudgetDropped();
     void deepestVisibleChromeWins();
     void switchingSubTabsSwapsTheFooterActionsAndTheActiveChrome();
@@ -205,6 +206,41 @@ void PanelChromeTests::budgetDropsTheLegendThenTheSecondariesThenElidesThePrimar
     const Shown narrowest = shownAt(strip, strip.minimumSizeHint().width(), primary);
     QVERIFY(!narrowest.legend && !narrowest.secondaries && !narrowest.whole_primary);
     QVERIFY2(!strip.displayedPrimary().isEmpty(), "the primary keeps a few characters");
+}
+
+// A legend with no primary before it kept the primary's gap, so it stood in from where every other
+// panel's status starts (screen check, 2027-01-01).
+void PanelChromeTests::aLegendAloneStartsWhereThePrimaryWould() {
+    constexpr int kDotEdge = 3;  // the dot's outline and its blended edge
+    QWidget owner;
+    sak::PanelChrome* chrome = sak::PanelChrome::of(&owner);
+    chrome->setLegend({{.colour = Qt::red, .label = QStringLiteral("Used"), .tool_tip = {}}});
+    QWidget bar;
+    bar.resize(kPageWidth, kPageHeight);
+    auto& strip = *new sak::PanelStatusStrip(&bar);
+    strip.showChrome(chrome);
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    const auto dot_start = [&strip]() {
+        strip.resize(strip.sizeHint());
+        const QImage image = strip.grab().toImage();
+        for (int x = 0; x < image.width(); ++x) {
+            if (drawsIn(image.copy(x, 0, 1, image.height()), Qt::red)) {
+                return x;
+            }
+        }
+        return -1;
+    };
+    const int alone = dot_start();
+    QVERIFY(strip.legendShown());
+    const int text_start = strip.contentsRect().left();
+    QVERIFY2(
+        alone >= text_start && alone <= text_start + kDotEdge,
+        qPrintable(
+            QStringLiteral("the dot starts at %1, a primary at %2").arg(alone).arg(text_start)));
+    chrome->setPrimary(QStringLiteral("4 disks"));
+    QVERIFY2(dot_start() > strip.fontMetrics().horizontalAdvance(QStringLiteral("4 disks")),
+             "after a primary it keeps its gap");
 }
 
 // Whatever the bar dropped is still in the strip's tooltip, and the primary's own is its text.

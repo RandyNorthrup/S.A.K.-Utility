@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Writes certification/PARTITION_MANAGER_CERTIFICATION_MATRIX.json. That file is never edited by hand.
 
 Each row says what a person's Apply does (the operations, in order, through the real controller and

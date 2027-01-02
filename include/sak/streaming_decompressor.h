@@ -21,6 +21,9 @@ namespace sak {
  *   - outputRemaining() / inputEmpty()
  *   - decompressStep()
  *
+ * Every subclass calls close() in its own destructor. This class's destructor runs after the
+ * subclass is gone, so it cannot reach cleanupStream(): it closes the file and logs the leak.
+ *
  * Supported Formats (via subclasses):
  * - Gzip (.gz) - via zlib
  * - Bzip2 (.bz2) - via libbz2

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Fail on non-constant numeric literals in production C++ code.
 
 The scanner intentionally ignores comments, string/character/raw-string

@@ -62,6 +62,7 @@
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHash>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHoverEvent>
 #include <QIcon>
@@ -76,6 +77,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
@@ -2224,6 +2226,8 @@ class FileManagementExplorerPanelTests : public QObject {
 private Q_SLOTS:
     // Item 7: closing Properties never waits for its size or hash calculation.
     void propertiesCloseDoesNotWaitForItsCalculation();
+    void aLargeFileIsHashedWhole();
+    void theSidebarsSettingsButtonHasItsOwnGlyph();
 
     void initTestCase() {
         QCoreApplication::setOrganizationName(QStringLiteral("SAKUtilityTests"));
@@ -2644,11 +2648,11 @@ private Q_SLOTS:
         verifyNamedIconDescriptors();
         verifyAllDescriptorIconsRenderVisiblePixels();
         // The bundled icon registry is a fixed compile-time set: 8 file-action + 5 view-layout +
-        // 5 view-layout-28 + 8 panel/status + 21 fluent glyphs = 47 descriptors. The old
+        // 5 view-layout-28 + 8 panel/status + 22 fluent glyphs = 48 descriptors. The old
         // `>= mappedCommands.size()` compared it to the unrelated 16-entry command map, so dropping
-        // a whole descriptor group (e.g. the 21 fluent glyphs, leaving 26) stayed green. Pin the
+        // a whole descriptor group (e.g. the 22 fluent glyphs, leaving 26) stayed green. Pin the
         // exact count so any added/removed descriptor group is caught.
-        QCOMPARE(sak::FileExplorerIconRegistry::descriptors().size(), static_cast<qsizetype>(47));
+        QCOMPARE(sak::FileExplorerIconRegistry::descriptors().size(), static_cast<qsizetype>(48));
     }
 
     void explorerIconsAndShellFollowTheApplicationPalette() {
@@ -2810,7 +2814,7 @@ private Q_SLOTS:
         QTRY_COMPARE(chromeSecondary(panel, QStringLiteral("items")), QStringLiteral("2 items"));
         QTRY_VERIFY2(chromePrimary(panel).startsWith(QStringLiteral("Test local target | ")),
                      qPrintable(chromePrimary(panel)));
-        QVERIFY2(chromePrimary(panel).contains(QStringLiteral("local file API")),
+        QVERIFY2(chromePrimary(panel).endsWith(QStringLiteral("read and write")),
                  qPrintable(chromePrimary(panel)));
 
         auto* pathEdit = child<QLineEdit>(&panel, "fileExplorerPathEdit");
@@ -3677,7 +3681,7 @@ private Q_SLOTS:
             "Path: D:\\SAK-Samples\\Keys\\BitLocker_Keys_20261106_181849_539_0\\"
             "BitLocker_Recovery_Keys_For_Every_Volume_On_This_Machine.txt");
         const QString text = QStringLiteral("Target: DATA (D:)\nFile system: NTFS\n") + path +
-                             QStringLiteral("\nCapability: NTFS - local file API - read/write");
+                             QStringLiteral("\nAccess: read and write");
         sak::FileExplorerDetailsText* section = pane.propertiesText();
         QVERIFY(section != nullptr);
         section->setDetailsText(text);
@@ -4436,12 +4440,14 @@ private Q_SLOTS:
         // filter header and the flatten opt-in, then accept.
         // Not a zero timer: the press queues what it does, and a zero timer would run first.
         bool dialog_seen = false;
-        QTimer::singleShot(1, [&dialog_seen]() {
+        QString dialog_title;
+        QTimer::singleShot(1, [&dialog_seen, &dialog_title]() {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             if (!dialog || dialog->objectName() != QStringLiteral("fileExplorerSettingsDialog")) {
                 return;
             }
             dialog_seen = true;
+            dialog_title = dialog->windowTitle();
             dialog->findChild<QCheckBox*>(QStringLiteral("fileExplorerSettingsCheckboxes"))
                 ->setChecked(false);
             dialog->findChild<QCheckBox*>(QStringLiteral("fileExplorerSettingsFilterHeader"))
@@ -4453,6 +4459,7 @@ private Q_SLOTS:
         gear->click();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
         QVERIFY(dialog_seen);
+        QCOMPARE(dialog_title, QStringLiteral("File Explorer Settings"));
 
         // Applied live and persisted under the Files setting names.
         QTRY_VERIFY(!pane->itemModel()->checkboxesVisible());
@@ -4541,7 +4548,7 @@ private Q_SLOTS:
         const auto* chrome = sak::PanelChrome::find(&panel);
         QVERIFY(chrome != nullptr);
         QCOMPARE(chrome->primary(), QStringLiteral("12 matches, 3 files"));
-        // No label repeats the count ("No matches found." is the empty state, not a count).
+        // No label repeats the count ("No matches found" is the empty state, not a count).
         static const QRegularExpression count_text(QStringLiteral("\\d+ match"));
         for (const auto* label : panel.findChildren<QLabel*>()) {
             QVERIFY2(!label->text().contains(count_text), qPrintable(label->text()));
@@ -5261,6 +5268,35 @@ private Q_SLOTS:
         QCOMPARE(drawn.pixel(drawn.width() - 1, 0), border);
     }
 
+    // Between a tool bar's groups the line is upright, as tall as its row and never the reason the
+    // row grows.
+    void uprightSeparatorLineIsAsTallAsItsRow() {
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+        QWidget host;
+        auto* column = new QVBoxLayout(&host);
+        column->setContentsMargins(0, 0, 0, 0);
+        auto* bar = new QWidget(&host);
+        auto* row = new QHBoxLayout(bar);
+        row->setContentsMargins(0, 0, 0, 0);
+        auto* button = new QPushButton(QStringLiteral("Scan"), bar);
+        row->addWidget(button);
+        QWidget* line = sak::ui::makeSeparatorLine(bar, Qt::Vertical);
+        row->addWidget(line);
+        column->addWidget(bar);
+        column->addWidget(new QWidget(&host));
+        host.resize(240, 200);
+        host.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&host));
+        QCOMPARE(line->width(), sak::ui::kUiSeparatorWidth);
+        QCOMPARE(line->height(), bar->height());
+        QVERIFY2(!(row->expandingDirections() & Qt::Vertical),
+                 "the line makes the bar ask for the page's spare height");
+        const QImage drawn = line->grab().toImage();
+        const QRgb border = sak::ui::themedColor(sak::ui::kColorBorderDefault).rgb();
+        QCOMPARE(drawn.pixel(0, 0), border);
+        QCOMPARE(drawn.pixel(0, drawn.height() - 1), border);
+    }
+
     void sidebarTargetRowsAreSingleLineWithTheDetailInTheTooltip() {
         // M11 density lane, measured against Files SidebarStyles.xaml: the sidebar
         // item template is ONE line (TextWrapping="NoWrap", CharacterEllipsis). A
@@ -5362,26 +5398,27 @@ private Q_SLOTS:
             }
         }
         QVERIFY2(properties.contains(QStringLiteral("Root: ")), qPrintable(properties));
-        // buildDetailsSafety emits six fixed lines in a fixed order. The current probe checks
-        // one LABEL and ignores its value and every sibling line, so an empty capability word
-        // or a lost Read/Browse line passes. The host-dependent label, file system and root
-        // path are deliberately left unpinned; the capability words are a closed vocabulary.
+        // buildDetailsSafety emits four fixed lines in a fixed order; the target's name and file
+        // system are the Properties section's, and are not said twice. The host-dependent root
+        // path is deliberately left unpinned; the capability words are a closed vocabulary.
+        QVERIFY2(properties.contains(QStringLiteral("Target: ")) &&
+                     properties.contains(QStringLiteral("File system: ")) &&
+                     properties.contains(QStringLiteral("Access: read and write")),
+                 qPrintable(properties));
         const QStringList safety_lines = safety->detailsText().split(QLatin1Char('\n'));
-        QVERIFY2(safety_lines.size() >= 6, qPrintable(safety->detailsText()));
-        const QStringList prefixes{QStringLiteral("Target: "),
-                                   QStringLiteral("File system: "),
-                                   QStringLiteral("Identity: ")};
-        for (int i = 0; i < prefixes.size(); ++i) {
-            QVERIFY2(safety_lines.at(i).startsWith(prefixes.at(i)), qPrintable(safety_lines.at(i)));
-        }
+        QVERIFY2(safety_lines.size() >= 4, qPrintable(safety->detailsText()));
+        QVERIFY2(safety_lines.at(0).startsWith(QStringLiteral("Identity: ")),
+                 qPrintable(safety_lines.at(0)));
+        QVERIFY2(!safety->detailsText().contains(QStringLiteral("File system: ")),
+                 qPrintable(safety->detailsText()));
         // The Safety pane names the same root as Properties: "Identity: C:/Users/Username" (T2's
         // accessibility audit printed it) was S21 again.
-        QVERIFY2(!safety_lines.at(2).contains(QLatin1Char('/')), qPrintable(safety_lines.at(2)));
+        QVERIFY2(!safety_lines.at(0).contains(QLatin1Char('/')), qPrintable(safety_lines.at(0)));
         const QStringList capabilities{QStringLiteral("Write state: "),
                                        QStringLiteral("Read state: "),
                                        QStringLiteral("Browse state: ")};
         for (int i = 0; i < capabilities.size(); ++i) {
-            const QString line = safety_lines.at(3 + i);
+            const QString line = safety_lines.at(1 + i);
             QVERIFY2(line == capabilities.at(i) + QStringLiteral("enabled") ||
                          line == capabilities.at(i) + QStringLiteral("blocked"),
                      qPrintable(line));
@@ -5525,6 +5562,11 @@ private Q_SLOTS:
             QVERIFY2(addManualTargetAndSelect(panel, targetList, item.image, item.file_system) >= 0,
                      qPrintable(label));
             verifySafetyPaneCase(safety, item);
+            const QString properties =
+                child<sak::FileExplorerDetailsText>(&panel, "fileExplorerPropertiesText")
+                    ->detailsText();
+            QVERIFY2(properties.contains(QStringLiteral("File system: %1").arg(item.file_system)),
+                     qPrintable(properties));
         }
     }
 
@@ -5545,8 +5587,6 @@ private Q_SLOTS:
         const auto verdict = [](bool enabled) {
             return enabled ? QStringLiteral("enabled") : QStringLiteral("blocked");
         };
-        QVERIFY2(lines.contains(QStringLiteral("File system: %1").arg(file_system)),
-                 qPrintable(text));
         // Whole-line compares: "Write state: blocked" must not be satisfied by a
         // substring of some other line, and the capability vocabulary is closed.
         QVERIFY2(lines.contains(QStringLiteral("Write state: %1").arg(verdict(write_enabled))),
@@ -6411,7 +6451,7 @@ private Q_SLOTS:
         QCOMPARE(card->header(), QStringLiteral("Compressed 1 item to \"alpha.txt.zip\""));
     }
 
-    // Drives the sidebar context menu's "Reorder sidebar items..." into the
+    // Drives the sidebar context menu's "Reorder Sidebar Items..." into the
     // Files ReorderSidebarItemsDialog: swap the two pins and Save. Takes
     // parameters so QtTest does not run it as a test slot.
     void driveReorderFavoritesDialog(QListWidget* list, bool* dialog_driven) {
@@ -6679,7 +6719,7 @@ private Q_SLOTS:
         QString input_label;
         armAutoAcceptInputDialog(&input_label);
         QVERIFY(triggerContextMenuActionStartingWith(
-            table->viewport(), QStringLiteral("Create folder with selection")));
+            table->viewport(), QStringLiteral("Create Folder with Selection")));
         const QString moved = root.filePath(QStringLiteral("New folder/move_me.txt"));
         QTRY_VERIFY2(QFile::exists(moved), "selection was not moved into the new folder");
         QVERIFY(!QFile::exists(root.filePath(QStringLiteral("move_me.txt"))));
@@ -6793,7 +6833,7 @@ private Q_SLOTS:
             return;
         }
 
-        // Files New > File (CreateFileAction): name prompt (auto-accepted
+        // New > New File (Files' CreateFileAction): name prompt (auto-accepted
         // default "New File"), then an empty file lands through the bridge.
         table->clearSelection();
         QString input_label;
@@ -6802,7 +6842,7 @@ private Q_SLOTS:
                                 table->viewport()->rect().bottom() - 4);
         QVERIFY(triggerContextSubmenuAction(table->viewport(),
                                             QStringLiteral("fileExplorerContextNewMenu"),
-                                            QStringLiteral("File"),
+                                            QStringLiteral("New File"),
                                             empty_spot));
         const QString created = root.filePath(QStringLiteral("New File"));
         QTRY_VERIFY(QFileInfo::exists(created));
@@ -7037,6 +7077,42 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
         QVERIFY(!restored.isColumnHidden(Model::TagsColumn));
         QVERIFY(!restored.isColumnHidden(Model::ModifiedColumn));
+    }
+
+    // The last column, which the header stretches, was counted at its stretched width: in a wide
+    // window Tags kept the spare room, empty, and Name stayed at its least and cut its names
+    // (screen check, 2027-01-01). What the other columns do not need is Name's, the owner's column
+    // rule.
+    void aWiderWindowGivesItsRoomToTheName() {
+        QCoreApplication::setOrganizationName(QStringLiteral("SAKUtilityTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("FileExplorerPanelTests"));
+        clearDetailsViewSettings();
+        const auto cleanup = qScopeGuard(&clearDetailsViewSettings);
+        using Model = sak::FileExplorerItemModel;
+        Model source;
+        source.setEntries({testEntry(QStringLiteral("Docs"), true),
+                           testEntry(QStringLiteral("note.txt"), false)});
+        sak::FileExplorerSortFilterModel proxy;
+        proxy.setSourceModel(&source);
+        sak::FileExplorerDetailsView view;
+        view.setModel(&proxy);
+        view.resize(1000, 400);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QCoreApplication::processEvents();
+        QVERIFY(view.columnsDroppedForRoom().isEmpty());
+        const int name = view.columnWidth(Model::NameColumn);
+        const int tags = view.columnWidth(Model::TagsColumn);
+        view.resize(1600, 400);
+        QCoreApplication::processEvents();
+        QVERIFY2(view.columnWidth(Model::NameColumn) >= name + 590 &&
+                     view.columnWidth(Model::TagsColumn) <= tags + 10,
+                 qPrintable(QStringLiteral("600 px wider: Name %1 to %2, Tags %3 to %4")
+                                .arg(name)
+                                .arg(view.columnWidth(Model::NameColumn))
+                                .arg(tags)
+                                .arg(view.columnWidth(Model::TagsColumn))));
+        QCOMPARE(view.horizontalHeader()->length(), view.viewport()->width());
     }
 
     // The first nightly's ASan job: opening pane B asserted in QHeaderViewPrivate::resizeSections,
@@ -7964,7 +8040,7 @@ private Q_SLOTS:
                               QStringLiteral("Attributes"),
                               QStringLiteral("Tags"),
                               QStringLiteral("Path"),
-                              QStringLiteral("Size all columns to fit")}));
+                              QStringLiteral("Size All Columns to Fit")}));
 
         auto* details = qobject_cast<sak::FileExplorerDetailsView*>(table);
         QVERIFY(details);
@@ -9669,6 +9745,43 @@ private Q_SLOTS:
         QCOMPARE(card->header(), QStringLiteral("Copied 1 item to \"pocket\""));
     }
 
+    // The flyout was a plain child of the window: the page showed through it, it stayed over every
+    // other page, and it took the clicks meant for the Search button under it (screen check,
+    // 2027-01-01). It is a popup with a surface of its own; a press outside closes it, and that
+    // press goes no further, so its own button does not open it again.
+    void statusCenterFlyoutIsAPopupWithItsOwnSurface() {
+        constexpr int kInside = 4;
+        constexpr int kOutside = -40;
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Dark);
+        sak::FileManagementExplorerPanel panel;
+        panel.resize(1100, 700);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto* button = child<QPushButton>(&panel, "fileExplorerStatusCenterButton");
+        QVERIFY(button);
+        QTest::mouseClick(button, Qt::LeftButton);
+        auto* flyout =
+            panel.window()->findChild<QFrame*>(QStringLiteral("fileExplorerStatusCenterFlyout"));
+        QVERIFY(flyout);
+        QTRY_VERIFY(flyout->isVisible());
+        QVERIFY(flyout->windowType() == Qt::Popup);
+        QVERIFY(flyout->testAttribute(Qt::WA_NoMouseReplay));
+        const QColor surface = flyout->palette().color(QPalette::Base);
+        QCOMPARE(flyout->grab().toImage().pixelColor(kInside, kInside).name(), surface.name());
+
+        const QPointF outside(kOutside, kOutside);
+        QMouseEvent press(QEvent::MouseButtonPress,
+                          outside,
+                          flyout->mapToGlobal(outside),
+                          Qt::LeftButton,
+                          Qt::LeftButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(flyout, &press);
+        QTRY_VERIFY(!flyout->isVisible());
+    }
+
     void statusCenterFlyoutOpensWithEmptyState() {
         sak::FileManagementExplorerPanel panel;
         panel.resize(1100, 700);
@@ -10052,6 +10165,59 @@ private Q_SLOTS:
         QVERIFY(!cancelled.complete);
     }
 };
+
+// A file over 512 MB read "(read failed)" beside every digest: the reader it used for a file on
+// this PC refuses more than it may hand over at once. Such a file is read in pieces, to its end.
+void FileManagementExplorerPanelTests::aLargeFileIsHashedWhole() {
+    constexpr qint64 kOverTheOldLimit = (512LL * 1024 * 1024) + 1;
+    constexpr int kHashTimeoutMs = 120'000;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = QDir(dir.path()).filePath(QStringLiteral("large.bin"));
+    QFile large(path);
+    QVERIFY(large.open(QIODevice::ReadWrite));
+    QVERIFY(large.resize(kOverTheOldLimit));
+    QVERIFY(large.seek(kOverTheOldLimit - 1));
+    QCOMPARE(large.write("x", 1), 1);
+    large.close();
+    QCryptographicHash expected(QCryptographicHash::Sha256);
+    QVERIFY(large.open(QIODevice::ReadOnly));
+    QVERIFY(expected.addData(&large));
+    large.close();
+
+    sak::FileManagementEntry entry;
+    entry.name = QStringLiteral("large.bin");
+    entry.path = path;
+    entry.regular_file = true;
+    entry.size_bytes = kOverTheOldLimit;
+    sak::FileExplorerPropertiesDialog dialog(localTarget(dir.path(),
+                                                         QStringLiteral("Properties target")),
+                                             QVector<sak::FileManagementEntry>{entry});
+    auto* tabs = dialog.findChild<QTabWidget*>(QStringLiteral("fileExplorerPropertiesTabs"));
+    QVERIFY(tabs != nullptr);
+    tabs->setCurrentIndex(1);
+    auto* digest = dialog.findChild<QLabel*>(QStringLiteral("fileExplorerPropertiesHash-SHA-256"));
+    QVERIFY(digest != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(digest->text(),
+                              QString::fromLatin1(expected.result().toHex()),
+                              kHashTimeoutMs);
+}
+
+// The sidebar's settings button had the three dots of a "more" menu. It has a glyph of its own.
+void FileManagementExplorerPanelTests::theSidebarsSettingsButtonHasItsOwnGlyph() {
+    sak::FileManagementExplorerPanel panel;
+    const auto* button =
+        panel.findChild<QPushButton*>(QStringLiteral("fileExplorerSettingsButton"));
+    QVERIFY(button != nullptr);
+    constexpr int kSide = 20;
+    const auto drawn = [](const QIcon& icon) {
+        return icon.pixmap(kSide, kSide).toImage().convertToFormat(QImage::Format_ARGB32);
+    };
+    const QImage shown = drawn(button->icon());
+    QVERIFY(!shown.isNull());
+    QCOMPARE(shown, drawn(sak::FileExplorerIconRegistry::iconForKey(QStringLiteral("settings"))));
+    QVERIFY(shown != drawn(sak::FileExplorerIconRegistry::iconForKey(QStringLiteral("more"))));
+}
 
 // The Properties dialog's destructor joined its size and hash calculations on the GUI thread
 // without bound. Their tasks hold only copies and a shared cancel flag, so closing no longer waits.

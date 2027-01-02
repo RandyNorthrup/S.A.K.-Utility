@@ -14,6 +14,7 @@
 #include "sak/dns_diagnostic_tool.h"
 #include "sak/elevation_manager.h"
 #include "sak/ethernet_config_manager.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
@@ -22,6 +23,7 @@
 #include "sak/network_constants.h"
 #include "sak/network_diagnostic_controller.h"
 #include "sak/network_reset_safeguard.h"
+#include "sak/panel_chrome.h"
 #include "sak/port_scanner.h"
 #include "sak/portable_settings.h"
 #include "sak/process_runner.h"
@@ -43,6 +45,7 @@
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGroupBox>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHostAddress>
@@ -65,6 +68,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 
 namespace sak {
 
@@ -290,6 +294,7 @@ NetworkDiagnosticPanel::NetworkDiagnosticPanel(QuickActionController& quick_acti
     // accessibility audit exist to exercise this start-up work, so they no longer skip it. It
     // runs on the controller's worker thread; tearing the panel down right after (as the gates
     // do) joins that worker in the controller's destructor, so the scan cannot outlive it.
+    m_adapterEmptyState->setLoading(tr("Enumerating network adapters..."));
     QMetaObject::invokeMethod(m_controller.get(),
                               &NetworkDiagnosticController::scanAdapters,
                               Qt::QueuedConnection);
@@ -477,7 +482,7 @@ void NetworkDiagnosticPanel::setupAdapterTable(QWidget* parent, QVBoxLayout* lay
     // Designed empty/loading state (R5-G20-7). QTableWidget's model exists now, so
     // the overlay binds immediately; parented to the table so it self-manages.
     m_adapterEmptyState = new sak::ui::ViewEmptyState(
-        m_adapterTable, tr("No adapters found - click Refresh Adapters"));
+        m_adapterTable, tr("Click Refresh Adapters to list this PC's network adapters"));
 }
 
 void NetworkDiagnosticPanel::setupAdapterDetailLabel(QWidget* parent, QVBoxLayout* layout) {
@@ -1062,8 +1067,8 @@ void NetworkDiagnosticPanel::setupPortScanResults(QWidget* widget, QVBoxLayout* 
     m_portTable->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(m_portTable, 1);
 
-    m_portEmptyState = new sak::ui::ViewEmptyState(
-        m_portTable, tr("No open ports found - enter a target and Scan Ports"));
+    m_portEmptyState = new sak::ui::ViewEmptyState(m_portTable,
+                                                   tr("Enter a target and click Scan Ports"));
 }
 
 // -- Bandwidth Tab -------------------------------------------------------
@@ -1200,10 +1205,6 @@ void NetworkDiagnosticPanel::setupBandwidthIperfControls(QWidget* widget,
     updateIperfServerAdminNote();
 }
 
-// A server other PCs can reach needs its firewall rule, and the rule needs S.A.K. running as
-// administrator; one this PC alone can reach needs neither. Said before Start Server is pressed,
-// as the app's other administrator-only controls say it ("(requires admin)" on Reset Network),
-// and on the server's status while it is stopped.
 void NetworkDiagnosticPanel::onIperfServerTestServed(const IperfServedTest& test) {
     Q_ASSERT(m_bw_served_result);
     m_bw_served_result->setText(
@@ -1211,15 +1212,25 @@ void NetworkDiagnosticPanel::onIperfServerTestServed(const IperfServedTest& test
     m_bw_served_result->setVisible(true);
 }
 
+// A server other PCs can reach needs its firewall rule, and the rule needs S.A.K. running as
+// administrator; one this PC alone can reach needs neither. Said before Start Server is pressed,
+// as the app's other administrator-only controls say it ("(requires admin)" on Reset Network),
+// and on the server's status while it is stopped.
 void NetworkDiagnosticPanel::updateIperfServerAdminNote() {
     const QString address = m_bwListenAddress->currentData().toString();
     const bool needs_admin = !address.isEmpty() &&
                              BandwidthTester::serverNeedsElevation(QHostAddress(address),
                                                                    ElevationManager::isElevated());
-    m_bwServerStartBtn->setToolTip(
+    const QString start =
         needs_admin ? tr("Start local iPerf3 server for other devices to test against (requires "
                          "admin on this address, for its firewall rule: Run as Admin)")
-                    : tr("Start local iPerf3 server for other devices to test against"));
+                    : tr("Start local iPerf3 server for other devices to test against");
+    // iPerf3's own fault on Windows, in 3.22 and 3.22.2 alike (esnet/iperf #1992, #2026): with two
+    // UDP streams, or UDP both ways, its server stops with "unable to read from stream socket".
+    m_bwServerStartBtn->setToolTip(
+        tr("%1\nUDP tests from another PC can use one stream in one direction only. iPerf3's "
+           "server on Windows does not accept more.")
+            .arg(start));
     if (m_bwServerStartBtn->isEnabled()) {
         m_bwServerStatus->setText(needs_admin ? tr("Server: Stopped (needs Run as Admin)")
                                               : tr("Server: Stopped"));
@@ -1320,8 +1331,8 @@ void NetworkDiagnosticPanel::setupWifiTable(QWidget* widget, QVBoxLayout* layout
     m_wifiTable->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(m_wifiTable, 1);
 
-    m_wifiEmptyState =
-        new sak::ui::ViewEmptyState(m_wifiTable, tr("No Wi-Fi networks found - click Scan Wi-Fi"));
+    m_wifiEmptyState = new sak::ui::ViewEmptyState(
+        m_wifiTable, tr("Click Scan Wi-Fi to list the networks in range"));
 }
 
 void NetworkDiagnosticPanel::setupWifiStatusLabel(QWidget* widget, QVBoxLayout* layout) {
@@ -1443,8 +1454,8 @@ void NetworkDiagnosticPanel::setupConnectionsTable(QWidget* widget, QVBoxLayout*
     m_connTable->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(m_connTable, 1);
 
-    m_connEmptyState =
-        new sak::ui::ViewEmptyState(m_connTable, tr("No active connections - click Start Monitor"));
+    m_connEmptyState = new sak::ui::ViewEmptyState(
+        m_connTable, tr("Click Start Monitor to list this PC's network connections"));
 }
 
 // -- Firewall Tab --------------------------------------------------------
@@ -1533,7 +1544,7 @@ void NetworkDiagnosticPanel::setupFirewallRuleTable(QWidget* widget, QVBoxLayout
     layout->addWidget(m_fwRuleTable, kFirewallTableStretch);
 
     m_fwRuleEmptyState = new sak::ui::ViewEmptyState(
-        m_fwRuleTable, tr("No firewall rules to show - run Full Audit or clear filters"));
+        m_fwRuleTable, tr("Click Full Audit to list the firewall rules"));
 }
 
 void NetworkDiagnosticPanel::setupFirewallAnalysis(QWidget* widget, QVBoxLayout* layout) {
@@ -1613,7 +1624,7 @@ QWidget* NetworkDiagnosticPanel::createSharesTab() {
     layout->addWidget(m_shareTable, 1);
 
     m_shareEmptyState = new sak::ui::ViewEmptyState(
-        m_shareTable, tr("No shares discovered - click Discover Shares"));
+        m_shareTable, tr("Click Discover Shares to list the shared folders and printers"));
 
     return widget;
 }
@@ -1930,6 +1941,14 @@ void NetworkDiagnosticPanel::connectConnectionsContextSignals() {
 void NetworkDiagnosticPanel::connectControllerCoreSignals() {
     Q_ASSERT(m_controller);
     connect(m_controller.get(),
+            &NetworkDiagnosticController::operationStarted,
+            this,
+            &NetworkDiagnosticPanel::showRunningWork);
+    connect(m_controller.get(),
+            &NetworkDiagnosticController::operationFinished,
+            this,
+            &NetworkDiagnosticPanel::showRunningWork);
+    connect(m_controller.get(),
             &NetworkDiagnosticController::operationFinished,
             this,
             &NetworkDiagnosticPanel::onOperationFinished);
@@ -2072,9 +2091,9 @@ void NetworkDiagnosticPanel::connectControllerWifiConnectionsFirewallSharesSigna
                     if (!text.isEmpty()) {
                         text += QStringLiteral(" | ");
                     }
-                    text += QStringLiteral("Ch %1: %2 networks, avg %3 dBm")
+                    text += QStringLiteral("Ch %1: %2, avg %3 dBm")
                                 .arg(ch.channelNumber)
-                                .arg(ch.networkCount)
+                                .arg(countOf(ch.networkCount, tr("network"), tr("networks")))
                                 .arg(ch.averageSignalDbm);
                 }
                 m_wifiChannelLabel->setText(text);
@@ -2164,7 +2183,7 @@ void NetworkDiagnosticPanel::connectReportAndEthernetSignals() {
                                               "privileges may be required."));
                 }
                 // Refresh adapters to show updated config
-                m_controller->scanAdapters();
+                onRefreshAdapters();
             });
 }
 
@@ -2192,7 +2211,7 @@ void NetworkDiagnosticPanel::onRefreshAdapters() {
 
 void NetworkDiagnosticPanel::onAdaptersScanComplete(QVector<NetworkAdapterInfo> adapters) {
     Q_ASSERT(m_adapterTable);
-    m_adapterEmptyState->clearLoading();
+    m_adapterEmptyState->finishLoading(tr("No network adapters found"));
     m_adapters = adapters;
     m_adapterTable->setRowCount(0);
     m_adapterTable->setSortingEnabled(false);
@@ -2232,8 +2251,9 @@ void NetworkDiagnosticPanel::onAdaptersScanComplete(QVector<NetworkAdapterInfo> 
 
     m_adapterTable->setSortingEnabled(true);
     refreshListenAddressChoices();
-    Q_EMIT statusMessage(QStringLiteral("%1 adapters found").arg(adapters.size()),
-                         sak::kTimerStatusMessageMs);
+    Q_EMIT statusMessage(
+        tr("%1 found").arg(countOf(adapters.size(), tr("adapter"), tr("adapters"))),
+        sak::kTimerStatusMessageMs);
 }
 
 QString NetworkDiagnosticPanel::adapterStatusText(const NetworkAdapterInfo& adapter) const {
@@ -4098,7 +4118,12 @@ void NetworkDiagnosticPanel::onPortScanComplete(QVector<PortScanResult> results)
     m_portStartBtn->setEnabled(true);
     m_portStopBtn->setEnabled(false);
     m_portProgress->setVisible(false);
-    m_portEmptyState->clearLoading();
+    // A refused scan reports no ports at all, which is not "none of them is open".
+    if (results.isEmpty()) {
+        m_portEmptyState->clearLoading();
+    } else {
+        m_portEmptyState->finishLoading(tr("No open ports found"));
+    }
 
     int open_count = 0;
     int closed_count = 0;
@@ -4246,6 +4271,7 @@ void NetworkDiagnosticPanel::onScanWiFi() {
         return;
     }
     m_wifiScanBtn->setEnabled(false);
+    m_wifiScanFailed = false;
     m_wifiEmptyState->setLoading(tr("Scanning for Wi-Fi networks..."));
     m_controller->scanWiFi();
 }
@@ -4257,6 +4283,7 @@ void NetworkDiagnosticPanel::onStartContinuousWiFi() {
     }
     m_wifiContBtn->setEnabled(false);
     m_wifiStopBtn->setEnabled(true);
+    m_wifiScanFailed = false;
     m_wifiEmptyState->setLoading(tr("Scanning for Wi-Fi networks..."));
     m_controller->startContinuousWiFiScan(sak::kTimerRefreshMs);
 }
@@ -4272,7 +4299,11 @@ void NetworkDiagnosticPanel::onWiFiScanComplete(QVector<WiFiNetworkInfo> network
     Q_ASSERT(m_wifiScanBtn);
     Q_ASSERT(m_wifiTable);
     m_wifiScanBtn->setEnabled(true);
-    m_wifiEmptyState->clearLoading();
+    if (m_wifiScanFailed) {
+        m_wifiEmptyState->clearLoading();
+    } else {
+        m_wifiEmptyState->finishLoading(tr("No Wi-Fi networks in range"));
+    }
     m_wifiTable->setSortingEnabled(false);
     m_wifiTable->setRowCount(0);
 
@@ -4342,7 +4373,7 @@ void NetworkDiagnosticPanel::onConnectionsUpdated(QVector<ConnectionInfo> connec
     Q_ASSERT(m_connTable);
     Q_ASSERT(m_connSummaryLabel);
     // Lift the loading overlay on the first monitor update so data is visible.
-    m_connEmptyState->clearLoading();
+    m_connEmptyState->finishLoading(tr("No connections match"));
     m_connTable->setSortingEnabled(false);
     m_connTable->setRowCount(static_cast<int>(connections.size()));
 
@@ -4410,6 +4441,32 @@ void NetworkDiagnosticPanel::onAuditFirewall() {
     m_controller->auditFirewall();
 }
 
+QString NetworkDiagnosticPanel::firewallConflictsText(const QVector<FirewallConflict>& conflicts) {
+    // Windows keeps several rules under one name (one for each profile, protocol or program), so
+    // the same sentence came up many times over (screen check, 2027-01-01): each is said once,
+    // in the order found, with how many pairs of rules it stands for.
+    QStringList lines;
+    QHash<QString, int> pairs;
+    for (const auto& c : conflicts) {
+        const auto severity = (c.severity == FirewallConflict::Severity::Critical)
+                                  ? QStringLiteral("[CRITICAL]")
+                              : (c.severity == FirewallConflict::Severity::Warning)
+                                  ? QStringLiteral("[WARNING]")
+                                  : QStringLiteral("[INFO]");
+        const QString line = QStringLiteral("%1 %2").arg(severity, c.conflictDescription);
+        if (++pairs[line] == 1) {
+            lines << line;
+        }
+    }
+    QString text;
+    for (const QString& line : std::as_const(lines)) {
+        const int count = pairs.value(line);
+        text += count > 1 ? tr("%1 (%2 pairs of rules)\n\n").arg(line).arg(count)
+                          : line + QStringLiteral("\n\n");
+    }
+    return text;
+}
+
 void NetworkDiagnosticPanel::onFirewallAuditComplete(QVector<FirewallRule> rules,
                                                      QVector<FirewallConflict> conflicts,
                                                      QVector<FirewallGap> gaps) {
@@ -4417,22 +4474,13 @@ void NetworkDiagnosticPanel::onFirewallAuditComplete(QVector<FirewallRule> rules
     Q_EMIT statusMessage(tr("Firewall audit finished"), sak::kTimerStatusMessageMs);
     filterFirewallRules();
     m_fwAuditBtn->setEnabled(true);
-    m_fwRuleEmptyState->clearLoading();
+    m_fwRuleEmptyState->finishLoading(tr("No firewall rules match"));
 
     // Populate conflicts
     if (conflicts.isEmpty()) {
         m_fwConflictText->setPlainText(tr("No conflicts detected."));
     } else {
-        QString text;
-        for (const auto& c : conflicts) {
-            const auto severity = (c.severity == FirewallConflict::Severity::Critical)
-                                      ? QStringLiteral("[CRITICAL]")
-                                  : (c.severity == FirewallConflict::Severity::Warning)
-                                      ? QStringLiteral("[WARNING]")
-                                      : QStringLiteral("[INFO]");
-            text += QStringLiteral("%1 %2\n\n").arg(severity, c.conflictDescription);
-        }
-        m_fwConflictText->setPlainText(text);
+        m_fwConflictText->setPlainText(firewallConflictsText(conflicts));
     }
 
     // Populate gaps
@@ -4447,10 +4495,10 @@ void NetworkDiagnosticPanel::onFirewallAuditComplete(QVector<FirewallRule> rules
         m_fwGapText->setPlainText(text);
     }
 
-    m_fwSummaryLabel->setText(QStringLiteral("%1 rules | %2 conflicts | %3 gaps")
-                                  .arg(rules.size())
-                                  .arg(conflicts.size())
-                                  .arg(gaps.size()));
+    m_fwSummaryLabel->setText(QStringLiteral("%1 | %2 | %3")
+                                  .arg(countOf(rules.size(), tr("rule"), tr("rules")),
+                                       countOf(conflicts.size(), tr("conflict"), tr("conflicts")),
+                                       countOf(gaps.size(), tr("gap"), tr("gaps"))));
 }
 
 namespace {
@@ -4580,36 +4628,37 @@ void NetworkDiagnosticPanel::onDiscoverShares() {
     m_controller->discoverShares(hostname);
 }
 
+namespace {
+
+QString shareTypeText(NetworkShareInfo::ShareType type) {
+    switch (type) {
+    case NetworkShareInfo::ShareType::Printer:
+        return QStringLiteral("Printer");
+    case NetworkShareInfo::ShareType::Device:
+        return QStringLiteral("Device");
+    case NetworkShareInfo::ShareType::IPC:
+        return QStringLiteral("IPC");
+    case NetworkShareInfo::ShareType::Special:
+        return QStringLiteral("Special");
+    default:
+        return QStringLiteral("Disk");
+    }
+}
+
+}  // namespace
+
 void NetworkDiagnosticPanel::onSharesDiscovered(QVector<NetworkShareInfo> shares) {
     Q_ASSERT(m_shareDiscoverBtn);
     Q_ASSERT(m_shareTable);
     m_shareDiscoverBtn->setEnabled(true);
-    m_shareEmptyState->clearLoading();
+    m_shareEmptyState->finishLoading(tr("No shares found"));
 
     m_shareTable->setRowCount(static_cast<int>(shares.size()));
 
     for (int i = 0; i < shares.size(); ++i) {
         const auto& s = shares[i];
         m_shareTable->setItem(i, KShareColumnName, new QTableWidgetItem(s.shareName));
-
-        auto type_str = QStringLiteral("Disk");
-        switch (s.type) {
-        case NetworkShareInfo::ShareType::Printer:
-            type_str = QStringLiteral("Printer");
-            break;
-        case NetworkShareInfo::ShareType::Device:
-            type_str = QStringLiteral("Device");
-            break;
-        case NetworkShareInfo::ShareType::IPC:
-            type_str = QStringLiteral("IPC");
-            break;
-        case NetworkShareInfo::ShareType::Special:
-            type_str = QStringLiteral("Special");
-            break;
-        default:
-            break;
-        }
-        m_shareTable->setItem(i, KShareColumnType, new QTableWidgetItem(type_str));
+        m_shareTable->setItem(i, KShareColumnType, new QTableWidgetItem(shareTypeText(s.type)));
 
         auto* read_item = new QTableWidgetItem(s.canRead ? tr("Yes") : tr("No"));
         read_item->setForeground(s.canRead ? ui::themedColor(ui::kColorSuccess)
@@ -4622,6 +4671,12 @@ void NetworkDiagnosticPanel::onSharesDiscovered(QVector<NetworkShareInfo> shares
         m_shareTable->setItem(i, KShareColumnWrite, write_item);
 
         m_shareTable->setItem(i, KShareColumnRemark, new QTableWidgetItem(s.remark));
+    }
+    // "Discovering shares on ..." stayed beside the finished list. A failed look reports its error
+    // and then no shares, and that error stays.
+    if (!shares.isEmpty()) {
+        Q_EMIT statusMessage(tr("%1 found").arg(countOf(shares.size(), tr("share"), tr("shares"))),
+                             sak::kTimerStatusMessageMs);
     }
 }
 
@@ -4766,6 +4821,35 @@ void NetworkDiagnosticPanel::resetToolButtons(int finished_state) {
     }
 }
 
+void NetworkDiagnosticPanel::showRunningWork() {
+    using State = NetworkDiagnosticController::State;
+    struct Work {
+        State state;
+        const char* text;
+    };
+    // The first one running is named: what the technician started before what runs on its own.
+    static constexpr auto kWork = std::to_array<Work>({
+        {.state = State::RunningPing, .text = QT_TR_NOOP("Pinging...")},
+        {.state = State::RunningTraceroute, .text = QT_TR_NOOP("Tracing the route...")},
+        {.state = State::RunningMtr, .text = QT_TR_NOOP("Running MTR...")},
+        {.state = State::RunningDnsQuery, .text = QT_TR_NOOP("Querying DNS...")},
+        {.state = State::ScanningPorts, .text = QT_TR_NOOP("Scanning ports...")},
+        {.state = State::RunningBandwidthTest, .text = QT_TR_NOOP("Measuring bandwidth...")},
+        {.state = State::ScanningWiFi, .text = QT_TR_NOOP("Scanning Wi-Fi networks...")},
+        {.state = State::AuditingFirewall, .text = QT_TR_NOOP("Auditing firewall rules...")},
+        {.state = State::BrowsingShares, .text = QT_TR_NOOP("Looking for shares...")},
+        {.state = State::RunningLanTransfer, .text = QT_TR_NOOP("Testing LAN transfer speed...")},
+        {.state = State::GeneratingReport, .text = QT_TR_NOOP("Generating the report...")},
+        {.state = State::RestoringEthernet, .text = QT_TR_NOOP("Restoring adapter settings...")},
+        {.state = State::MonitoringConnections, .text = QT_TR_NOOP("Monitoring connections...")},
+        {.state = State::ScanningAdapters, .text = QT_TR_NOOP("Scanning network adapters...")},
+    });
+    const auto running = std::ranges::find_if(kWork, [this](const Work& work) {
+        return m_controller->isOperationActive(work.state);
+    });
+    PanelChrome::of(this)->setPrimary(running == kWork.end() ? QString() : tr(running->text));
+}
+
 void NetworkDiagnosticPanel::onOperationFinished(int finished_state) {
     resetDiagnosticButtons(finished_state);
     resetToolButtons(finished_state);
@@ -4776,6 +4860,10 @@ void NetworkDiagnosticPanel::onError(QString error) {
     Q_ASSERT(m_httpSpeedLabel);
     Q_EMIT logOutput(QStringLiteral("[ERROR] %1").arg(error));
     Q_EMIT statusMessage(error, sak::kTimerStatusDefaultMs);
+    // A failed Wi-Fi scan still completes, with an empty list (WiFiAnalyzer::scan).
+    if (m_controller->isOperationActive(NetworkDiagnosticController::State::ScanningWiFi)) {
+        m_wifiScanFailed = true;
+    }
 
     // Errors from workers with missing completion signals will still
     // get cleaned up by QThread::finished -> removeOperation -> operationFinished.
@@ -5094,8 +5182,9 @@ void NetworkDiagnosticPanel::writeTableCsv(QTableWidget* table, const QString& p
         return;
     }
 
-    Q_EMIT statusMessage(tr("Exported %1 rows to %2").arg(table->rowCount()).arg(path),
-                         sak::kTimerStatusMessageMs);
+    Q_EMIT statusMessage(
+        tr("Exported %1 to %2").arg(countOf(table->rowCount(), tr("row"), tr("rows")), path),
+        sak::kTimerStatusMessageMs);
     Q_EMIT logOutput(QStringLiteral("Exported results to %1").arg(path));
 }
 

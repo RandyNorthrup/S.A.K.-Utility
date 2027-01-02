@@ -252,6 +252,29 @@ QString FileImageSource::calculateChecksum() {
     return checksum;
 }
 
+namespace {
+
+/// True when @p file_path starts as a disk does: a boot sector, and behind it a GPT or in it a used
+/// partition entry. ".bin" names anything, a disc's raw track or a firmware file as well as the
+/// disk image ChromeOS Flex is, so that name alone decides nothing.
+bool startsAsADisk(const QString& file_path) {
+    constexpr qint64 kHeadBytes = 1024;
+    constexpr qsizetype kSignatureOffset = 510;
+    constexpr qsizetype kGptHeaderOffset = 512;
+    constexpr qsizetype kFirstEntryTypeOffset = 450;
+    QFile file(file_path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray head = file.read(kHeadBytes);
+    return head.size() == kHeadBytes &&
+           head.mid(kSignatureOffset).startsWith(QByteArrayLiteral("\x55\xAA")) &&
+           (head.mid(kGptHeaderOffset).startsWith(QByteArrayLiteral("EFI PART")) ||
+            head.at(kFirstEntryTypeOffset) != 0);
+}
+
+}  // namespace
+
 sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
     // A total function over any path: an empty or unrecognized extension is
     // ImageFormat::Unknown, which callers must handle anyway. No assert.
@@ -277,6 +300,9 @@ sak::ImageFormat FileImageSource::detectFormat(const QString& filePath) {
     });
     if (it != std::end(kFormats)) {
         return it->format;
+    }
+    if (ext == QLatin1String("bin") && startsAsADisk(filePath)) {
+        return sak::ImageFormat::IMG;
     }
 
     // Check for double extensions like .img.gz

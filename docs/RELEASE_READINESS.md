@@ -93,9 +93,10 @@ file or folder at its end kept, the whole of it in the bar's tooltip, and the pe
 (`ElidingLabel` with a middle ellipsis); the message itself (`currentMessage()`) is unchanged.
 `longStatusKeepsItsEndAndSaysAllInItsTooltip` (test_main_window_help) draws in Segoe UI at 1280 and 1024 px. With the
 main tabs scrolling, the tab beside an arrow showed as a piece ("ager" of Partition Manager), which round 4 had called
-not a defect: `sak::WholeTabsTabBar` (`include/sak/whole_tabs_tab_bar.h`) paints such a tab's piece with the strip's
-own background. `scrollingTabStripShowsNoPieceOfATab` scrolls the strip to its end at 1024 px and reads every cut
-tab's place off the real window against the strip's margin above it. Drills on testpc2 (Release, offscreen): the bar
+not a defect: `sak::WholeTabsTabBar` (`include/sak/whole_tabs_tab_bar.h`) painted such a tab's piece with the strip's
+own background (since the 2027-01-01 screen check it also keeps the first tab against the left arrow and the open tab
+whole: that cure alone opened the app on a gap with the open tab out of sight). `scrollingTabStripShowsNoPieceOfATab`
+scrolls the strip to its end and reads every cut tab's place off the real window against the strip's margin. Drills on testpc2 (Release, offscreen): the bar
 drawing the message whole, the label cutting its end and a cut tab drawn each turned the test red; each file was
 restored byte for byte, and the tests are green again.
 

@@ -36,7 +36,9 @@ public:
             setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         } else {
             setFixedWidth(kUiSeparatorWidth);
-            setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+            // As tall as its row, and no reason for the row to grow: Expanding made the bar that
+            // holds it ask for the page's spare height.
+            setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
         }
     }
 

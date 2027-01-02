@@ -34,8 +34,8 @@ struct WebHostServices {
     /// app_paths::childWorkingDirectory(): the working directory set back after QtWebEngine's
     /// objects are made (W-D7).
     QString child_working_directory;
-    /// app_paths::establishEmptyDataFolder("webwd", web_host::engineFolderReaderAces()): the
-    /// empty data\webwd this run made, or why not.
+    /// app_paths::establishRunSubfolder("webwd", web_host::engineFolderReaderAces()): the
+    /// run folder's webwd, or why there is none.
     std::function<std::expected<QString, QString>()> engine_folder;
     /// sak::logWarning: one line in the program's log.
     std::function<void(const QString&)> log_warning;

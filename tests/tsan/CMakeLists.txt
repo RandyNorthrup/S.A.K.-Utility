@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # ThreadSanitizer harness (R5-G23-1).
 #
 # WHY THIS EXISTS SEPARATELY

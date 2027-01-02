@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Classify exact cppcheck functionStatic findings for Qt meta-object slots.
 
 Qt invokes methods declared under Q_SLOTS through generated meta-object code. Cppcheck does not

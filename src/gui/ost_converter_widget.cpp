@@ -16,6 +16,7 @@
 #include "sak/portable_settings.h"
 #include "sak/process_runner.h"
 #include "sak/style_constants.h"
+#include "sak/view_empty_state.h"
 #include "sak/widget_helpers.h"
 
 #include <QCheckBox>
@@ -48,8 +49,7 @@ constexpr int kQueueTableMinHeight = 120;
 
 void applyOstGroupLayout(QVBoxLayout* layout) {
     Q_ASSERT(layout != nullptr);
-    layout->setContentsMargins(
-        ui::kMarginSmall, ui::kSpacingSmall, ui::kMarginSmall, ui::kMarginSmall);
+    useGroupBoxPadding(layout);
     layout->setSpacing(ui::kSpacingSmall);
 }
 
@@ -208,6 +208,9 @@ QWidget* OstConverterWidget::createFileQueueSection() {
     m_queue_table->setColumnWidth(ost::ColSize, ost::kQueueSizeColumnWidth);
     m_queue_table->setColumnWidth(ost::ColStatus, ost::kQueueStatusColumnWidth);
 
+    // Empty-only overlay (self-managed, parented to the table).
+    new ui::ViewEmptyState(m_queue_table, tr("Click Add Files to choose OST or PST files"));
+
     layout->addWidget(m_queue_table, 1);
 
     return group;
@@ -226,10 +229,10 @@ void OstConverterWidget::addOutputFormatRow(QVBoxLayout* layout, QWidget* group)
     m_output_dir_edit->setReadOnly(true);
     destination_row->addWidget(m_output_dir_edit, 1);
 
-    m_browse_button = new QPushButton(tr("Browse"), group);
+    m_browse_button = new QPushButton(tr("Browse..."), group);
     m_browse_button->setAccessibleName(tr("Browse output directory"));
     m_browse_button->setToolTip(tr("Select the folder that will receive converted email files"));
-    applyCompactOstButton(m_browse_button, ui::kCompactPrimaryButtonStyle);
+    applyCompactOstButton(m_browse_button, ui::kCompactSecondaryButtonStyle);
     connect(
         m_browse_button,
         &QPushButton::clicked,
@@ -332,9 +335,11 @@ void OstConverterWidget::addFilterDateRow(QVBoxLayout* layout) {
     m_date_from_edit->setEnabled(false);
     date_row->addWidget(m_date_from_edit);
 
-    date_row->addWidget(new QLabel(tr("to"), m_filter_group));
+    auto* to_label = new QLabel(tr("to"), m_filter_group);
+    date_row->addWidget(to_label);
 
     m_date_to_edit = new QDateEdit(m_filter_group);
+    to_label->setBuddy(m_date_to_edit);  // no colon to know it for the date's label by
     m_date_to_edit->setAccessibleName(tr("Filter end date"));
     m_date_to_edit->setCalendarPopup(true);
     m_date_to_edit->setDate(QDate::currentDate());
@@ -445,6 +450,12 @@ void OstConverterWidget::createFooterActions() {
             this,
             &OstConverterWidget::onCancelClicked,
             Qt::QueuedConnection);
+
+    connect(m_queue_table,
+            &QTableWidget::itemSelectionChanged,
+            this,
+            &OstConverterWidget::updateQueueButtons);
+    updateQueueButtons();
 }
 
 // ============================================================================
@@ -511,16 +522,19 @@ void OstConverterWidget::onFileAdded(int /*index*/, OstConversionJob job) {
     const int row = m_queue_table->rowCount();
     m_queue_table->insertRow(row);
     updateQueueRow(row, job);
+    updateQueueButtons();
 }
 
 void OstConverterWidget::onFileRemoved(int index) {
     if (index >= 0 && index < m_queue_table->rowCount()) {
         m_queue_table->removeRow(index);
     }
+    updateQueueButtons();
 }
 
 void OstConverterWidget::onQueueCleared() {
     m_queue_table->setRowCount(0);
+    updateQueueButtons();
 }
 
 void OstConverterWidget::onConversionStarted(int total_files) {
@@ -559,10 +573,11 @@ void OstConverterWidget::onFileProgressUpdated(int file_index,
         }
     }
 
-    Q_EMIT statusMessage(tr("Converting: %1 - %2")
-                             .arg(current_folder)
-                             .arg(tr("%1 / %2 items").arg(items_done).arg(items_total)),
-                         0);
+    Q_EMIT statusMessage(
+        tr("Converting: %1 - %2")
+            .arg(current_folder,
+                 tr("%1 / %2").arg(items_done).arg(countOf(items_total, tr("item"), tr("items")))),
+        0);
 }
 
 void OstConverterWidget::onFileConversionComplete(int file_index, OstConversionResult result) {
@@ -601,10 +616,10 @@ void OstConverterWidget::onAllConversionsComplete(OstConversionBatchResult resul
     const QString report = m_controller->reportPath();
     m_view_report_button->setEnabled(!report.isEmpty());
 
-    QString summary = tr("Conversion complete: %1/%2 files, %3 items")
-                          .arg(result.files_succeeded)
-                          .arg(result.files_total)
-                          .arg(result.total_items_converted);
+    QString summary = tr("Conversion complete: %1/%2, %3")
+                          .arg(QString::number(result.files_succeeded),
+                               countOf(result.files_total, tr("file"), tr("files")),
+                               countOf(result.total_items_converted, tr("item"), tr("items")));
     if (result.total_items_failed > 0) {
         summary += tr(", %1 failed").arg(result.total_items_failed);
     }
@@ -630,10 +645,9 @@ void OstConverterWidget::onErrorOccurred(int file_index, QString message) {
 // ============================================================================
 
 void OstConverterWidget::setConvertingState(bool converting) {
+    m_converting = converting;
     m_add_files_button->setEnabled(!converting);
-    m_remove_button->setEnabled(!converting);
-    m_clear_button->setEnabled(!converting);
-    m_convert_button->setEnabled(!converting);
+    updateQueueButtons();
     m_cancel_button->setEnabled(converting);
     m_browse_button->setEnabled(!converting);
     m_threads_spin->setEnabled(!converting);
@@ -643,6 +657,14 @@ void OstConverterWidget::setConvertingState(bool converting) {
     if (!converting) {
         updateFilterControlsEnabled();
     }
+}
+
+void OstConverterWidget::updateQueueButtons() {
+    // Each was live with an empty queue and did nothing (screen check, 2027-01-01).
+    const bool has_files = !m_converting && m_queue_table->rowCount() > 0;
+    m_remove_button->setEnabled(has_files && m_queue_table->currentRow() >= 0);
+    m_clear_button->setEnabled(has_files);
+    m_convert_button->setEnabled(has_files);
 }
 
 void OstConverterWidget::updateFilterControlsEnabled() {

@@ -41,8 +41,11 @@ private:
     /// Shows the columns dropped for room, then drops again, least needed first, what does not fit
     /// beside a readable Name. Returns the width the kept columns other than Name take.
     int dropColumnsForRoom(int room);
-    /// The width @p column takes from Name's room: its own, but Path's never under
-    /// kExplorerPathColumnMinWidthPx, since Path stretches into what Name leaves.
+    /// The shown column furthest right, which the header stretches; -1 with none shown.
+    [[nodiscard]] int lastShownColumn() const;
+    /// The width @p column takes from Name's room: its own; for the stretched last column what its
+    /// title and rows need; and Path's never under kExplorerPathColumnMinWidthPx, since Path
+    /// stretches into what Name leaves.
     [[nodiscard]] int roomTakenBy(int column) const;
 
     /// fitNameColumn, once, after the current header layout pass has returned: never inside it.

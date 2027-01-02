@@ -21,6 +21,7 @@
 #include "sak/file_explorer_style.h"
 #include "sak/file_explorer_style_constants.h"
 #include "sak/file_explorer_tag_store.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
@@ -1227,12 +1228,12 @@ void FileManagementExplorerPanel::rebuildTabActionsMenu(QMenu* menu) {
     }
     menu->clear();
     // Files tab-actions flyout: split pane V/H, arrange panes V/H, close pane.
-    menu->addAction(tr("Split pane vertically"), this, [this] { splitPane(Qt::Horizontal); });
-    menu->addAction(tr("Split pane horizontally"), this, [this] { splitPane(Qt::Vertical); });
+    menu->addAction(tr("Split Pane Vertically"), this, [this] { splitPane(Qt::Horizontal); });
+    menu->addAction(tr("Split Pane Horizontally"), this, [this] { splitPane(Qt::Vertical); });
     menu->addSeparator();
     const bool splitter_horizontal = (m_pane_splitter != nullptr) &&
                                      m_pane_splitter->orientation() == Qt::Horizontal;
-    QAction* arrange_vertical = menu->addAction(tr("Arrange panes vertically"));
+    QAction* arrange_vertical = menu->addAction(tr("Arrange Panes Vertically"));
     arrange_vertical->setCheckable(true);
     arrange_vertical->setChecked(m_dual_pane_enabled && splitter_horizontal);
     arrange_vertical->setEnabled(m_dual_pane_enabled);
@@ -1241,7 +1242,7 @@ void FileManagementExplorerPanel::rebuildTabActionsMenu(QMenu* menu) {
             m_pane_splitter->setOrientation(Qt::Horizontal);
         }
     });
-    QAction* arrange_horizontal = menu->addAction(tr("Arrange panes horizontally"));
+    QAction* arrange_horizontal = menu->addAction(tr("Arrange Panes Horizontally"));
     arrange_horizontal->setCheckable(true);
     arrange_horizontal->setChecked(m_dual_pane_enabled && !splitter_horizontal);
     arrange_horizontal->setEnabled(m_dual_pane_enabled);
@@ -1251,7 +1252,7 @@ void FileManagementExplorerPanel::rebuildTabActionsMenu(QMenu* menu) {
         }
     });
     menu->addSeparator();
-    QAction* close_pane = menu->addAction(tr("Close pane"));
+    QAction* close_pane = menu->addAction(tr("Close Pane"));
     close_pane->setEnabled(m_dual_pane_enabled);
     connect(close_pane, &QAction::triggered, this, [this] {
         if (m_dual_pane_enabled) {
@@ -1278,26 +1279,26 @@ void FileManagementExplorerPanel::showTabContextMenu(const QPoint& point) {
     menu.setObjectName(QStringLiteral("fileExplorerTabContextMenu"));
     // Files TabFlyout order (TabBar.xaml 21-58); "Move tab to new window" is
     // EXCLUDED (the explorer is a tab inside the S.A.K. shell).
-    menu.addAction(tr("New tab"), this, &FileManagementExplorerPanel::openCurrentLocationInNewTab);
-    QAction* duplicate = menu.addAction(tr("Duplicate tab"), this, [this] {
+    menu.addAction(tr("New Tab"), this, &FileManagementExplorerPanel::openCurrentLocationInNewTab);
+    QAction* duplicate = menu.addAction(tr("Duplicate Tab"), this, [this] {
         executeCommand(FileExplorerCommandId::DuplicateTab);
     });
     duplicate->setEnabled(index >= 0);
     menu.addSeparator();
-    QAction* close_left = menu.addAction(tr("Close tabs to the left"), this, [this, index] {
+    QAction* close_left = menu.addAction(tr("Close Tabs to the Left"), this, [this, index] {
         closeTabsRelative(index, -1);
     });
     close_left->setEnabled(index > 0);
-    QAction* close_right = menu.addAction(tr("Close tabs to the right"), this, [this, index] {
+    QAction* close_right = menu.addAction(tr("Close Tabs to the Right"), this, [this, index] {
         closeTabsRelative(index, 1);
     });
     close_right->setEnabled(index >= 0 && index < m_tab_bar->count() - 1);
-    QAction* close_others = menu.addAction(tr("Close other tabs"), this, [this, index] {
+    QAction* close_others = menu.addAction(tr("Close Other Tabs"), this, [this, index] {
         closeTabsRelative(index, 0);
     });
     close_others->setEnabled(index >= 0 && m_tab_bar->count() > 1);
     menu.addSeparator();
-    QAction* reopen = menu.addAction(tr("Reopen tab"), this, [this] {
+    QAction* reopen = menu.addAction(tr("Reopen Tab"), this, [this] {
         executeCommand(FileExplorerCommandId::ReopenClosedTab);
     });
     reopen->setEnabled(!m_closed_tabs.isEmpty());
@@ -1457,7 +1458,7 @@ void FileManagementExplorerPanel::toggleStatusCenterFlyout() {
     }
     // Files Placement=BottomEdgeAlignedRight under the toolbar button.
     const QPushButton* button = m_omnibar->statusCenterButton();
-    const QPoint anchor = button->mapTo(window(), button->rect().bottomRight());
+    const QPoint anchor = button->mapToGlobal(button->rect().bottomRight());
     constexpr int kStatusFlyoutGapPx = 2;
     m_status_flyout->openAt(QPoint(anchor.x(), anchor.y() + kStatusFlyoutGapPx));
 }
@@ -1847,7 +1848,7 @@ bool FileManagementExplorerPanel::doubleClickToGoUpEnabled() const {
 void FileManagementExplorerPanel::showExplorerSettings() {
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("fileExplorerSettingsDialog"));
-    dialog.setWindowTitle(tr("Explorer Settings"));
+    dialog.setWindowTitle(tr("File Explorer Settings"));
     dialog.setMinimumWidth(sak::kDialogWidthLarge);
     auto* layout = new QVBoxLayout(&dialog);
 
@@ -3187,8 +3188,12 @@ void FileManagementExplorerPanel::hashSelectedFile() {
                 m_last_hash_sha256 = result.sha256;
                 m_last_hash_capped = result.capped;
                 updateDetailsPane();
-                Q_EMIT statusMessage(tr("SHA-256 of %1: %2").arg(name, result.sha256),
-                                     sak::kTimerStatusMessageMs);
+                Q_EMIT statusMessage(
+                    (result.capped
+                         ? tr("SHA-256 of the first %1 of %2: %3")
+                               .arg(formatBytes(kExplorerHashMaxBytes), name, result.sha256)
+                         : tr("SHA-256 of %1: %2").arg(name, result.sha256)),
+                    sak::kTimerStatusMessageMs);
             });
     watcher->setFuture(QtConcurrent::run([target, path, stop_token] {
         return FileManagementFileSystemBridge::hashFile(
@@ -6617,7 +6622,7 @@ void FileManagementExplorerPanel::flattenSelectedFolder() {
     }
     const auto response = sak::showQuestionLogged(
         this,
-        tr("Flatten folder"),
+        tr("Flatten Folder"),
         tr("Flattening a folder will move all contents from its subfolders to the selected "
            "location. This operation is permanent and cannot be undone. Continue?"),
         QMessageBox::Yes | QMessageBox::No,
@@ -6630,14 +6635,14 @@ void FileManagementExplorerPanel::flattenSelectedFolder() {
     // half way leaves the tree half moved (L15).
     const QString root = selection.entries.first().path;
     const auto [moved, blockers] = sak::runWithBusyDialogToEnd<QPair<int, QStringList>>(
-        this, tr("Flatten folder"), tr("Moving the files up into the folder..."), [target, root] {
+        this, tr("Flatten Folder"), tr("Moving the files up into the folder..."), [target, root] {
             QStringList found;
             const int count = flattenFolderTree(target, root, root, 0, &found);
             return QPair<int, QStringList>(count, found);
         });
     loadDirectory(m_current_path);
     if (!blockers.isEmpty()) {
-        sak::showWarningLogged(this, tr("Flatten folder"), blockers.join(QStringLiteral("\n")));
+        sak::showWarningLogged(this, tr("Flatten Folder"), blockers.join(QStringLiteral("\n")));
     }
     Q_EMIT statusMessage(tr("Flattened %1 into %2")
                              .arg(itemsCount(moved), nameForPath(root, target.local_file_system)),
@@ -7295,8 +7300,7 @@ QStringList FileManagementExplorerPanel::buildDetailsProperties(
     properties.append(tr("File system: %1").arg(target.file_system));
     properties.append(tr("Root: %1").arg(shownTargetPath(target, target.root_path)));
     properties.append(tr("Path: %1").arg(shownTargetPath(target, m_current_path)));
-    properties.append(
-        tr("Capability: %1").arg(FileManagementFileSystemBridge::capabilitySummary(target)));
+    properties.append(tr("Access: %1").arg(FileManagementFileSystemBridge::accessSummary(target)));
     if (selection.count() == 1) {
         properties.append(QString());
         properties.append(describeEntry(selection.entries.first(), target.file_system));
@@ -7317,8 +7321,6 @@ QStringList FileManagementExplorerPanel::buildDetailsSafety(
         safety.append(tr("No File Explorer target selected."));
         return safety;
     }
-    safety.append(tr("Target: %1").arg(target.label));
-    safety.append(tr("File system: %1").arg(target.file_system));
     safety.append(tr("Identity: %1").arg(shownTargetPath(target, target.root_path)));
     safety.append(
         tr("Write state: %1").arg(target.can_write_files ? tr("enabled") : tr("blocked")));
@@ -7509,7 +7511,7 @@ QString FileManagementExplorerPanel::composeStatusText(const FileManagementTarge
                                        ? tr("(empty)")
                                        : shownTargetPath(otherPaneTarget(),
                                                          m_secondary_state.location.path);
-        text += tr("  |  Active pane: %1  |  %2: %3").arg(active_side, other_side, other_path);
+        text += tr(" | Active pane: %1 | %2: %3").arg(active_side, other_side, other_path);
     }
     return text;
 }
@@ -7707,7 +7709,7 @@ void FileManagementExplorerPanel::onAddManualTarget() {
 
     auto* path = new QLineEdit(&dialog);
     path->setAccessibleName(tr("Raw or image target path"));
-    auto* browse = new QPushButton(tr("Browse"), &dialog);
+    auto* browse = new QPushButton(tr("Browse..."), &dialog);
     browse->setStyleSheet(ui::kSecondaryButtonStyle);
     auto* path_row = new QHBoxLayout();
     path_row->addWidget(path, 1);
@@ -9043,8 +9045,7 @@ void FileManagementExplorerPanel::showTargetPropertiesAtIndex(const int target_i
     lines.append(tr("File system: %1").arg(target.file_system));
     lines.append(tr("Source: %1").arg(target.source));
     lines.append(tr("Size: %1 bytes").arg(QString::number(target.size_bytes)));
-    lines.append(
-        tr("Capability: %1").arg(FileManagementFileSystemBridge::capabilitySummary(target)));
+    lines.append(tr("Access: %1").arg(FileManagementFileSystemBridge::accessSummary(target)));
     if (!target.blockers.isEmpty()) {
         lines.append(tr("Blockers: %1").arg(target.blockers.join(QStringLiteral("; "))));
     }
@@ -9413,7 +9414,7 @@ void FileManagementExplorerPanel::addSidebarGlobalMenuActions(QMenu* menu) {
     connect(
         clear_recent, &QAction::triggered, this, &FileManagementExplorerPanel::clearRecentTargets);
     menu->addSeparator();
-    auto* reorder = menu->addAction(tr("Reorder sidebar items..."));
+    auto* reorder = menu->addAction(tr("Reorder Sidebar Items..."));
     reorder->setObjectName(QStringLiteral("fileExplorerReorderSidebarItems"));
     reorder->setEnabled(m_favorite_target_ids.size() > 1);
     connect(reorder,
@@ -9429,7 +9430,7 @@ void FileManagementExplorerPanel::addSidebarGlobalMenuActions(QMenu* menu) {
 void FileManagementExplorerPanel::showReorderFavoritesDialog() {
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("fileExplorerReorderDialog"));
-    dialog.setWindowTitle(tr("Reorder sidebar items"));
+    dialog.setWindowTitle(tr("Reorder Sidebar Items"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* list = new QListWidget(&dialog);
     list->setObjectName(QStringLiteral("fileExplorerReorderList"));

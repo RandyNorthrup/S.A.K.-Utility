@@ -1,3 +1,6 @@
+# Copyright (c) 2025 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # bundle_chocolatey.ps1
 # Downloads and bundles portable Chocolatey
 param(
@@ -217,6 +220,10 @@ try {
         Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+# Chocolatey's own 7-Zip is older than the one S.A.K. ships (the script says why).
+Write-Host ""
+& (Join-Path $PSScriptRoot "bundle_7zip.ps1") -Install -ChocolateyDir $DestinationPath
 
 Write-Host ""
 Write-Host "=== Bundle Complete ===" -ForegroundColor Cyan

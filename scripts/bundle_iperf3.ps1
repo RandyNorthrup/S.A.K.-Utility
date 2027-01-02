@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Downloads and bundles iPerf3 for S.A.K. Utility.
@@ -93,7 +96,7 @@ Write-Host "=== iPerf3 Bundle Script ===" -ForegroundColor Cyan
 Write-Host ""
 
 $ToolName = "iperf3"
-$Version = "3.22"
+$Version = "3.22.2"
 
 if ([string]::IsNullOrEmpty($DestinationPath)) {
     $DestinationPath = Join-Path $PSScriptRoot "..\tools\iperf3"
@@ -104,7 +107,7 @@ Assert-SafeBundleDirectory -Path $DestinationPath
 # Pinned SHA-256 of iperf-$Version-win64.zip, from the release asset's GitHub digest
 # (gh release view $Version -R ar51an/iperf3-win-builds --json assets). A mismatched
 # archive aborts the bundle instead of being extracted and executed.
-$PinnedSha256 = "C9FEABB3D721039508CCB81F74C2ADA3AE11B9E75D33D24510573C2AA21DA420"
+$PinnedSha256 = "9F72D0526CE9C8768A3EC5B3FC2E6ED4EC2A45412C5522A9E267941D429C25AF"
 $RequiredSha256 = $PinnedSha256
 if (-not [string]::IsNullOrWhiteSpace($ExpectedSha256)) {
     $RequiredSha256 = $ExpectedSha256

@@ -1,50 +1,52 @@
 # aria2 S.A.K. Build Notes
 
 `tools/uup/aria2c.exe` downloads UUP sets and Linux ISOs (`src/core/uup_iso_builder.cpp`,
-`src/core/linux_iso_downloader.cpp`). It is aria2 1.37.0, the latest aria2 release, built by
+`src/core/image_download_transfer.cpp`). It is aria2 1.37.0, the latest aria2 release, built by
 S.A.K. Utility from the sources in this folder, because the official Windows build
 (`aria2-1.37.0-win-64bit-build1.zip`, 2023-11-15) embeds libraries that have since had security
-releases. Every file here and `aria2c.exe` itself are pinned by SHA-256 in
-`scripts/bundle_uup_tools.ps1`.
+releases, and because S.A.K. needs only a small part of aria2: downloads over HTTP and HTTPS. Every
+file here and `aria2c.exe` itself are pinned by SHA-256 in `scripts/bundle_uup_tools.ps1`.
 
 ## What is in aria2c.exe
 
 | Component | Version | License | Source tarball here |
 |---|---|---|---|
 | aria2 | 1.37.0 | GPL-2.0-or-later | `aria2-1.37.0.tar.xz` |
-| wslay (bundled in aria2's `deps/`, WebSocket for RPC) | 1.1.1 | MIT | `aria2-1.37.0.tar.xz` |
-| zlib | 1.3.2 | zlib | `zlib-1.3.2.tar.xz` |
+| zlib | 1.4 | zlib | `zlib-1.4.tar.xz` |
 | c-ares | 1.34.9 | MIT | `c-ares-1.34.9.tar.gz` |
-| Expat | 2.9.0 | MIT | `expat-2.9.0.tar.xz` |
-| SQLite | 3.54.1 | public domain | `sqlite-autoconf-3540100.tar.gz` |
-| libssh2 | 1.11.1 (WinCNG crypto backend) | BSD-3-Clause | `libssh2-1.11.1.tar.xz` |
 | MinGW-w64 CRT startup code and winpthreads | 14.0.0.r569.g34eeafb7d | MinGW-w64 runtime licenses (ZPL, MIT, BSD-style) | MSYS2 UCRT64 toolchain |
 | libgcc, libstdc++ | GCC 16.2.0 | GPL-3.0 with the GCC Runtime Library Exception | MSYS2 UCRT64 toolchain |
 
-Each is the latest release on 2026-10-31. Everything is linked statically, so `aria2c.exe` needs
-no DLL beside it: it imports only Windows system DLLs and the UCRT API sets that ship with
+Each library is its latest release on 2027-01-01. Everything is linked statically, so `aria2c.exe`
+needs no DLL beside it: it imports only Windows system DLLs and the UCRT API sets that ship with
 Windows 10 and 11. `NOTICE` holds every license text.
 
+Left out since 2027-01-01, because nothing in S.A.K. uses it and each part reads data a stranger may
+have written: BitTorrent, Metalink (and with it Expat), XML-RPC (Expat), WebSocket RPC (wslay), SFTP
+(libssh2) and reading a browser's cookie database (SQLite). aria2 1.37.0 has one open advisory,
+CVE-2026-71832 in its BitTorrent code, which is therefore not in this file. What can still be reached
+from the network is aria2's HTTP code, zlib and c-ares. No release newer than aria2 1.37.0 exists.
+
+A build without BitTorrent and Metalink does not know the options `--follow-torrent` and
+`--follow-metalink`: passing either ends aria2c with exit code 28. S.A.K. passes neither, and passes
+`--no-conf=true` everywhere, so that an `aria2.conf` in the user's profile cannot add options (an
+`aria2.conf` can name programs to start, and S.A.K. may run elevated). Unit tests run this file with
+each caller's own options (`test_image_download_pipeline`, `test_uup_iso_builder`).
+
 TLS goes through Windows (aria2's WinTLS backend: Schannel and the Windows certificate store),
-exactly as in the official build: aria2 is configured without OpenSSL and GnuTLS. libssh2 uses
-Windows CNG for its cryptography. Message digests use aria2's internal implementation (as in the
-official build), and BitTorrent's Diffie-Hellman and ARC4 use aria2's internal implementations;
-the official build links GMP for the Diffie-Hellman bignum instead, which this build leaves out
-(one less library and its LGPL obligations; BitTorrent stays enabled). Metalink and XML-RPC use
-Expat, as in the official build. NLS is off.
+exactly as in the official build: aria2 is configured without OpenSSL and GnuTLS. Message digests use
+aria2's internal implementation, also as in the official build. NLS is off.
 
 ## Source provenance
 
-All tarballs were downloaded on 2026-10-31 from the projects' own release pages:
+All tarballs were downloaded from the projects' own release pages, zlib's on 2027-01-01 and the others
+on 2026-10-31:
 
 | Tarball | SHA-256 | Checked against |
 |---|---|---|
-| `aria2-1.37.0.tar.xz` | `60A420AD7085EB616CB6E2BDF0A7206D68FF3D37FB5A956DC44242EB2F79B66B` | aria2 publishes no signature for 1.37.0. The SHA-256 matches MSYS2's `mingw-w64-aria2` PKGBUILD and the SHA-512 matches Arch Linux's `aria2` PKGBUILD. |
-| `zlib-1.3.2.tar.xz` | `D7A0654783A4DA529D1BB793B7AD9C3318020AF77667BCAE35F95D0E42A792F3` | Good signature by Mark Adler, `5ED46A6721D365587791E2AA783FCD8E58BCAFBA`; matches GitHub's release digest |
+| `aria2-1.37.0.tar.xz` | `60A420AD7085EB616CB6E2BDF0A7206D68FF3D37FB5A956DC44242EB2F79B66B` | aria2 publishes neither a hash nor a signature for 1.37.0. The SHA-256 matches MSYS2's `mingw-w64-aria2` PKGBUILD and the SHA-512 matches Arch Linux's `aria2` PKGBUILD. |
+| `zlib-1.4.tar.xz` | `4F11C512053D7BAB8D9E9B89BDE3575ADD3E4C50A383B42EF6CB837035FC5A7C` | Good signature by Mark Adler, `5ED46A6721D365587791E2AA783FCD8E58BCAFBA`; matches GitHub's release digest and MSYS2's `mingw-w64-zlib` PKGBUILD |
 | `c-ares-1.34.9.tar.gz` | `9364B70A12EB59A06830FB488D9357F90100DFF0D98B23EA3593A183D43E6F2F` | Good signature by Brad House, primary key `DA7D64E4C82C6294CB73A20E22E3D13B5411B7CA`; matches GitHub's release digest |
-| `expat-2.9.0.tar.xz` | `1E6371862CC31999B368C3B89B49994F0677E1BAB5F1B2B85AE3741F5D803051` | Good signature by Sebastian Pipping, primary key `3176EF7DB2367F1FCA4F306B1F9B0E909AF37285`; matches GitHub's release digest |
-| `sqlite-autoconf-3540100.tar.gz` | `926EF8D3EAB93FBF6E06011901273EEC076B25594A4E1CDADD50C987F4F6D64E` | SQLite publishes SHA3-256 `b6ced585c750916b1052667239a12c25a7ff34e7f06e1e6e01ecb0427657d9c4` on its download page; it matches |
-| `libssh2-1.11.1.tar.xz` | `9954CB54C4F548198A7CBEBAD248BDC87DD64BD26185708A294B2B50771E3769` | Good signature by Daniel Stenberg, `27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2` |
 
 The signing-key fingerprints were taken from MSYS2's PKGBUILDs for the same packages
 (`validpgpkeys`), not from the signatures themselves.
@@ -69,65 +71,61 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf make
 ```
 
 Toolchain used: `mingw-w64-ucrt-x86_64-gcc` 16.2.0-6, `-binutils` 2.47-4, `-crt`, `-headers`
-and `-winpthreads` 14.0.0.r569.g34eeafb7d-1, `-pkgconf` 1~3.0.10-1. The UCRT64 environment was
+and `-winpthreads` 14.0.0.r569.g34eeafb7d-1, `-pkgconf` 1~3.0.10-1. Elsewhere, MSYS2's repository
+(`https://repo.msys2.org/mingw/ucrt64/`) still has these versions: `pacman -U` takes their package
+files, together with `-libgcc`, `-libstdc++`, `-cc-libs`, `-libatomic`, `-libgomp` and `-libquadmath`
+16.2.0-6 and `-libwinpthread` 14.0.0.r569.g34eeafb7d-1, which a plain `pacman -S` would take newer.
+The recipe of 2026-10-31 run that way on a GitHub runner gave that day's pinned file, byte for byte.
+The UCRT64 environment was
 chosen over MINGW64: UCRT ships with Windows 10 and 11, and MSYS2 builds its own aria2 package
 only for UCRT64 and the clang environments.
 
 `build_aria2.sh` builds each library as a static library into a private prefix with
 `-O2 -g0 -ffile-prefix-map=<work>=.`, links with `-Wl,--no-insert-timestamp`, and sets
-`SOURCE_DATE_EPOCH=1793404800` (2026-10-31T00:00:00Z), which is the build date
+`SOURCE_DATE_EPOCH=1798761600` (2027-01-01T00:00:00Z), which is the build date
 `aria2c --version` prints:
 
 - zlib: `./configure --static`
 - c-ares: `./configure --disable-shared --enable-static --disable-tests`
-- Expat: `./configure --disable-shared --enable-static --without-docbook --without-examples --without-tests --without-xmlwf`
-- SQLite: `./configure --disable-shared --enable-static --disable-readline --disable-editline`
-- libssh2: `./configure --disable-shared --enable-static --with-crypto=wincng --with-libz`
-- aria2: `./configure --disable-nls --with-wintls --without-gnutls --without-openssl --without-libnettle --without-libgcrypt --without-libgmp --with-libcares --with-libz --with-libexpat --without-libxml2 --with-sqlite3 --with-libssh2 --disable-libaria2 ARIA2_STATIC=yes`, then `make -C deps` (aria2's bundled wslay, for WebSocket RPC), `make -C src aria2c.exe` and `strip`
+- aria2: `./configure --disable-nls --disable-bittorrent --disable-metalink --disable-websocket --with-wintls --without-gnutls --without-openssl --without-libnettle --without-libgcrypt --without-libgmp --with-libcares --with-libz --without-libexpat --without-libxml2 --without-sqlite3 --without-libssh2 --disable-libaria2 ARIA2_STATIC=yes`, then `make -C src aria2c.exe` and `strip`
 
 `PKG_CONFIG_LIBDIR` points only at the private prefix, so the zlib and GMP that the UCRT64
 compiler itself depends on cannot be picked up.
 
 `NOTICE` was assembled from the license files inside the tarballs above (aria2's `COPYING`,
-wslay's `deps/wslay/COPYING`, zlib's `LICENSE`, c-ares' `LICENSE.md`, Expat's and libssh2's
-`COPYING`, the blessing at the head of `sqlite3.c`) and from the toolchain packages'
+zlib's `LICENSE`, c-ares' `LICENSE.md`) and from the toolchain packages'
 `/ucrt64/share/licenses/{crt,winpthreads,libgcc}` files, each copied verbatim.
 
-## Result (2026-10-31)
+## Result (2027-01-01)
 
-`aria2c.exe`: SHA-256 `0094FC1C68AE8BFB009B955874BB590A9CDCC4449A80A94DC3912AE2E5350A80`,
-5,497,856 bytes (the official build it replaces was 5,649,408). A second clean run of
-`scripts/build_aria2.ps1` in a different work directory produced the same bytes. `aria2c --version`:
+`aria2c.exe`: SHA-256 `0ABB19F36C09B7AC44621810D45B8583F6559520EFBA2A440100EADF99784822`,
+3,019,776 bytes (the build with everything in it was 5,497,856). Two clean runs of
+`scripts/build_aria2.ps1` in different work directories on a GitHub `windows-2022` runner produced the
+same bytes. `aria2c --version`:
 
 ```
 aria2 version 1.37.0
-Enabled Features: Async DNS, BitTorrent, Firefox3 Cookie, GZip, HTTPS, Message Digest, Metalink, XML-RPC, SFTP
+Enabled Features: Async DNS, GZip, HTTPS, Message Digest
 Hash Algorithms: sha-1, sha-224, sha-256, sha-384, sha-512, md5, adler32
-Libraries: zlib/1.3.2 expat/2.9.0 sqlite3/3.54.1 c-ares/1.34.9 libssh2/1.11.1
+Libraries: zlib/1.4 c-ares/1.34.9
 Compiler: mingw-w64 15.0.0 (alpha) / gcc 16.2.0
   built by  x86_64-w64-mingw32
-  on        Oct 31 2026 00:00:00
+  on        Jan  1 2027 00:00:00
 ```
 
-The feature and hash lists are the official build's; its libraries line read
-`zlib/1.3 expat/2.5.0 sqlite3/3.43.1 GMP/6.3.0 c-ares/1.19.1 libssh2/1.11.0`. (aria2 prints no
-TLS library on Windows; WinTLS is in use.)
+(aria2 prints no TLS library on Windows; WinTLS is in use.)
 
-Imports (`objdump -p`): `ADVAPI32`, `bcrypt`, `CRYPT32`, `IPHLPAPI`, `KERNEL32`, `Secur32`,
-`SHELL32`, `WS2_32`, `WSOCK32` and the `api-ms-win-crt-*` UCRT API sets. Nothing else ships
-beside it.
+Imports (`objdump -p`): `ADVAPI32`, `CRYPT32`, `IPHLPAPI`, `KERNEL32`, `Secur32`, `SHELL32`, `WS2_32`,
+`WSOCK32` and the `api-ms-win-crt-*` UCRT API sets. Nothing else ships beside it.
 
-Proof run against this binary, no CA file anywhere:
+Proof run against this file on the same runner, with the option lists read from the two callers'
+source and no CA file anywhere:
 
-- `--check-certificate=true` download of
-  `https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz`
-  (redirected to GitHub's object store) exited 0 and the file's SHA-256 matched the pin above.
-- The same download through the exact argument list `UupIsoBuilder::buildAria2Arguments` passes
-  (`--input-file` with `checksum=sha-1=...`, 16 connections, `--check-integrity=true`,
-  `--check-certificate=true`) exited 0 with the same SHA-256.
-- `https://expired.badssl.com/`, `wrong.host.badssl.com`, `self-signed.badssl.com` and
-  `untrusted-root.badssl.com` were each refused (exit 1) with Schannel's reason: "The received
-  certificate has expired", "The target principal name is incorrect", and "The certificate chain
-  was issued by an authority that is not trusted". With `--check-certificate=false` the expired
-  host loads, so the refusal is the certificate check and not the network.
-- The official 1.37.0 build gave the same results on the same checks.
+- The image download's options, with many connections and with one: `c-ares-1.34.9.tar.gz` over HTTPS
+  from GitHub (redirected to its object store), exit 0, SHA-256 as published.
+- The UUP download's options, with an input list of three files and their checksums: exit 0, all three
+  SHA-256 as published. The same list with a wrong checksum: exit 32.
+- `expired.badssl.com`, `wrong.host.badssl.com`, `self-signed.badssl.com` and
+  `untrusted-root.badssl.com` were each refused (exit 1).
+- `--follow-torrent`, `--follow-metalink` and `--bt-metadata-only` are unknown options (exit 28), and a
+  `magnet:` or `sftp://` address fails (exit 1).

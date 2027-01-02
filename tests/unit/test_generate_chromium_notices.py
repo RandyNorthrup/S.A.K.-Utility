@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """scripts/generate_chromium_notices.py: what it lists, what it leaves out, and what it refuses.
 
 A fixture tree shaped like Qt's qtwebengine source package (only the files the procedure extracts):

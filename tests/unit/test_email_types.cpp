@@ -281,7 +281,10 @@ void TestEmailTypes::parserLimitsPositive() {
 }
 
 void TestEmailTypes::uiConstantsReasonable() {
-    QCOMPARE(sak::email::kFolderTreeMinWidth, 200);
+    // With the item list these two fit the page in the narrowest window, 1024 px (screen check,
+    // 2027-01-01); wider, the preview ran past its right edge.
+    QCOMPARE(sak::email::kFolderTreeMinWidth, 190);
+    QCOMPARE(sak::email::kDetailPanelMinWidth, 380);
     QCOMPARE(sak::email::kFolderTreeDefaultWidth, 280);
     QCOMPARE(sak::email::kItemListMinHeight, 150);
     QCOMPARE(sak::email::kDetailPanelMinHeight, 200);

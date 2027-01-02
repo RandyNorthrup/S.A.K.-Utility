@@ -22,6 +22,10 @@ namespace {
 // tail (where the user is working) always stays visible.
 constexpr int kMaxVisibleSegments = 5;
 constexpr int kChevronIconPx = 10;
+// A segment fills the field inside its border and the row's margins. With no height of its own it
+// took a text button's whole 32 px, and the path stood 2 px below the middle of the field.
+constexpr int kSegmentInset = ui::kCssBorderWidthDefaultPx + ui::kMarginTiny;
+constexpr int kSegmentHeight = ui::kUiFieldHeight - kSegmentInset - kSegmentInset;
 
 // A segment's own click (or an overflow entry's trigger) navigates, and navigating rebuilds the
 // breadcrumb from inside that signal, so the old segments must not be deleted there: they are
@@ -167,6 +171,7 @@ void FileExplorerBreadcrumb::rebuildSegments() {
 void FileExplorerBreadcrumb::addSegmentButton(const Segment& segment, const bool is_last) {
     auto* button = new QPushButton(segment.label, this);
     button->setObjectName(QStringLiteral("fileExplorerBreadcrumbSegment"));
+    button->setFixedHeight(kSegmentHeight);
     button->setAccessibleName(tr("Go to %1").arg(segment.target_path));
     // A directory path can contain markup on a raw (non-Windows) medium, and a tooltip has no
     // plain-text mode, so wrap it to be shown literally.
@@ -193,6 +198,7 @@ void FileExplorerBreadcrumb::addChevron() {
 void FileExplorerBreadcrumb::addOverflowButton(const QVector<Segment>& collapsed) {
     auto* button = new QPushButton(QStringLiteral("..."), this);
     button->setObjectName(QStringLiteral("fileExplorerBreadcrumbOverflow"));
+    button->setFixedHeight(kSegmentHeight);
     button->setAccessibleName(tr("Show collapsed path segments"));
     button->setToolTip(tr("Ancestors of the current folder"));
     button->setCursor(Qt::PointingHandCursor);

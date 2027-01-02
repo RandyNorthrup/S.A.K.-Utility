@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """What scripts/check_dialog_buttons_deferred.py catches, on a planted source tree."""
 
 from __future__ import annotations
@@ -6,6 +9,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_dialog_buttons_deferred.py"
@@ -96,6 +100,27 @@ class DialogButtonsDeferredTests(unittest.TestCase):
             ),
             [],
         )
+
+    def test_a_line_of_separators_is_read_at_once(self) -> None:
+        # '*' and '&' are both a part of a type's name and what separates two of them. 24 of them
+        # took the old pattern 4 s and each two more four times that (issue #116).
+        started = time.monotonic()
+        for line in ("a" + "&" * 5000 + "!", "&" + "\t&" * 5000 + "!", "&&" * 5000, "a&" * 5000):
+            self.assertEqual(GATE.function_bodies(line + "\n"), {})
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_every_form_of_definition_is_found(self) -> None:
+        source = (
+            "const QHash<QString, int>& Panel::table(int a,\n"
+            "                                        int b) const {\n"
+            "}\n"
+            "QString* make() {\n}\n"
+            "main() {\n}\n"
+            "sak::Panel::Panel() noexcept {\n}\n"
+            "    indented() {\n}\n"
+            "return value;\n"
+        )
+        self.assertEqual(sorted(GATE.function_bodies(source)), ["Panel", "main", "make", "table"])
 
     def test_another_signal_is_not_a_press(self) -> None:
         self.assertEqual(

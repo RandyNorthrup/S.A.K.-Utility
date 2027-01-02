@@ -134,6 +134,7 @@ ScanLevelRadioGroup addScanLevelGroup(QDialog* dialog,
                                       sak::ScanLevel default_level) {
     auto* scan_group = new QGroupBox(QObject::tr("Leftover Scan Level"), dialog);
     auto* scan_layout = new QVBoxLayout(scan_group);
+    sak::useGroupBoxPadding(scan_layout);
     ScanLevelRadioGroup radios;
     radios.safe = new QRadioButton(QObject::tr("Safe - Scan common locations only"), dialog);
     radios.moderate =
@@ -163,8 +164,8 @@ QCheckBox* addRestorePointOption(QDialog* dialog, QVBoxLayout* layout, bool auto
                                         dialog);
     restore_check->setChecked(auto_restore_point);
     if (!sak::ElevationManager::isElevated()) {
-        restore_check->setToolTip(
-            QObject::tr("Requires administrator privileges. Run SAK as administrator to enable."));
+        restore_check->setToolTip(QObject::tr(
+            "Requires administrator privileges. Run S.A.K. as administrator to enable."));
         restore_check->setEnabled(false);
         restore_check->setChecked(false);
     }
@@ -183,6 +184,7 @@ QCheckBox* addAutoCleanOption(QWidget* parent, QVBoxLayout* layout, bool auto_cl
 QCheckBox* addSettingsAutoCleanupGroup(QDialog* dialog, QVBoxLayout* layout, bool auto_clean_safe) {
     auto* group = new QGroupBox(QObject::tr("Automatic Cleanup"), dialog);
     auto* group_layout = new QVBoxLayout(group);
+    sak::useGroupBoxPadding(group_layout);
     QCheckBox* auto_clean_check = addAutoCleanOption(group, group_layout, auto_clean_safe);
     auto_clean_check->setToolTip(QObject::tr(
         "Sets the default for uninstall confirmations. Automatic cleanup only selects Safe files "
@@ -240,6 +242,7 @@ struct ForcedUninstallScanRadios {
 ForcedUninstallScanRadios addForcedUninstallScanGroup(QDialog* dialog, QVBoxLayout* layout) {
     auto* scan_group = new QGroupBox(QObject::tr("Scan Level"), dialog);
     auto* scan_layout = new QVBoxLayout(scan_group);
+    sak::useGroupBoxPadding(scan_layout);
 
     ForcedUninstallScanRadios radios;
     radios.moderate = new QRadioButton(QObject::tr("Moderate - Registry + file system scan"),
@@ -683,6 +686,7 @@ QCheckBox* AdvancedUninstallPanel::addSettingsSelectionGroup(QDialog* dialog,
                                                              QVBoxLayout* layout) const {
     auto* group = new QGroupBox(tr("Leftover Selection"), dialog);
     auto* group_layout = new QVBoxLayout(group);
+    sak::useGroupBoxPadding(group_layout);
 
     auto* select_all_check =
         new QCheckBox(tr("Select all leftovers by default (instead of safe only)"), dialog);
@@ -700,6 +704,7 @@ QCheckBox* AdvancedUninstallPanel::addSettingsDeletionGroup(QDialog* dialog,
                                                             QVBoxLayout* layout) const {
     auto* group = new QGroupBox(tr("Deletion Behavior"), dialog);
     auto* group_layout = new QVBoxLayout(group);
+    sak::useGroupBoxPadding(group_layout);
 
     auto* recycle_bin_check =
         new QCheckBox(tr("Delete to Recycle Bin instead of permanent deletion"), dialog);
@@ -727,6 +732,7 @@ QCheckBox* AdvancedUninstallPanel::addSettingsRestorePointGroup(QDialog* dialog,
                                                                 QVBoxLayout* layout) const {
     auto* group = new QGroupBox(tr("System Protection"), dialog);
     auto* group_layout = new QVBoxLayout(group);
+    sak::useGroupBoxPadding(group_layout);
 
     auto* restore_point_check = new QCheckBox(tr("Create a restore point before uninstall"),
                                               dialog);
@@ -754,6 +760,7 @@ void AdvancedUninstallPanel::addSettingsScanLevelGroup(QDialog* dialog,
                                                        QRadioButton*& advanced_radio) const {
     auto* group = new QGroupBox(tr("Default Scan Level"), dialog);
     auto* group_layout = new QVBoxLayout(group);
+    sak::useGroupBoxPadding(group_layout);
 
     safe_radio = new QRadioButton(tr("Safe - Only obvious leftovers in known locations (fast)"),
                                   dialog);
@@ -786,6 +793,7 @@ QCheckBox* AdvancedUninstallPanel::addSettingsDisplayGroup(QDialog* dialog,
                                                            QVBoxLayout* layout) const {
     auto* group = new QGroupBox(tr("Display"), dialog);
     auto* group_layout = new QVBoxLayout(group);
+    sak::useGroupBoxPadding(group_layout);
 
     auto* system_components_check = new QCheckBox(tr("Show system components in program list"),
                                                   dialog);

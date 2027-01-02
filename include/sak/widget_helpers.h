@@ -27,7 +27,9 @@
 #include <QIconEngine>
 #include <QImage>
 #include <QLabel>
+#include <QLayout>
 #include <QList>
+#include <QMargins>
 #include <QPainter>
 #include <QPixmap>
 #include <QPoint>
@@ -35,6 +37,7 @@
 #include <QRect>
 #include <QResizeEvent>
 #include <QSizePolicy>
+#include <QSplitter>
 #include <QString>
 #include <QStyledItemDelegate>
 #include <QTableView>
@@ -64,6 +67,13 @@ public:
         return data(kSortRole).toLongLong() < other.data(kSortRole).toLongLong();
     }
 };
+
+/// @brief A group box's own layout takes no margins: the theme pads a group box (UI standard
+///        section 2). Margins of its own set a group's contents lower and further in than those of
+///        the group beside it.
+inline void useGroupBoxPadding(QLayout* layout) {
+    layout->setContentsMargins(QMargins());
+}
 
 /// @brief Widens every column of @p table that is narrower than its header label to the label's
 ///        width: fixed widths cut "Response Time" and "Enabled" to fragments.
@@ -798,6 +808,29 @@ inline bool hasReadableColumns(const QHeaderView* header) {
                                        Qt::FindDirectChildrenOnly) != nullptr;
 }
 
+/// @brief Keeps what stands beside a divider of @p splitter a medium space off it, on the sides
+///        that have one. Every pane needs its layout before this is called. The panes of Advanced
+///        Search and Workflows touched the divider, headings and buttons too (screen check,
+///        2027-01-01).
+inline void padPanesFromDividers(QSplitter* splitter) {
+    const int last = splitter->count() - 1;
+    for (int index = 0; index <= last; ++index) {
+        QLayout* layout = splitter->widget(index)->layout();
+        if (layout == nullptr) {
+            continue;
+        }
+        QMargins margins = layout->contentsMargins();
+        if (splitter->orientation() == Qt::Horizontal) {
+            margins.setLeft(index > 0 ? ui::kSpacingMedium : margins.left());
+            margins.setRight(index < last ? ui::kSpacingMedium : margins.right());
+        } else {
+            margins.setTop(index > 0 ? ui::kSpacingMedium : margins.top());
+            margins.setBottom(index < last ? ui::kSpacingMedium : margins.bottom());
+        }
+        layout->setContentsMargins(margins);
+    }
+}
+
 /// @brief Sets @p item's text color, or clears it back to the view's own when @p color is
 ///        invalid: an invalid QColor given to setForeground() paints black, 1.2:1 on dark.
 inline void setItemForeground(QTableWidgetItem* item, const QColor& color) {
@@ -848,6 +881,9 @@ inline QLabel* createHeaderSubtitleLabel(QWidget* parent, const QString& subtitl
     auto* subtitle_label = new QLabel(subtitle, parent);
     subtitle_label->setWordWrap(true);
     subtitle_label->setStyleSheet(ui::panelSubtitleStyle());
+    // A label whose sheet has a margin counts as framed, and Qt indents a framed label's text by
+    // half an "x": the line began 3 px right of the title above it (screen check, 2027-01-01).
+    subtitle_label->setIndent(0);
     return subtitle_label;
 }
 

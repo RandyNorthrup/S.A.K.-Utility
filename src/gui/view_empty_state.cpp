@@ -53,12 +53,16 @@ ViewEmptyState::ViewEmptyState(QAbstractItemView* view, QString empty_text)
 
 void ViewEmptyState::setEmptyText(QString empty_text) {
     m_empty_text = std::move(empty_text);
+    m_result_text.clear();
     refresh();
 }
 
 void ViewEmptyState::setLoading(QString loading_text) {
     m_loading_text = std::move(loading_text);
     m_loading = !m_loading_text.isEmpty();
+    if (m_loading) {
+        m_result_text.clear();
+    }
     refresh();
 }
 
@@ -66,6 +70,11 @@ void ViewEmptyState::clearLoading() {
     m_loading = false;
     m_loading_text.clear();
     refresh();
+}
+
+void ViewEmptyState::finishLoading(QString result_text) {
+    m_result_text = std::move(result_text);
+    clearLoading();
 }
 
 bool ViewEmptyState::isOverlayVisible() const {
@@ -97,9 +106,10 @@ void ViewEmptyState::refresh() {
     }
     const QAbstractItemModel* model = m_view->model();
     const int rows = model != nullptr ? model->rowCount(m_view->rootIndex()) : 0;
-    const bool show = m_loading || rows == 0;
+    const bool show = rows == 0;
 
-    m_label->setText(m_loading ? m_loading_text : m_empty_text);
+    const QString& idle_text = m_result_text.isEmpty() ? m_empty_text : m_result_text;
+    m_label->setText(m_loading ? m_loading_text : idle_text);
     m_label->setVisible(show);
     if (show) {
         reposition();

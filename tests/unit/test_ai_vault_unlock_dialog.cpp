@@ -8,6 +8,7 @@
 /// locked; each question is answered exactly once.
 
 #include "sak/ai_chat/ai_vault_unlock_dialog.h"
+#include "sak/style_constants.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -88,6 +89,7 @@ void TestAiVaultUnlockDialog::cancelAndWithdrawCloseItLocked() {
     auto* cancel =
         presenter.dialog()->findChild<QPushButton*>(QStringLiteral("aiVaultUnlockCancel"));
     QVERIFY(cancel != nullptr);
+    QCOMPARE(cancel->styleSheet(), sak::ui::kSecondaryButtonStyle);
     cancel->click();
     QCOMPARE(answers, 1);
     QCOMPARE(answer, std::optional<bool>(false));

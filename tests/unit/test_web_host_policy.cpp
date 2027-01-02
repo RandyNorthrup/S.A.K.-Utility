@@ -128,6 +128,7 @@ private Q_SLOTS:
     void productCode_setsNoLoggingRules();
     void theme_variablesComeFromThePaletteSpec();
     void theme_scriptCarriesTheVariablesAndThePageBase();
+    void pageRules_reachTheScriptAsOneString();
 };
 
 // ======================================================================================
@@ -602,7 +603,7 @@ void WebHostPolicyTest::engineFolder_readersGetNoWrite() {
                                       0x80000U | 0x10'00'00'00U | 0x40'00'00'00U;
     constexpr quint32 kListAndTraverse = 0x1U | 0x20U;
     const QStringList readers = engineFolderReaderAces();
-    // None today (P0): data\webwd's DACL is exactly the run folder's. One added later stays
+    // None today (P0): webwd's DACL is exactly the run folder's. One added later stays
     // read-only.
     QVERIFY2(readers.isEmpty(), qPrintable(readers.join(QLatin1Char(' '))));
     for (const QString& ace : readers) {
@@ -1091,6 +1092,19 @@ void WebHostPolicyTest::theme_scriptCarriesTheVariablesAndThePageBase() {
     }
     QVERIFY(script.contains(QStringLiteral("[root, document.body]")));
     QVERIFY(!script.contains(QLatin1Char('<')));
+}
+
+// A bundle's own rules go into the script as one JSON string: quotes, backslashes and a closing
+// bracket in them end nothing early.
+void WebHostPolicyTest::pageRules_reachTheScriptAsOneString() {
+    const QString rules = QStringLiteral("a[b=\"c\"] { content: \"\\201C\"; } .d { margin: 0; }");
+    const QString script = pageRulesScript(rules);
+    QVERIFY2(script.contains(QStringLiteral("adoptedStyleSheets")), qPrintable(script));
+    const qsizetype from = script.lastIndexOf(QStringLiteral("})(")) + 3;
+    const QByteArray argument =
+        script.mid(from, script.lastIndexOf(QStringLiteral(");")) - from).toUtf8();
+    const QJsonArray parsed = QJsonDocument::fromJson(argument).array();
+    QCOMPARE(parsed, QJsonArray{rules});
 }
 
 QTEST_GUILESS_MAIN(WebHostPolicyTest)

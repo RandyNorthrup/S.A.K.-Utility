@@ -215,6 +215,9 @@ void LinuxISODownloader::startNextResolution() {
                 finishTask(reporter);
             });
     }
+    if (m_running_resolutions == 0) {
+        Q_EMIT releasesLookedUp();
+    }
 }
 
 void LinuxISODownloader::cacheRelease(const QString& entry_id, const ResolvedRelease& release) {

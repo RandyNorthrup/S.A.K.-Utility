@@ -17,6 +17,8 @@
 #include "sak/ai/ai_model_endpoint.h"
 #include "sak/ai/ai_model_user_facts.h"
 #include "sak/ai_accounts_dialog.h"
+#include "sak/screen_fit.h"
+#include "sak/windows11_theme.h"
 
 #include "../support/loopback_model_vendor.h"
 #include "../support/oauth_browser.h"
@@ -30,11 +32,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <algorithm>
 #include <memory>
 
 using sak::ai::ModelCredentialPlace;
@@ -126,6 +130,8 @@ private Q_SLOTS:
     void openRouterSignsInThroughTheBrowser();
     void chatGptShowsItsDisclosureFirstAndItsPlanStatus();
     void everyControlHasAnAccessibleName();
+    void itFitsItsScreenWithItsButtons();
+    void aProviderWithoutAServerShowsNoServerGroup();
 };
 
 void AiAccountsDialogTests::aKeyIsSavedToTheVaultOrTheSessionAndForgotten() {
@@ -410,6 +416,53 @@ void AiAccountsDialogTests::chatGptShowsItsDisclosureFirstAndItsPlanStatus() {
              QStringLiteral("Unattended runs may now use your ChatGPT plan."));
     consent->click();
     QVERIFY(!account.hasUnattendedConsent());
+}
+
+// It asked for 880 px: on a 1600x900 screen Close was under the taskbar, and one provider showed
+// (screen check, 2027-01-01). The offscreen platform's screen is 600 px high.
+void AiAccountsDialogTests::itFitsItsScreenWithItsButtons() {
+    sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light);
+    Rig rig;
+    QVERIFY(rig.dir.isValid());
+    rig.open();
+    QDialog& dialog = *rig.dialog;
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    rig.dialog->selectVendor(QStringLiteral("ollama"));  // the tallest: it has the server group
+    QCoreApplication::processEvents();
+    const int room = sak::ui::roomForWindowHeight(dialog);
+    QVERIFY2(dialog.height() <= room,
+             qPrintable(
+                 QStringLiteral("%1 px tall with %2 px of room").arg(dialog.height()).arg(room)));
+    const auto buttons = dialog.findChildren<QPushButton*>();
+    const auto close = std::ranges::find(buttons, QStringLiteral("Close"), &QPushButton::text);
+    QVERIFY(close != buttons.end());
+    QVERIFY(
+        dialog.rect().contains(QRect((*close)->mapTo(&dialog, QPoint(0, 0)), (*close)->size())));
+    auto* form = rig.child<QScrollArea>("aiAccountsForm");
+    QVERIFY(form != nullptr);
+    QWidget* save_cap = rig.child<QPushButton>("aiAccountsSaveCap");
+    form->ensureWidgetVisible(save_cap);
+    QCOMPARE(save_cap->visibleRegion().boundingRect().size(), save_cap->size());
+    const auto* table = rig.child<QTableWidget>("aiAccountsVendors");
+    int whole_rows = 0;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const QRect cell = table->visualItemRect(table->item(row, 0));
+        whole_rows += cell.bottom() <= table->viewport()->height() ? 1 : 0;
+    }
+    QVERIFY2(whole_rows >= 5, qPrintable(QStringLiteral("%1 providers show").arg(whole_rows)));
+}
+
+void AiAccountsDialogTests::aProviderWithoutAServerShowsNoServerGroup() {
+    Rig rig;
+    QVERIFY(rig.dir.isValid());
+    rig.open();
+    const auto* server = rig.child<QLineEdit>("aiAccountsServer");
+    QVERIFY(!server->isVisibleTo(rig.dialog.get()));  // none chosen yet
+    rig.dialog->selectVendor(QStringLiteral("ollama"));
+    QVERIFY(server->isVisibleTo(rig.dialog.get()));
+    rig.dialog->selectVendor(QStringLiteral("openai"));
+    QVERIFY(!server->isVisibleTo(rig.dialog.get()));
 }
 
 void AiAccountsDialogTests::everyControlHasAnAccessibleName() {

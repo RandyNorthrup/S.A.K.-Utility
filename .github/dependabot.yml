@@ -1,0 +1,51 @@
+# Copyright (c) 2027 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Weekly version updates, one pull request per group, aimed at dev (CONTRIBUTING.md). Every pin
+# keeps its form: an action its full commit SHA with the version behind it, a Python tool its hashes.
+# Security updates are separate: GitHub opens those against the default branch.
+#
+# Updated by hand, because Dependabot cannot: the programs in tools/ and the pinned downloads of
+# .github/actions/windows-build-env (a version and a SHA-256 in our own scripts), Qt, and the vendored
+# sources. .github/workflows/supply-chain.yml says when one of them has a known vulnerability.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # "/" covers .github/workflows; the repository's own actions need their folder named.
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    target-branch: dev
+    groups:
+      actions:
+        patterns: ['*']
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    target-branch: dev
+    groups:
+      python-tools:
+        patterns: ['*']
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    target-branch: dev
+    groups:
+      pre-commit-hooks:
+        patterns: ['*']
+
+  # The baseline commit in vcpkg.json, which fixes the versions of zlib, bzip2 and liblzma.
+  - package-ecosystem: vcpkg
+    directory: /
+    schedule:
+      interval: weekly
+    target-branch: dev
+    groups:
+      libraries:
+        patterns: ['*']

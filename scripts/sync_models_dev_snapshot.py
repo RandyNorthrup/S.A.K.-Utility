@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Vendor the models.dev catalog that S.A.K.'s model vendor rows read prices and facts from.
 
 models.dev (MIT, https://github.com/anomalyco/models.dev) publishes one JSON document with every

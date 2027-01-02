@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Regression tests for scripts/run_clang_tidy.ps1's analysis database (what clang-tidy is given).
 
 They were the run_clang_tidy cases of test_clang_tidy_naming_gate.py, kept when the naming gate was

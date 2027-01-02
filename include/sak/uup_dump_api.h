@@ -61,7 +61,7 @@ public:
     /// @brief Information about a downloadable UUP file
     struct FileInfo {
         QString fileName;  ///< File name (e.g., "core_en-us.esd")
-        QString sha1;      ///< SHA-1 checksum for integrity verification
+        QString sha256;    ///< SHA-256 checksum the downloaded file must have
         qint64 size{0};    ///< File size in bytes
         QString url;       ///< Direct download URL (Microsoft CDN, time-limited)
         QString uuid;      ///< File UUID
@@ -140,7 +140,7 @@ public:
     /**
      * @brief Reject a file entry that could inject aria2 directives or escape/alias the download
      * dir.
-     * @details fileName/url/sha1 are serialized into the aria2 input manifest. Returns false (fail
+     * @details fileName/url/sha256 go into the aria2 input manifest. Returns false (fail
      *          closed) for any control character (NUL/CR/LF/TAB/...) in any field, and for a
      *          fileName that traverses (../), carries a path separator (/ or \), a drive/ADS ':',
      *          a reserved DOS device name (CON, NUL, COM1...), or a trailing dot/space that Windows
@@ -150,13 +150,14 @@ public:
     [[nodiscard]] static bool isSafeAria2FileEntry(const FileInfo& info);
 
     /**
-     * @brief True iff @p sha1 is a well-formed SHA-1 digest (exactly 40 hex
+     * @brief True iff @p sha256 is a well-formed SHA-256 digest (exactly 64 hex
      *        characters). UUP files are served over an HTTP CDN, so a
      *        missing/malformed checksum means the download cannot be
-     *        integrity-verified and the entry must be rejected. Pure;
-     *        unit-testable.
+     *        integrity-verified and the entry must be rejected. The service also
+     *        sends SHA-1, which is not read: two files with one SHA-1 can be made.
+     *        Pure; unit-testable.
      */
-    [[nodiscard]] static bool isValidSha1(const QString& sha1);
+    [[nodiscard]] static bool isValidSha256(const QString& sha256);
 
     /**
      * @brief Convert ReleaseChannel enum to human-readable display string
@@ -254,7 +255,7 @@ private:
     QMap<QString, QString> parseLangFancyNames(const QJsonObject& response);
 
     /// @brief True iff @p info's download URL parses, is HTTPS (or plain HTTP only
-    ///        for Microsoft's SHA-1-integrity-checked UUP CDN), and is non-empty.
+    ///        for Microsoft's SHA-256-integrity-checked UUP CDN), and is non-empty.
     ///        Logs the specific rejection reason. A false trips the incomplete-set
     ///        refusal rather than shipping an unfetchable entry.
     [[nodiscard]] bool isAcceptableDownloadUrl(const FileInfo& info);
@@ -265,7 +266,7 @@ private:
                                                       const QJsonObject& fileObj);
 
     /// @brief Collect all valid file entries from @p filesObj into @p out. If any
-    ///        entry is rejected (unsafe/bad-URL/bad-SHA-1), emits apiError and
+    ///        entry is rejected (unsafe/bad-URL/bad-SHA-256), emits apiError and
     ///        returns false -- an incomplete set must not be built (B10-20).
     [[nodiscard]] bool collectValidFiles(const QJsonObject& filesObj, QList<FileInfo>& out);
     /// Asks for the file list once more, after a short wait, when the service answered with a

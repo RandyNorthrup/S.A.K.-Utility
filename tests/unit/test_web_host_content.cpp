@@ -179,9 +179,18 @@ void WebHostContentTest::links_placeholderCarriesTheLinkBack() {
 
 void WebHostContentTest::documentHead_putsTheCspFirst() {
     const QByteArray head = contentDocumentHead();
-    QCOMPARE(head,
-             QByteArray("<!DOCTYPE html><html><head>") + cspMetaElement(untrustedCsp()) +
-                 QByteArray("<meta name=\"color-scheme\" content=\"light\"></head><body>"));
+    const QByteArray open = QByteArray("<!DOCTYPE html><html><head>") +
+                            cspMetaElement(untrustedCsp()) +
+                            QByteArray("<meta name=\"color-scheme\" content=\"light\"><style>");
+    const QByteArray close("</style></head><body>");
+    QVERIFY2(head.startsWith(open), head.constData());
+    QVERIFY2(head.endsWith(close), head.constData());
+    // The style is S.A.K.'s scroll bars and nothing that loads or that another tag could end.
+    const QByteArray style = head.mid(open.size(), head.size() - open.size() - close.size());
+    QVERIFY2(style.contains("::-webkit-scrollbar-button { display: none; }"), style.constData());
+    for (const char* refused : {"<", "url(", "@import", "%1", "%2", "%3", "%4"}) {
+        QVERIFY2(!style.contains(refused), style.constData());
+    }
     // A meta CSP or refresh in the content never reaches the document: the host's is the only
     // one, and it comes first.
     WebHostContent content;

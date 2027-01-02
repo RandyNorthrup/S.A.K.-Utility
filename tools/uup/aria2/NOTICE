@@ -2,12 +2,8 @@ aria2c.exe (tools/uup/aria2c.exe) is aria2 1.37.0 built by S.A.K. Utility from t
 tarballs in this folder, statically linked with the libraries below. See BUILD-NOTES.md.
 
   aria2 1.37.0                        GPL-2.0-or-later
-  wslay 1.1.1 (bundled in aria2)      MIT
-  zlib 1.3.2                          zlib License
+  zlib 1.4                            zlib License
   c-ares 1.34.9                       MIT
-  Expat 2.9.0                         MIT
-  SQLite 3.54.1                       public domain
-  libssh2 1.11.1                      BSD-3-Clause
   MinGW-w64 runtime 14.0.0            MinGW-w64 runtime licenses
   winpthreads 14.0.0                  MIT and BSD-3-Clause
   GCC 16.2.0 libgcc and libstdc++     GPL-3.0 with the GCC Runtime Library Exception 3.1
@@ -362,34 +358,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 
 ==============================================================================
-wslay 1.1.1 -- deps/wslay/COPYING (bundled in aria2-1.37.0.tar.xz)
-==============================================================================
-
-The MIT License
-
-Copyright (c) 2011, 2012, 2015 Tatsuhiro Tsujikawa
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-==============================================================================
-zlib 1.3.2 -- LICENSE (zlib-1.3.2.tar.xz)
+zlib 1.4 -- LICENSE (zlib-1.4.tar.xz)
 ==============================================================================
 
 Copyright notice:
@@ -443,93 +412,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-==============================================================================
-Expat 2.9.0 -- COPYING (expat-2.9.0.tar.xz)
-==============================================================================
-
-Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
-Copyright (c) 2001-2025 Expat maintainers
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be included
-in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-==============================================================================
-SQLite 3.54.1 (sqlite-autoconf-3540100.tar.gz)
-==============================================================================
-
-The author disclaims copyright to this source code. In place of a legal notice, here is a
-blessing:
-
-   May you do good and not evil.
-   May you find forgiveness for yourself and forgive others.
-   May you share freely, never taking more than you give.
-
-(from the header of sqlite3.c; SQLite is in the public domain)
-
-==============================================================================
-libssh2 1.11.1 -- COPYING (libssh2-1.11.1.tar.xz)
-==============================================================================
-
-/* Copyright (C) 2004-2007 Sara Golemon <sarag@libssh2.org>
- * Copyright (C) 2005,2006 Mikhail Gusarov <dottedmag@dottedmag.net>
- * Copyright (C) 2006-2007 The Written Word, Inc.
- * Copyright (C) 2007 Eli Fant <elifantu@mail.ru>
- * Copyright (C) 2009-2023 Daniel Stenberg
- * Copyright (C) 2008, 2009 Simon Josefsson
- * Copyright (C) 2000 Markus Friedl
- * Copyright (C) 2015 Microsoft Corp.
- * All rights reserved.
- *
- * Redistribution and use in source and binary forms,
- * with or without modification, are permitted provided
- * that the following conditions are met:
- *
- *   Redistributions of source code must retain the above
- *   copyright notice, this list of conditions and the
- *   following disclaimer.
- *
- *   Redistributions in binary form must reproduce the above
- *   copyright notice, this list of conditions and the following
- *   disclaimer in the documentation and/or other materials
- *   provided with the distribution.
- *
- *   Neither the name of the copyright holder nor the names
- *   of any other contributors may be used to endorse or
- *   promote products derived from this software without
- *   specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
- * CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
- * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
- * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
- * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
- * USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
- * OF SUCH DAMAGE.
- */
 
 ==============================================================================
 MinGW-w64 runtime -- COPYING.MinGW-w64-runtime.txt (mingw-w64-ucrt-x86_64-crt 14.0.0.r569)

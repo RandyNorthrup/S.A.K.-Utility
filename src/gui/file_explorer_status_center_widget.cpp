@@ -5,6 +5,7 @@
 
 #include "sak/color_constants.h"
 #include "sak/file_explorer_icon_registry.h"
+#include "sak/file_explorer_style_constants.h"
 #include "sak/style_constants.h"
 
 #include <QLabel>
@@ -354,7 +355,14 @@ FileExplorerStatusCenterFlyout::FileExplorerStatusCenterFlyout(FileExplorerStatu
     : QFrame(parent), m_model(model) {
     setObjectName(QStringLiteral("fileExplorerStatusCenterFlyout"));
     setFrameShape(QFrame::StyledPanel);
-    setAutoFillBackground(true);
+    // It closes on a press anywhere else, as Files' flyout does. As a plain child of the window it
+    // stayed over every other page and took the clicks meant for the Search button under it. The
+    // press that closes it is not passed on, so its own button does not open it again.
+    setWindowFlags(Qt::Popup);
+    setAttribute(Qt::WA_NoMouseReplay);
+    // Opaque in both themes: the theme draws a plain frame transparent, and the page showed through
+    // (screen check, 2027-01-01).
+    setStyleSheet(ui::statusCenterFlyoutStyleSheet());
     setFixedWidth(kFlyoutWidth);
     setMinimumHeight(kFlyoutMinHeight);
     setMaximumHeight(kFlyoutMaxHeight);
@@ -410,7 +418,7 @@ void FileExplorerStatusCenterFlyout::buildCardList(QVBoxLayout* column) {
     m_empty_label = new QLabel(tr("No ongoing file operations"), this);
     m_empty_label->setObjectName(QStringLiteral("fileExplorerStatusEmptyLabel"));
     m_empty_label->setAlignment(Qt::AlignCenter);
-    column->addWidget(m_empty_label);
+    column->addWidget(m_empty_label, 1);
 }
 
 QList<FileExplorerStatusCardWidget*> FileExplorerStatusCenterFlyout::cardWidgets() const {
@@ -453,6 +461,7 @@ void FileExplorerStatusCenterFlyout::syncCards() {
             ++index;
         }
     }
+    m_scroll->setVisible(m_model->hasAnyItem());
     m_empty_label->setVisible(!m_model->hasAnyItem());
     m_clear_button->setEnabled(m_model->hasAnyItem());
 }

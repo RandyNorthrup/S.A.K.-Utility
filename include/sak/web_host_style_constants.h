@@ -32,6 +32,44 @@ inline constexpr auto kThemeBaseProperties = std::to_array<ThemeBaseProperty>({
     {.name = "font-size", .value = "var(--sak-font-size)"},
 });
 
+/// The scroll bars of every page the web host shows: the thin pill of S.A.K.'s own lists
+/// (kWindows11ThemeScrollBarStyles: its thickness, margin and radius, and its alphas on the same
+/// colors), in the theme's variables. Chromium's own bar is a thick gray one with a filled
+/// triangle at either end.
+inline constexpr auto kPageScrollBarRules =
+    "::-webkit-scrollbar { width: 8px; height: 8px; }"
+    "::-webkit-scrollbar-button { display: none; }"
+    "::-webkit-scrollbar-corner { background: transparent; }"
+    "::-webkit-scrollbar-track, ::-webkit-scrollbar-thumb "
+    "{ border: 2px solid transparent; border-radius: 4px; background-clip: padding-box; }"
+    "::-webkit-scrollbar-track { background-color: light-dark("
+    "color-mix(in srgb, var(--sak-disabled) 25%, transparent), "
+    "color-mix(in srgb, var(--sak-border) 25%, transparent)); }"
+    "::-webkit-scrollbar-thumb { min-width: 32px; min-height: 32px; background-color: light-dark("
+    "color-mix(in srgb, var(--sak-disabled) 60%, transparent), var(--sak-disabled)); }"
+    "::-webkit-scrollbar-thumb:hover { background-color: light-dark("
+    "color-mix(in srgb, var(--sak-highlight) 70%, transparent), var(--sak-highlight)); }";
+
+/// The same for an email's document, which the theme script never reaches: the variables those
+/// rules read (%1 disabled, %2 border, %3 highlight), then the rules (%4).
+inline constexpr auto kContentScrollBarStyle =
+    "<style>:root { --sak-disabled: %1; --sak-border: %2; --sak-highlight: %3; } %4</style>";
+
+/// S.A.K.'s rules for the chat page, whose files are pinned (scripts/bundle_chat_ui.ps1). A focused
+/// field shows one ring, in the accent color and on its own border, as S.A.K.'s other fields do:
+/// the page draws a black ring around the field's border, 2 px outside it. A focused list keeps its
+/// ring inside itself: the page's square ring ran through the heading above the list. The history's
+/// "Show Archived" check box is not shown: S.A.K. archives no chat, and the page has no word to
+/// hide the box by (its archiveSession covers the rows' button and key only).
+inline constexpr auto kChatPageRules =
+    ":root:root :is(.composer:focus-within, .palette-filter:focus-visible, "
+    "input:not([type=checkbox]):focus-visible, textarea:focus-visible) "
+    "{ outline-color: var(--ms-focus); outline-offset: -1px; }"
+    ":root:root .popover-list:focus-visible "
+    "{ outline-color: var(--ms-focus); outline-offset: calc(-1 * var(--ms-focus-width)); "
+    "border-radius: var(--ms-radius); }"
+    ":root:root .history-toggle { display: none; }";
+
 /// The text-only rendering of an email whose images pass the caps (b): the notice, then the text,
 /// wrapped as it was written, in the page's own font.
 inline constexpr auto kTextOnlyNoticeOpen = "<p><strong>";

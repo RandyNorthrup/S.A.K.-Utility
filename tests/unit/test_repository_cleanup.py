@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Tests for scripts/repository_cleanup.py: which runs, artifacts, caches and wip/0.10.0 branches
 the hourly cleanup deletes and which it keeps, its second look before a delete, and that a dry run
 deletes nothing. Everything runs on fixtures: no network, no git."""

@@ -103,7 +103,7 @@ std::expected<void, QString> runInEngineWorkingDirectory(
 }
 
 QStringList engineFolderReaderAces() {
-    // None: the renderer starts and stays up with data\webwd's DACL exactly the run folder's
+    // None: the renderer starts and stays up with webwd's DACL exactly the run folder's
     // (P0, 2026-11-20). A page that ever needs a reader adds it here, read-only, e.g.
     // "(A;OICI;0x1200a9;;;AC)" (list, read and traverse for ALL APPLICATION PACKAGES).
     return {};

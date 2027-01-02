@@ -7,6 +7,7 @@
 #include "sak/chocolatey_manager.h"
 #include "sak/chocolatey_uninstall_worker.h"
 #include "sak/elevation_gate.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/logger.h"
 #include "sak/message_box_helpers.h"
@@ -267,7 +268,8 @@ void AppInstallationPanel::onOnlinePresetSelected(int index) {
     updateQueueDisplay();
 
     Q_EMIT logOutput(
-        QString("Loaded preset '%1': %2 packages").arg(preset.name).arg(preset.entries.size()));
+        QString("Loaded preset '%1': %2")
+            .arg(preset.name, countOf(preset.entries.size(), tr("package"), tr("packages"))));
 }
 
 // ============================================================================
@@ -594,7 +596,8 @@ void AppInstallationPanel::onPresetSelected(int index) {
     m_saveOfflineListButton->setEnabled(has_items);
 
     Q_EMIT logOutput(
-        QString("Loaded preset '%1': %2 packages").arg(preset.name).arg(preset.entries.size()));
+        QString("Loaded preset '%1': %2")
+            .arg(preset.name, countOf(preset.entries.size(), tr("package"), tr("packages"))));
 }
 
 void AppInstallationPanel::onOfflineSearch() {
@@ -668,9 +671,7 @@ void AppInstallationPanel::onOfflineSearchCompleted(bool success,
     m_offlineResultsModel->setRowCount(display_count);
     for (int row = 0; row < display_count; ++row) {
         const auto& pkg = packages[static_cast<decltype(packages.size())>(row)];
-        auto* pkg_item = new QStandardItem(pkg.package_id);
-        pkg_item->setIcon(publisherIcon(pkg.package_id));
-        m_offlineResultsModel->setItem(row, RColPackage, pkg_item);
+        m_offlineResultsModel->setItem(row, RColPackage, new QStandardItem(pkg.package_id));
 
         m_offlineResultsModel->setItem(row, RColVersion, new QStandardItem(pkg.version));
 
@@ -1014,7 +1015,8 @@ void AppInstallationPanel::onLoadOfflineList() {
     m_directDownloadButton->setEnabled(has_items);
     m_saveOfflineListButton->setEnabled(has_items);
 
-    Q_EMIT logOutput(QString("Loaded list '%1': %2 packages added").arg(list.name).arg(added));
+    Q_EMIT logOutput(QString("Loaded list '%1': %2 added")
+                         .arg(list.name, countOf(added, tr("package"), tr("packages"))));
 }
 
 // ============================================================================

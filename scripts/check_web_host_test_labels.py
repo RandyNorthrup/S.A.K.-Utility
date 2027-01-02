@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Refuses a test whose web-host half runs nowhere.
 
 T2 builds with SAK_WEB_HOST off, and the web job builds it on but runs only the tests labeled

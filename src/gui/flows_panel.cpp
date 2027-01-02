@@ -44,7 +44,10 @@ namespace {
 /// The UI standard's one height for a text button and a pane's header row (section 3).
 constexpr int kControlHeight = 32;
 /// The splitter's first sizes: the library list, and the selected workflow beside it.
-constexpr int kLibraryPaneWidth = 380;
+// Wide enough at the default window size for the built-in workflows' names beside their category:
+// at 380 most were cut in the middle with the other pane half empty, and at 480 the longest still
+// was on Windows 11, whose trees indent a level further (screen check, 2027-01-01).
+constexpr int kLibraryPaneWidth = 520;
 constexpr int kDetailPaneWidth = 620;
 constexpr int kDetailPaneStretch = 1;
 /// Where a row keeps its workflow's id.
@@ -139,6 +142,7 @@ void FlowsPanel::setupUi() {
     splitter->addWidget(createDetailPane());
     splitter->setStretchFactor(1, kDetailPaneStretch);
     splitter->setSizes({kLibraryPaneWidth, kDetailPaneWidth});
+    padPanesFromDividers(splitter);
     root->addWidget(splitter, 1);
 
     createFooterActions();
@@ -174,7 +178,6 @@ QWidget* FlowsPanel::createLibraryPane() {
     m_tree->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_tree->setAllColumnsShowFocus(true);
     m_tree->setUniformRowHeights(true);
     // A name too long for its column keeps its start and its end, and its tooltip has it whole
     // (UI standard, tables and lists).
@@ -197,6 +200,8 @@ QWidget* FlowsPanel::createDetailPane() {
         createButton(tr("Duplicate"), tr("Make an editable copy of the selected workflow"), pane);
     m_delete_button =
         createButton(tr("Delete"), tr("Move the selected workflow to the workflow trash"), pane);
+    m_duplicate_button->setStyleSheet(ui::kSecondaryButtonStyle);
+    m_delete_button->setStyleSheet(ui::kSecondaryButtonStyle);
     header->addWidget(m_duplicate_button);
     header->addWidget(m_delete_button);
 
@@ -378,9 +383,12 @@ void FlowsPanel::createFooterActions() {
         createButton(tr("Import..."), tr("Review a .sakflow file and add its workflow"), this);
     m_export_button =
         createButton(tr("Export..."), tr("Save the selected workflow as a .sakflow file"), this);
+    // One blue button on the page; the rest are the gray of Load and Save on the other pages.
+    m_import_button->setStyleSheet(ui::kSecondaryButtonStyle);
+    m_export_button->setStyleSheet(ui::kSecondaryButtonStyle);
     // In the Log footer row of the page that holds the panel (the AI panel's), through the
-    // panel's chrome (owner, 2026-11-19), never put in a row by hand. Three library actions of
-    // equal weight, none the page's one primary step, so each is an Action, in the order added.
+    // panel's chrome (owner, 2026-11-19), never put in a row by hand. Three library actions, none
+    // the page's one primary step, so each is an Action, in the order added.
     PanelChrome* chrome = PanelChrome::of(this);
     chrome->addFooterWidget(m_new_button, FooterRole::Action);
     chrome->addFooterWidget(m_import_button, FooterRole::Action);

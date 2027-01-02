@@ -7,6 +7,7 @@
 #include "sak/logger.h"
 #include "sak/panel_chrome.h"
 #include "sak/process_runner.h"
+#include "sak/style_constants.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -47,6 +48,7 @@ AiChatReportBar::AiChatReportBar(QWidget* view, PickPath pick, OpenPath open)
     m_save_copy->setToolTip(tr("Choose where a copy of this report goes"));
     PanelChrome* chrome = PanelChrome::of(view);
     for (QPushButton* button : {m_open_report, m_open_folder, m_save_copy}) {
+        button->setStyleSheet(ui::kSecondaryButtonStyle);
         chrome->addFooterWidget(button, FooterRole::Action);
     }
     // this->open: the constructor's parameter `open` hides the member function here.

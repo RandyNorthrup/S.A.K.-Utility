@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """What scripts/check_moc_raw_strings.py catches, and that its reading of a file is moc's.
 
 Run with --moc <path to moc.exe> (tests/CMakeLists.txt passes Qt6::moc). The cases that run the real

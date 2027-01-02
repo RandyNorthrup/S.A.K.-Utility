@@ -580,7 +580,7 @@ void QrCode::applyMask(int msk) {
             default:
                 throw std::logic_error("Unreachable");
             }
-            modules.at(y).at(x) = modules.at(y).at(x) ^ (invert & !isFunction.at(y).at(x));
+            modules.at(y).at(x) = modules.at(y).at(x) ^ (invert && !isFunction.at(y).at(x));
         }
     }
 }
@@ -603,13 +603,15 @@ long QrCode::getPenaltyScore() const {
             } else {
                 finderPenaltyAddHistory(runX, runHistory);
                 if (!runColor) {
-                    result += finderPenaltyCountPatterns(runHistory) * PENALTY_N3;
+                    result += static_cast<long>(PENALTY_N3) *
+                              finderPenaltyCountPatterns(runHistory);
                 }
                 runColor = module(x, y);
                 runX = 1;
             }
         }
-        result += finderPenaltyTerminateAndCount(runColor, runX, runHistory) * PENALTY_N3;
+        result += static_cast<long>(PENALTY_N3) *
+                  finderPenaltyTerminateAndCount(runColor, runX, runHistory);
     }
     for (int x = 0; x < size; x++) {
         bool runColor = false;
@@ -626,13 +628,15 @@ long QrCode::getPenaltyScore() const {
             } else {
                 finderPenaltyAddHistory(runY, runHistory);
                 if (!runColor) {
-                    result += finderPenaltyCountPatterns(runHistory) * PENALTY_N3;
+                    result += static_cast<long>(PENALTY_N3) *
+                              finderPenaltyCountPatterns(runHistory);
                 }
                 runColor = module(x, y);
                 runY = 1;
             }
         }
-        result += finderPenaltyTerminateAndCount(runColor, runY, runHistory) * PENALTY_N3;
+        result += static_cast<long>(PENALTY_N3) *
+                  finderPenaltyTerminateAndCount(runColor, runY, runHistory);
     }
 
     for (int y = 0; y < size - 1; y++) {
@@ -656,7 +660,7 @@ long QrCode::getPenaltyScore() const {
     int total = size * size;
     int k = static_cast<int>((std::abs(dark * 20L - total * 10L) + total - 1) / total) - 1;
     assert(0 <= k && k <= 9);
-    result += k * PENALTY_N4;
+    result += static_cast<long>(PENALTY_N4) * k;
     assert(0 <= result && result <= 2'568'888L);
     return result;
 }

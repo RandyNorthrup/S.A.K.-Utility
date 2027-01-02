@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Build-system lint: catch dead CMake guards that silently disable code under the
 # Visual Studio MULTI-CONFIG generator, where CMAKE_BUILD_TYPE is empty at configure
 # time. This campaign found two by hand -- one had silently disabled AddressSanitizer

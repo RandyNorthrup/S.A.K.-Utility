@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Pure path checks shared by portable staging and its regression test.
 
 $MaximumStageTreeEntries = 100000

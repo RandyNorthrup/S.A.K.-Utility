@@ -36,6 +36,7 @@ class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QScrollArea;
 class QSpinBox;
 class QTableWidget;
 
@@ -153,6 +154,7 @@ private:
     QPushButton* m_reset_button{nullptr};
     QPushButton* m_confirm_reset_button{nullptr};
     QGroupBox* m_server_group{nullptr};
+    QScrollArea* m_form_area{nullptr};
     QLineEdit* m_server_edit{nullptr};
     QLabel* m_plain_http_warning{nullptr};
     QCheckBox* m_plain_http_check{nullptr};

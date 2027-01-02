@@ -68,7 +68,6 @@ class QListWidget;
 class QAction;
 class QBoxLayout;
 class QDialog;
-class QMenu;
 class QMessageBox;
 class QPlainTextEdit;
 class QProgressBar;
@@ -371,19 +370,13 @@ private:
     static void setChatToolRunnerElevated(ai::IAiToolRunner& runner, bool elevated);
     void openChatAccounts(ai::AiChatAccountsFocus focus);
     void openChatSettings();
-    /// The chat page's footer actions (D-C22), on @p owner's PanelChrome: Browser Control, which
-    /// opens the browser section in a dialog, and the old chat's tools (Artifacts, Report, Resume
-    /// Waiting Run), each queued to its existing slot and enabled as its hidden button is. Other
-    /// builds never call it.
-    void addLegacyChatFooterActions(QWidget* owner);
+    /// The chat page's footer action (D-C22), on @p owner's PanelChrome: Browser Control, which
+    /// opens the browser section in a dialog. Other builds never call it.
+    void addChatFooterActions(QWidget* owner);
     /// The browser section, moved into a window-modal dialog; it goes back to the rail when the
     /// dialog closes, so there is one implementation.
     void openBrowserControlDialog();
     void returnBrowserControlSection();
-    /// One old-chat tool in the footer menu: @p text queued to @p slot, mirroring @p source.
-    void addOldChatTool(const QString& text, QPushButton* source, void (AiAssistantPanel::*slot)());
-    /// Each old-chat tool enabled as its hidden button is (the menu's aboutToShow).
-    void syncOldChatTools();
     /// The status bar's words for the chat on the web host: whether the chat is open (or why
     /// not), the provider and model, and the access mode.
     [[nodiscard]] QString chatStatusDetails() const;
@@ -866,6 +859,8 @@ private:
     [[nodiscard]] QString currentAccessModeLabel() const;
     /// The words for @p mode the access box and the status bar use.
     [[nodiscard]] static QString accessModeText(ai::AiAccessMode mode);
+    /// The mode by the name the chat page's own picker gives it.
+    [[nodiscard]] static QString chatAccessModeText(ai::AiAccessMode mode);
     [[nodiscard]] static QString contextItemLabel(const ContextItem& item);
     [[nodiscard]] static QString contextItemKindLabel(ContextItem::Type type);
     void updateAccessStatus();
@@ -1273,11 +1268,8 @@ private:
     QPointer<QBoxLayout> m_browser_control_home_layout;
     int m_browser_control_home_index{0};
     QPointer<QDialog> m_browser_control_dialog;
-    // The chat page's footer actions and the old-chat tools menu, each action with its source.
+    // The chat page's footer action.
     QPushButton* m_browser_control_button{nullptr};
-    QPushButton* m_old_chat_tools_button{nullptr};
-    QMenu* m_old_chat_tools_menu{nullptr};
-    QList<QPair<QAction*, QPointer<QPushButton>>> m_old_chat_tools;
     // Empty in production (installer uses real Chrome-policy paths); the panel test seam
     // points it at a throwaway HKCU key + temp dir so button clicks never touch real Chrome.
     sak::win32mcp::ExtensionInstallConfig m_browser_extension_config;

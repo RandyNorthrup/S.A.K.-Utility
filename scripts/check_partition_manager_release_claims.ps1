@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Generates, or checks, the certification state block in docs/PARTITION_MANAGER_CERTIFICATION.md.

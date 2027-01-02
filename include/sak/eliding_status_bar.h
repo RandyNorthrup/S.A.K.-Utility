@@ -13,6 +13,7 @@
 /// what happened, and its end, which is usually the file or folder it names, with an ellipsis
 /// between them. The message itself (currentMessage(), messageChanged) is unchanged.
 
+#include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
 
 #include <QEvent>
@@ -40,7 +41,9 @@ public:
     /// The room a timed message has: from the left edge up to the first permanent widget shown
     /// beside it, as QStatusBar measures it.
     [[nodiscard]] QRect messageRect() const {
-        constexpr int kLeftMargin = 6;
+        // Where the text of the panel's own status starts: QStatusBar puts its first widget at 2,
+        // and the strip has kMarginTight inside. The text stays put when a message replaces it.
+        constexpr int kLeftMargin = ui::kMarginTiny + ui::kMarginTight;
         constexpr int kRightMargin = 12;
         constexpr int kGapBeforeWidget = 2;
         int right = width() - kRightMargin;

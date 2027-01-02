@@ -331,7 +331,8 @@ public:
         }
         m_process = new QProcess(this);
         m_process->setProgram(held->path);
-        // W-D9: never this process's working directory of the moment (data\webwd, W-D7).
+        // W-D9: never this process's working directory of the moment (the run folder's webwd,
+        // W-D7).
         m_process->setWorkingDirectory(sak::app_paths::childWorkingDirectory());
         m_process->setProcessEnvironment(config.environment);
         m_process->setProcessChannelMode(QProcess::SeparateChannels);

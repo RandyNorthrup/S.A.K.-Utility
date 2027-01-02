@@ -1,3 +1,6 @@
+# Copyright (c) 2025 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # SAK Utility Test Suite
 # Comprehensive testing configuration
 
@@ -330,7 +333,11 @@ add_test(NAME test_image_release_resolver COMMAND test_image_release_resolver
          -o "${TEST_OUTPUT_DIR}/test_image_release_resolver.txt,txt" -o -,txt
          WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
 
-add_executable(test_image_download_pipeline unit/test_image_download_pipeline.cpp)
+add_executable(test_image_download_pipeline
+    unit/test_image_download_pipeline.cpp
+    support/bundled_aria2c.h
+    support/loopback_http_server.h
+)
 set_target_properties(test_image_download_pipeline PROPERTIES
     AUTOMOC ON
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${SAK_MAIN_OUTPUT_DIR}"
@@ -342,6 +349,7 @@ target_link_libraries(test_image_download_pipeline PRIVATE
 target_include_directories(test_image_download_pipeline PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_compile_definitions(test_image_download_pipeline PRIVATE
     SAK_IMAGE_CATALOG_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/image_catalog"
+    SAK_ARIA2C_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../tools/uup/aria2c.exe"
 )
 add_test(NAME test_image_download_pipeline COMMAND test_image_download_pipeline
          -o "${TEST_OUTPUT_DIR}/test_image_download_pipeline.txt,txt" -o -,txt
@@ -623,6 +631,11 @@ target_link_libraries(test_partition_manager_core PRIVATE
 target_include_directories(test_partition_manager_core PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
+# A Release built without /GL, to save time, stopped at this file: its object passed the format's
+# section limit (C1128). Debug is built without /GL too.
+if(MSVC)
+    target_compile_options(test_partition_manager_core PRIVATE /bigobj)
+endif()
 target_compile_definitions(test_partition_manager_core PRIVATE
     SAK_PARTITION_FS_TEST_HOOKS QT_NO_KEYWORDS
     SAK_TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
@@ -1971,6 +1984,30 @@ set_tests_properties(test_window_input PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 message(STATUS "Added unit test: test_window_input")
 
+# test_main_window_surface - a web page coming into the main window does not make the window anew.
+# On the real desktop (_sak_lock_desktop_session): the offscreen platform has no Direct3D windows.
+add_executable(test_main_window_surface
+    unit/test_main_window_surface.cpp
+)
+sak_add_product_resources(test_main_window_surface)
+set_target_properties(test_main_window_surface PROPERTIES
+    AUTOMOC ON
+    AUTORCC ON
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${SAK_MAIN_OUTPUT_DIR}"
+)
+target_link_libraries(test_main_window_surface PRIVATE
+    sak_gui sak_ai_core sak_win32mcp sak_core sak_partition_fs sak_foundation
+    Qt6::Core Qt6::Widgets Qt6::Test
+    ${PLATFORM_LIBS}
+)
+target_include_directories(test_main_window_surface PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+add_test(NAME test_main_window_surface COMMAND test_main_window_surface
+         -o "${TEST_OUTPUT_DIR}/test_main_window_surface.txt,txt" -o -,txt
+         WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
+message(STATUS "Added unit test: test_main_window_surface")
+
 # test_accessibility_audit - what the audit holds a widget to, and that the app and its dialogs pass
 add_executable(test_accessibility_audit
     unit/test_accessibility_audit.cpp
@@ -2018,6 +2055,7 @@ target_include_directories(test_main_window_help PRIVATE
 # the site may say" block, read at test time.
 target_compile_definitions(test_main_window_help PRIVATE
     SAK_CERTIFICATION_DOC="${CMAKE_CURRENT_SOURCE_DIR}/../docs/PARTITION_MANAGER_CERTIFICATION.md"
+    SAK_THIRD_PARTY_LICENSES="${CMAKE_CURRENT_SOURCE_DIR}/../THIRD_PARTY_LICENSES.md"
 )
 add_test(NAME test_main_window_help COMMAND test_main_window_help
          -o "${TEST_OUTPUT_DIR}/test_main_window_help.txt,txt" -o -,txt
@@ -2693,17 +2731,15 @@ message(STATUS "Added unit test: test_ai_model_selection")
 # flow (against a loopback fake), and an accessible name on every control.
 add_executable(test_ai_accounts_dialog
     unit/test_ai_accounts_dialog.cpp
-    ${CMAKE_SOURCE_DIR}/src/gui/ai_accounts_dialog.cpp
-    ${CMAKE_SOURCE_DIR}/include/sak/ai_accounts_dialog.h
-    ../resources/ai.qrc
 )
+sak_add_product_resources(test_ai_accounts_dialog)
 set_target_properties(test_ai_accounts_dialog PROPERTIES
     AUTOMOC ON
     AUTORCC ON
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${SAK_MAIN_OUTPUT_DIR}"
 )
 target_link_libraries(test_ai_accounts_dialog PRIVATE
-    sak_ai_core sak_foundation
+    sak_gui sak_ai_core sak_win32mcp sak_core sak_partition_fs sak_foundation
     Qt6::Core Qt6::Widgets Qt6::Network Qt6::Test ${PLATFORM_LIBS}
 )
 target_include_directories(test_ai_accounts_dialog PRIVATE
@@ -4156,7 +4192,7 @@ message(STATUS "Added unit test: test_fuzz_backup_codec")
 
 # test_fuzz_uup_manifest_guard - deterministic mutation-fuzz of the UUP-dump aria2 manifest-entry
 # guard. The UUP dump JSON API is a third-party service; its fileName/url/sha1 fields are serialized
-# into an aria2 input manifest, so isSafeAria2FileEntry()/isValidSha1() are the injection boundary.
+# into an aria2 input manifest, so isSafeAria2FileEntry()/isValidSha256() are the injection boundary.
 # Asserts no crash/hang, determinism, that the guard agrees with an independent oracle, and above all
 # that an oracle-unsafe field is NEVER accepted. Mirrors test_uup_dump_api's link set.
 add_executable(test_fuzz_uup_manifest_guard
@@ -8782,6 +8818,8 @@ message(STATUS "Added unit test: test_uup_dump_api")
 # test_uup_iso_builder - phase defaults, cancel, weight constants
 add_executable(test_uup_iso_builder
     unit/test_uup_iso_builder.cpp
+    support/bundled_aria2c.h
+    support/loopback_http_server.h
 )
 set_target_properties(test_uup_iso_builder PROPERTIES
     AUTOMOC ON
@@ -8794,11 +8832,15 @@ target_link_libraries(test_uup_iso_builder PRIVATE
 target_include_directories(test_uup_iso_builder PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-# With SAK_CORE_TEST_HOOKS: the builder's four test-only members (inline, in the header) hand it
+# With SAK_CORE_TEST_HOOKS: the builder's test-only members (inline, in the header) hand it
 # aria2c's and the converter's output as its process readers would, and each tool's exit as its
 # finished() signal would, so the suite reads progress, failures and the finished-ISO checks with
-# no process started.
-target_compile_definitions(test_uup_iso_builder PRIVATE SAK_CORE_TEST_HOOKS)
+# no process started. The aria2c that ships is started with the builder's own arguments against a
+# loopback server.
+target_compile_definitions(test_uup_iso_builder PRIVATE
+    SAK_CORE_TEST_HOOKS
+    SAK_ARIA2C_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../tools/uup/aria2c.exe"
+)
 add_test(NAME test_uup_iso_builder COMMAND test_uup_iso_builder
          -o "${TEST_OUTPUT_DIR}/test_uup_iso_builder.txt,txt" -o -,txt
          WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
@@ -11713,6 +11755,13 @@ add_test(NAME test_bundle_smartmontools_rebundle
 set_tests_properties(test_bundle_smartmontools PROPERTIES TIMEOUT 60)
 set_tests_properties(test_bundle_smartmontools_rebundle PROPERTIES TIMEOUT 300)
 
+# The 7-Zip in the Chocolatey bundle is the pinned release, newer than the copy in Chocolatey's package:
+# an update of the bundle that brings the package's own back fails here. Nothing is downloaded.
+add_test(NAME test_bundle_7zip
+         COMMAND "${SAK_PWSH_EXECUTABLE}" -NoProfile -NonInteractive
+                 -File "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/bundle_7zip.ps1")
+set_tests_properties(test_bundle_7zip PROPERTIES TIMEOUT 60)
+
 # bundle_chat_ui.ps1 refuses a chat UI bundle zip that is not the pinned one, by its name first
 # (the real zip is not in the repository; planted zips are refused before anything is unpacked).
 add_test(NAME test_bundle_chat_ui
@@ -11910,6 +11959,13 @@ add_test(NAME test_web_host_test_labels
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_web_host_test_labels.py")
 set_tests_properties(test_web_host_test_labels PROPERTIES TIMEOUT 60)
 
+# scripts/license_headers.py: which files it refuses, and what --fix writes, over planted
+# repositories.
+add_test(NAME test_license_headers
+         COMMAND "${SAK_PYTHON_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_license_headers.py")
+set_tests_properties(test_license_headers PROPERTIES TIMEOUT 180)
+
 add_test(NAME test_plural_placeholders
          COMMAND "${SAK_PYTHON_EXECUTABLE}"
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_plural_placeholders.py")
@@ -11924,6 +11980,13 @@ add_test(NAME test_user_text_spelling
          COMMAND "${SAK_PYTHON_EXECUTABLE}"
                  "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_user_text_spelling.py")
 set_tests_properties(test_user_text_spelling PROPERTIES TIMEOUT 60)
+
+# What a release ships from other projects: the list .github/workflows/supply-chain.yml sends to
+# GitHub and looks up for advisories. Offline: every answer of a service is a fixture.
+add_test(NAME test_supply_chain
+         COMMAND "${SAK_PYTHON_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/unit/test_supply_chain.py")
+set_tests_properties(test_supply_chain PROPERTIES TIMEOUT 60)
 
 add_test(NAME test_run_clang_tidy
          COMMAND "${SAK_PYTHON_EXECUTABLE}"
@@ -12228,10 +12291,10 @@ add_test(NAME test_web_host_theme COMMAND test_web_host_theme
          -o "${TEST_OUTPUT_DIR}/test_web_host_theme.txt,txt" -o -,txt
          WORKING_DIRECTORY "${TEST_OUTPUT_DIR}")
 
-# The folders a run keeps below the data folder: the run folder's and data\webwd's DACLs (every
-# ACE read: no write right outside SYSTEM, Administrators and, not elevated, the person running
-# it), the run folder gone at exit even as the working directory, and data\webwd empty and never
-# a link (W-D7). No QtWebEngine.
+# The folders a run keeps below the data folder: the DACLs of the run folder and of the web host's
+# folder in it (every ACE read: no write right outside SYSTEM, Administrators and, not elevated, the
+# person running it), both gone at exit even as the working directory, and the web host's empty,
+# never a link, and not blocked by one another account left (W-D7). No QtWebEngine.
 add_executable(test_app_paths_run_folder unit/test_app_paths_run_folder.cpp)
 set_target_properties(test_app_paths_run_folder PROPERTIES
     AUTOMOC ON
@@ -12734,7 +12797,7 @@ set(_sak_labels_tooling
     test_pinned_download test_run_lizard_js_baseline
     test_cppcheck_qt_slot_classifier
     test_dialog_buttons_deferred
-    test_moc_raw_strings
+    test_moc_raw_strings test_supply_chain
     test_web_host_test_labels
     test_temp_folders_accepted test_temp_folders_unlisted_refused
     test_temp_folders_subdirectory_refused test_temp_folders_wrong_marker_refused
@@ -12747,12 +12810,12 @@ set(_sak_labels_tooling
     test_developer_environment test_developer_environment_windows_powershell
     test_vcpkg_visual_studio test_scan_secrets_temp
     test_powershell_syntax_gate test_powershell_syntax_gate_windows_powershell
-    test_bundle_smartmontools test_defender_clean_status
+    test_bundle_smartmontools test_bundle_7zip test_defender_clean_status
     test_bundle_chat_ui test_check_vendor_source_patch
     test_check_no_raw_hardware_identifiers test_check_no_raw_hardware_identifiers_windows_powershell
     test_check_child_working_directory test_check_child_working_directory_windows_powershell
     test_check_label_colons test_check_label_colons_windows_powershell test_remove_label_colons
-    test_repository_cleanup)
+    test_repository_cleanup test_license_headers)
 set(_sak_labels_cert test_apple_filesystem_capability_matrix
     test_partition_manager_code_digest test_partition_manager_row_evidence
     test_partition_manager_certification_status test_partition_manager_supplementary_wording
@@ -12859,7 +12922,7 @@ set(_sak_lock_portable_data_root
     test_quick_action_controller
     test_image_flasher_panel test_network_diagnostic_controller test_partition_manager_panel
     test_running_work_exit_guard test_app_installation_panel test_window_input test_app_theme
-    test_main_window_help test_ui_uniformity test_ui_uniformity_scaled
+    test_main_window_help test_main_window_surface test_ui_uniformity test_ui_uniformity_scaled
     test_single_instance_guard test_single_instance_app
     test_diagnostic_benchmark_panel test_advanced_uninstall_panel test_network_diagnostic_panel
     test_quick_action_panels test_file_management_explorer_panel
@@ -12882,7 +12945,8 @@ if(SAK_WEB_HOST)
 endif()
 set(_sak_lock_system_clipboard test_ai_transcript_view test_win32_mcp_server
     test_email_file_scanner_dialog)
-set(_sak_lock_desktop_session test_win32_mcp_server test_follow_scroll_controller)
+set(_sak_lock_desktop_session test_win32_mcp_server test_follow_scroll_controller
+    test_main_window_surface)
 set(_sak_lock_image_scratch test_partition_manager_core)
 # Timing-sensitive: wall-clock budgets, process deadlines, handle-growth soaks and child
 # process sessions whose bounds a fully loaded machine can exceed. Each runs alone.

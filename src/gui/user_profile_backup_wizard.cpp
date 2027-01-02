@@ -250,7 +250,6 @@ void UserProfileBackupSelectUsersPage::setupUi() {
 void UserProfileBackupSelectUsersPage::setupScanControls(QVBoxLayout* layout) {
     auto* scan_layout = new QHBoxLayout();
     m_scanButton = new QPushButton(tr("Scan Users"), this);
-    m_scanButton->setIcon(QIcon::fromTheme("view-refresh"));
     m_scanButton->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     connect(m_scanButton,
             &QPushButton::clicked,

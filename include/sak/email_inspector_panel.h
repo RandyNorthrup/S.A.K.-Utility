@@ -321,6 +321,7 @@ private:
     /// Empty/loading overlay for the item list. Shows a loading message while a folder
     /// page is being fetched, and an actionable empty message otherwise.
     ui::ViewEmptyState* m_item_empty_state{nullptr};
+    ui::ViewEmptyState* m_attachments_empty_state{nullptr};
     QComboBox* m_page_size_combo{nullptr};
     QToolButton* m_prev_page_button{nullptr};
     QToolButton* m_next_page_button{nullptr};

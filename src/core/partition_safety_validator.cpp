@@ -1772,16 +1772,14 @@ void validatePartitionTargetState(const PartitionDiskInfo& disk,
                  QStringLiteral("Target partition is read-only"));
     addBlockerIf(result,
                  disk.is_dynamic || disk.is_storage_spaces,
-                 QStringLiteral("Dynamic disks and Storage Spaces are read-only in v1"));
+                 QStringLiteral("Dynamic disks and Storage Spaces are read-only in S.A.K."));
     addBlockerIf(result,
                  blocksProtectedPartition(partition, operation.type),
+                 QStringLiteral("System, boot, EFI, MSR, and recovery partitions are protected"));
+    addBlockerIf(result,
+                 blocksCurrentOsDiskPartitionMutation(disk, operation.type),
                  QStringLiteral(
-                     "System, boot, EFI, MSR, and recovery partitions are protected in v1"));
-    addBlockerIf(
-        result,
-        blocksCurrentOsDiskPartitionMutation(disk, operation.type),
-        QStringLiteral(
-            "Destructive changes to a partition on the current OS disk are blocked in v1"));
+                     "Destructive changes to a partition on the current OS disk are blocked"));
     addBlockerIf(result,
                  hasLockedBitLockerVolume(partition) &&
                      operation.type != PartitionOperationType::BitLockerUnlock,
@@ -1923,7 +1921,7 @@ void validateNonNativeToolContentBlockers(const PartitionInfoEx& partition,
                  QStringLiteral("Format requires a partition identity"));
     addBlockerIf(result,
                  apfsFormatWithoutVolumeName(operation),
-                 QStringLiteral("An APFS volume needs a name: type one in Volume label"));
+                 QStringLiteral("An APFS volume needs a name: type one in Label"));
     addBlockerIf(
         result,
         nonNativeToolUnsupportedOperation(operation),
@@ -2431,10 +2429,10 @@ static void validateDiskStateBlockers(const PartitionDiskInfo& disk,
     addBlockerIf(result,
                  (disk.is_dynamic && !allowsDynamicDiskOperation(operation.type)) ||
                      disk.is_storage_spaces,
-                 QStringLiteral("Dynamic disks and Storage Spaces are read-only in v1"));
+                 QStringLiteral("Dynamic disks and Storage Spaces are read-only in S.A.K."));
     addBlockerIf(result,
                  blocksCurrentOsDiskMutation(disk, operation.type),
-                 QStringLiteral("Current OS disk destructive mutation is blocked in v1"));
+                 QStringLiteral("Destructive changes to the current OS disk are blocked"));
     addBlockerIf(result,
                  operation.type == PartitionOperationType::WipeDisk &&
                      (disk.is_system || disk.is_boot),
@@ -2476,8 +2474,7 @@ static void validateDiskStyleBlockers(const PartitionDiskInfo& disk,
                                       PartitionValidationResult* result) {
     addBlockerIf(result,
                  blocksDataDiskStyleConversion(disk, operation.type),
-                 QStringLiteral(
-                     "Data disk partition-style conversion requires an empty disk in v1"));
+                 QStringLiteral("Data disk partition-style conversion requires an empty disk"));
     addBlockerIf(result,
                  operation.type == PartitionOperationType::InitializeDisk &&
                      !disk.partitions.isEmpty(),
@@ -2834,14 +2831,14 @@ void PartitionSafetyValidator::validateUnallocatedOperation(const PartitionDiskI
         // is_system disk; guarding is_system alone would let a create land on the running
         // OS (is_boot) disk. Block both.
         result->blockers.append(
-            QStringLiteral("Creating partitions on current OS disk is blocked in v1"));
+            QStringLiteral("Creating partitions on the current OS disk is blocked"));
     }
     if (disk.is_read_only) {
         result->blockers.append(QStringLiteral("Target disk is read-only"));
     }
     if (disk.is_dynamic || disk.is_storage_spaces) {
         result->blockers.append(
-            QStringLiteral("Dynamic disks and Storage Spaces are read-only in v1"));
+            QStringLiteral("Dynamic disks and Storage Spaces are read-only in S.A.K."));
     }
 }
 

@@ -6,16 +6,19 @@ Thank you for your interest in contributing to S.A.K. Utility! This document pro
 
 - [Code of Conduct](#code-of-conduct)
 - [Getting Started](#getting-started)
-- [Development Setup](#development-setup)
 - [How to Contribute](#how-to-contribute)
+- [Sign off your commits](#sign-off-your-commits)
 - [Coding Standards](#coding-standards)
 - [Testing](#testing)
+- [Accessibility and language](#accessibility-and-language)
 - [Pull Request Process](#pull-request-process)
 
 ## Code of Conduct
 
 Everyone taking part in this project follows the [Code of Conduct](CODE_OF_CONDUCT.md). It also says how to report
-a problem.
+a problem. [GOVERNANCE.md](GOVERNANCE.md) says who decides what.
+
+**Found a security problem?** Do not open an issue. Report it privately: [SECURITY.md](SECURITY.md).
 
 ## Getting Started
 
@@ -25,7 +28,13 @@ a problem.
 - **Visual Studio 2022** with C++ Desktop Development
 - **CMake 3.28+**
 - **Qt 6.11.3** (msvc2022_64) - the version CI builds and releases with; CMake requires 6.11
+- **[vcpkg](https://vcpkg.io/)**, with its folder in the `VCPKG_ROOT` environment variable
+- **Python 3**, for the tests and the code checks
 - **Git**
+
+Everything but Visual Studio and Windows itself is free and open-source software.
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) shows how the program is built up. Read it before a first change.
 
 ### Setting Up Your Development Environment
 
@@ -44,7 +53,11 @@ a problem.
 
 4. **Configure CMake**:
    ```powershell
-   cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_PREFIX_PATH="C:/Qt/6.11.3/msvc2022_64"
+   cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+     -DCMAKE_PREFIX_PATH="C:/Qt/6.11.3/msvc2022_64" `
+     -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+     -DVCPKG_TARGET_TRIPLET=x64-windows `
+     -DVCPKG_APPLOCAL_DEPS=OFF
    ```
 
 5. **Build the project**:
@@ -62,6 +75,15 @@ a problem.
    ```
 
 ## How to Contribute
+
+### A good first change
+
+Small tasks for a start carry the label
+[good first issue](https://github.com/RandyNorthrup/S.A.K.-Utility/labels/good%20first%20issue). The sub-issues of
+[#24 (tests)](https://github.com/RandyNorthrup/S.A.K.-Utility/issues/24) are good places to start as well. Each says what
+to do and when it is done. Write a comment on the issue before you begin, so two people do not do the same work.
+
+Testing on a real PC, a clear bug report and a correction in the documents help just as much as code.
 
 ### Reporting Bugs
 
@@ -96,8 +118,10 @@ a problem.
 4. **Commit your changes**:
    ```powershell
    git add .
-   git commit -m "feat: Add awesome feature"
+   git commit -s -m "feat: Add awesome feature"
    ```
+
+   `-s` adds your [sign-off](#sign-off-your-commits).
 
    Use conventional commit messages:
    - `feat:` - New feature
@@ -114,6 +138,22 @@ a problem.
    ```
 
 6. **Create a Pull Request** on GitHub
+
+## Sign off your commits
+
+Every commit needs this line at the end of its message, with your own name and email:
+
+```text
+Signed-off-by: Your Name <you@example.com>
+```
+
+`git commit -s` adds it. With it you state the [Developer Certificate of Origin](https://developercertificate.org/): in
+short, that you wrote the change or may pass it on, and that it may be published under this project's
+[license](LICENSE). You keep the copyright to your work.
+
+Forgot it? `git commit --amend -s` adds it to the last commit, `git rebase --signoff dev` to all commits of your branch.
+
+This applies to every change from version 0.10.1 on, including the maintainer's own.
 
 ## Coding Standards
 
@@ -243,6 +283,7 @@ The tool rows below are NOT aspirational. Each names its tier (see [AGENTS.md](A
 | Cyclomatic complexity | CCN <=10 in C++ and JavaScript | `lizard-complexity` -- T1 changed files, T2 whole tree |
 | Magic numbers | Named `constexpr` constants | `magic-numbers` -- T2 whole tree |
 | Line length | <=100 columns | `clang-format` -- T1 changed files, T2 whole tree |
+| Copyright and license | Both lines at the top of each source file; `python scripts/license_headers.py --fix` adds them | `license-headers` -- T1 changed files, T2 whole tree |
 | Dead source functions | No unique unreferenced definition in `src/*.cpp` | `dead-code` -- T4 whole tree |
 | Naming | Case conventions (snake_case locals, `k` prefix for constants, `m_` members) | `readability-identifier-naming`, held by the clang-tidy ratchet (`scripts/clang_tidy_baseline.txt`) -- T2 for changed files, T4 for all. NOT enforced: "no abbreviations, no single-letter vars" -- `readability-identifier-length` is deliberately disabled (`.clang-tidy:142`, reason at line 102: it flags idiomatic `i`, `x`, `id`), so short names are a review convention, not a gate |
 | Nesting depth | <=3 levels | Code review (Lizard measures complexity, not nesting depth) |
@@ -316,6 +357,10 @@ target_include_directories(target_name
 
 ## Testing
 
+**New functionality comes with automated tests, in the same pull request.** A bug fix comes with a test that fails
+without the fix. Run it once without your fix and say in the pull request that it failed. A change without tests is
+merged only when a test is not possible, and the pull request says why.
+
 ### Running Tests
 
 ```powershell
@@ -357,15 +402,30 @@ QTEST_MAIN(TestExample)
 #include "test_example.moc"
 ```
 
+## Accessibility and language
+
+**Accessibility.** S.A.K. should be usable with the keyboard alone and with a screen reader.
+
+- Every control has a name, a visible focus and a place in the tab order. Nothing is said by color alone.
+- Text has a contrast of at least 4.5 to 1 in both themes (WCAG AA).
+- A test walks through the main window and the dialogs it can build, and fails on a control without a name
+  (`test_accessibility_audit`, and `--accessibility-audit` in CI). The other points are checked in the review.
+- Pictures in the documents have a text that says what they show.
+- No test with people who use a screen reader has been done yet. If you use one, your report helps a lot.
+
+**Language.** The program and its documents are in US English only. There are no translations yet, and no way to load one.
+To keep it possible, text a user sees is wrapped in `tr()`, and lists of names are sorted by the rules of the Windows
+language (`QString::localeAwareCompare`).
+
 ## Pull Request Process
 
 ### Before Submitting
 
 - [ ] Code follows style guidelines
 - [ ] All tests pass
-- [ ] New tests added for new features
-- [ ] Documentation updated (if needed)
-- [ ] Commit messages follow conventions
+- [ ] New functionality has tests, and a bug fix has a test that fails without it
+- [ ] Every document the change makes wrong is corrected
+- [ ] Commit messages follow conventions, and every commit is signed off
 - [ ] Commits are authored under your own name and email, never the maintainer's
 - [ ] The pull request targets `dev`, and has no merge conflicts with it
 - [ ] `VERSION` and the CHANGELOG's version headings are unchanged (release numbering is set at
@@ -379,39 +439,11 @@ AI-assisted contributions are welcome. If an AI agent helped, it must follow
 [AGENTS.md](AGENTS.md), including its section on working for an outside contributor, and you are
 responsible for checking what it claims.
 
-### PR Template
+### Review
 
-```markdown
-## Description
-Brief description of changes
-
-## Type of Change
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Breaking change
-- [ ] Documentation update
-
-## Testing
-- [ ] Tested on Windows 10/11
-- [ ] All unit tests pass
-- [ ] Manual testing completed
-
-## Screenshots (if applicable)
-Add screenshots showing UI changes
-
-## Checklist
-- [ ] Code follows style guidelines
-- [ ] Self-review completed
-- [ ] Comments added for complex code
-- [ ] Documentation updated
-```
-
-### Review Process
-
-1. Maintainers will review your PR
-2. Address any requested changes
-3. Once approved, PR will be merged
-4. Your contribution will be included in the next release!
+GitHub fills in the [template](.github/PULL_REQUEST_TEMPLATE.md) when you open the pull request.
+[docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) says how the review works, what is checked and what a change needs to be
+merged. Your change ships with the next release.
 
 ## Additional Resources
 
@@ -422,14 +454,12 @@ Add screenshots showing UI changes
 
 ## Recognition
 
-Contributors will be recognized in:
-- Release notes
-- README.md Contributors section
+The release notes name everyone whose change is in the release.
 
 ## Questions?
 
 - Open a [Discussion](https://github.com/RandyNorthrup/S.A.K.-Utility/discussions)
 - Create an [Issue](https://github.com/RandyNorthrup/S.A.K.-Utility/issues)
-- Contact the maintainers
+- Ask on [Discord](https://discord.gg/pMh2n9kSK3)
 
 Thank you for contributing to S.A.K. Utility!

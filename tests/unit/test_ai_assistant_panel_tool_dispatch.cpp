@@ -54,6 +54,7 @@
 #include "sak/partition_operation_planner.h"
 #include "sak/pst_parser.h"
 #include "sak/storage_inventory_worker.h"
+#include "sak/style_constants.h"
 #include "sak/uninstall_worker.h"
 #include "sak/widget_helpers.h"
 #include "sak/window_fitted_combo_box.h"
@@ -75,6 +76,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -1815,7 +1817,7 @@ private Q_SLOTS:
 
     void chatUnattendedConfirmationSaysWhatItRefuses() {
         const ai::UnattendedPrompt chat = ai::UnattendedSession::dangerPrompt();
-        QCOMPARE(chat.window_title, QStringLiteral("Turn On Unattended Full Access"));
+        QCOMPARE(chat.window_title, QStringLiteral("Turn On Unattended"));
         QCOMPARE(chat.body,
                  QStringLiteral("Unattended runs every other change without asking, but it never "
                                 "erases disks, changes partitions, edits boot settings or deletes "
@@ -1828,65 +1830,32 @@ private Q_SLOTS:
             AiAssistantPanel::legacyUnattendedPrompt().body.contains(QStringLiteral("still ask")));
     }
 
-    // The chat page's footer (D-C22): the old chat's tools are exactly Artifacts, Report and
-    // Resume Waiting Run, each enabled as its hidden button is.
-    void oldChatToolsMenuHasTheThreeToolsAndMirrorsTheirButtons() {
+    // The chat page's footer has Browser Control and nothing of the chat it replaced: "Old chat
+    // tools" was never enabled in the shipped app (the owner, 2026-12-31).
+    void theChatFooterHasBrowserControlOnly() {
         AiAssistantPanel panel;
         QWidget owner;
-        panel.addLegacyChatFooterActions(&owner);
-        const QList<QAction*> actions = panel.m_old_chat_tools_menu->actions();
-        QStringList texts;
-        for (const QAction* action : actions) {
-            texts << action->text();
-        }
-        QCOMPARE(texts,
-                 (QStringList{QStringLiteral("Artifacts"),
-                              QStringLiteral("Report"),
-                              QStringLiteral("Resume Waiting Run")}));
+        panel.addChatFooterActions(&owner);
         const PanelChrome* chrome = PanelChrome::find(&owner);
         QVERIFY(chrome != nullptr && chrome->footerActions() != nullptr);
-        panel.m_artifactsButton->setEnabled(true);
-        panel.m_resumeGateButton->setEnabled(false);
-        Q_EMIT panel.m_old_chat_tools_menu->aboutToShow();
-        QVERIFY(actions.at(0)->isEnabled());
-        QVERIFY(!actions.at(2)->isEnabled());
-        panel.m_resumeGateButton->setEnabled(true);
-        Q_EMIT panel.m_old_chat_tools_menu->aboutToShow();
-        QVERIFY(actions.at(2)->isEnabled());
-    }
-
-    // Each old-chat tool reaches its own existing slot, after the menu's call has returned.
-    void oldChatToolsEachReachTheirSlot() {
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        AiAssistantPanel panel;
-        QWidget owner;
-        panel.addLegacyChatFooterActions(&owner);
-        // A store with no chat open: Artifacts says its folder is unavailable.
-        panel.m_conversationStore =
-            std::make_shared<ai::ConversationStore>(dir.filePath(QStringLiteral("sessions")));
-        QSignalSpy log(&panel, &AiAssistantPanel::logOutput);
-        QSignalSpy status(&panel, &AiAssistantPanel::statusMessage);
-        const auto saw = [](const QSignalSpy& spy, const QString& words) {
-            return std::any_of(spy.cbegin(), spy.cend(), [&words](const QList<QVariant>& call) {
-                return call.at(0).toString().contains(words);
-            });
-        };
-        const QList<QAction*> actions = panel.m_old_chat_tools_menu->actions();
-        actions.at(0)->trigger();
-        QTRY_VERIFY(saw(log, QStringLiteral("Artifact folder unavailable")));
-        actions.at(1)->trigger();
-        QTRY_VERIFY(saw(status, QStringLiteral("before exporting a report")));
-        actions.at(2)->trigger();
-        QTRY_VERIFY(saw(status, QStringLiteral("No waiting AI run to resume")));
+        QStringList texts;
+        for (const auto* button : chrome->footerActions()->findChildren<QAbstractButton*>()) {
+            texts << button->text();
+        }
+        QCOMPARE(texts, QStringList{QStringLiteral("Browser Control")});
+        // An optional set-up step: it was filled blue, as a page's main action is.
+        QCOMPARE(panel.m_browser_control_button->styleSheet(), sak::ui::kSecondaryButtonStyle);
     }
 
     // Browser Control shows the rail's own section in a dialog and gives it back on close: one
     // implementation, wherever it is shown.
     void browserControlShowsTheRailSectionInADialogAndGivesItBack() {
+        const auto restore = qScopeGuard(
+            []() { sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Light); });
+        sak::ui::applyWindows11Theme(*qApp, sak::ui::AppThemeMode::Dark);
         AiAssistantPanel panel;
         QWidget owner;
-        panel.addLegacyChatFooterActions(&owner);
+        panel.addChatFooterActions(&owner);
         QWidget* section = panel.m_browser_control_section;
         QVERIFY(section != nullptr);
         QWidget* rail = section->parentWidget();
@@ -1898,6 +1867,18 @@ private Q_SLOTS:
         const QPointer<QDialog> dialog = panel.m_browser_control_dialog;
         QCOMPARE(section->parentWidget(), static_cast<QWidget*>(dialog.data()));
         QVERIFY(dialog->isAncestorOf(panel.m_browser_extension_button));
+        // The section has no fill of its own: in the dark theme it drew a lighter box in the middle
+        // of the dialog (screen check, 2027-01-01).
+        QTRY_VERIFY(section->isVisible());
+        const QImage shown = dialog->grab().toImage();
+        const QPoint corner = section->mapTo(dialog.data(), QPoint(0, 0));
+        QVERIFY(corner.x() > 1 && corner.y() > 1);
+        QCOMPARE(shown.pixelColor(corner + QPoint(1, 1)).name(),
+                 shown.pixelColor(corner - QPoint(2, 2)).name());
+        // The policy it writes is the computer's, so turning it on asks for administrator rights.
+        QVERIFY2(panel.m_browser_extension_button->toolTip().contains(
+                     QStringLiteral("needs administrator rights")),
+                 qPrintable(panel.m_browser_extension_button->toolTip()));
         dialog->reject();
         QCOMPARE(section->parentWidget(), rail);
         QVERIFY(panel.m_browser_control_home_layout->indexOf(section) >= 0);
@@ -1927,9 +1908,15 @@ private Q_SLOTS:
         QVERIFY2(details.contains(QStringLiteral("| Model: None chosen |")), qPrintable(details));
         // The chat's own mode (its host's), not the legacy access box.
         // The browser control state, from the same section the footer action shows (D-C22).
-        QVERIFY2(details.contains(QStringLiteral(" | Browser: ")), qPrintable(details));
-        QVERIFY2(details.contains(QStringLiteral("| Access: Assisted Full Access")),
+        QVERIFY2(details.contains(QStringLiteral(" | Browser control is off")),
                  qPrintable(details));
+        QCOMPARE(details.count(QStringLiteral("Browser")), qsizetype{1});
+        // Named as the chat page's picker names it: "Assisted", "Unattended".
+        QVERIFY2(details.contains(QStringLiteral("| Access: Assisted | ")), qPrintable(details));
+        QCOMPARE(AiAssistantPanel::chatAccessModeText(ai::AiAccessMode::ChatAndResearch),
+                 QStringLiteral("Chat and Research"));
+        QCOMPARE(AiAssistantPanel::chatAccessModeText(ai::AiAccessMode::UnattendedFullAccess),
+                 QStringLiteral("Unattended"));
         panel.m_chat_host.reset();
         panel.m_chat_selection.reset();
         // A Chat page that could not be built at all says why, never "Starting".

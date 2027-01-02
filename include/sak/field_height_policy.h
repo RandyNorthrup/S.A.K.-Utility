@@ -9,6 +9,7 @@
 #include <QString>
 
 class QAbstractButton;
+class QAbstractSpinBox;
 class QApplication;
 class QWidget;
 
@@ -63,6 +64,13 @@ inline constexpr const char* kFieldRowIconOnlyButtonProperty = "sakFieldRowIconO
 /// theme's own button padding left a 32 px square 2 px across, and Qt shrinks a tool button's icon
 /// to its contents box.
 [[nodiscard]] QString fieldRowIconOnlyButtonStyles();
+
+/// Starts a number, date or time box's text where a line edit's starts (kUiFieldTextInsetPx). Qt
+/// lays the text of a spin box whose style sheet places the arrows from the box's very edge and
+/// leaves the padding out (QStyleSheetStyle, SC_SpinBoxEditField), so the value touched the border
+/// on Windows 10 and sat half as far in as a line edit's on Windows 11. A date box with a calendar
+/// is laid out as a combo box, padding and all, and is left alone.
+void alignSpinBoxText(QAbstractSpinBox* box);
 
 /// Installs the policy: each standard field, field-row button and standard text button is
 /// kUiFieldHeight tall (a field-row icon-only button the kUiFieldHeight square), set when it is

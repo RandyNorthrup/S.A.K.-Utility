@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """scripts/web_bundle_manifest.py: what it writes, what --check refuses, and that it agrees with the host.
 
 The host side (include/sak/web_host_manifest.h) is proven by test_web_host_manifest over the fixture

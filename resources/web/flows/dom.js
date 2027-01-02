@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // S.A.K. Utility -- Workflows canvas: the DOM helpers every other file builds with.
 //
 // The page's CSP allows no inline script or style and its Trusted Types policy allows no HTML
@@ -61,9 +64,18 @@
     return node;
   }
 
+  // A list in the box that draws its arrow, the one every list in S.A.K. has (flows.css): the
+  // browser's own was another shape (screen check, 2027-01-01).
+  function selectBox(list) {
+    const box = el('span', 'select-box');
+    box.append(list);
+    return box;
+  }
+
   function labelled(labelText, control) {
     const wrap = el('label', 'field');
-    wrap.append(el('span', 'field-label', labelText), control);
+    wrap.append(el('span', 'field-label', labelText),
+      control.tagName === 'SELECT' ? selectBox(control) : control);
     return wrap;
   }
 
@@ -121,16 +133,32 @@
     return box;
   }
 
-  // Every control below container read-only (a built-in workflow).
+  // Every control below container read-only (a built-in workflow). A text keeps its normal color,
+  // and can be scrolled, selected and copied: disabled, it was too faint to read.
   function setReadOnly(container, readOnly) {
     container.querySelectorAll('input, select, textarea, .btn-edit').forEach(function (control) {
-      control.disabled = readOnly;
+      if (control.matches('textarea, input:not([type="checkbox"])')) {
+        control.readOnly = readOnly;
+      } else {
+        control.disabled = readOnly;
+      }
     });
   }
 
   // "1 error", "3 errors".
   NS.counted = function (count, noun) {
     return count + ' ' + noun + (count === 1 ? '' : 's');
+  };
+
+  // A name from the schema as a person reads it: "system_change" is "system change", as the
+  // library's outline says it.
+  NS.words = function (name) {
+    return String(name || '').replace(/_/g, ' ');
+  };
+
+  // Those names as a list to choose from.
+  NS.wordOptions = function (names) {
+    return names.map(function (name) { return { value: name, label: NS.words(name) }; });
   };
 
   NS.dom = {
@@ -145,6 +173,7 @@
     textArea: textArea,
     numberInput: numberInput,
     select: select,
+    selectBox: selectBox,
     checkbox: checkbox,
     setReadOnly: setReadOnly
   };

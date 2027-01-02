@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // S.A.K. Utility -- Workflows canvas: the open workflow and every edit made to it.
 //
 // The page edits a copy of the stored document. Nothing here decides what is valid: S.A.K.

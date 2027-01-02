@@ -10,6 +10,7 @@
 #include "sak/email_constants.h"
 #include "sak/email_inspector_controller.h"
 #include "sak/email_safe_text_browser.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
@@ -355,7 +356,7 @@ void EmailContactsDialog::onItemsLoaded(uint64_t /*folder_id*/,
     if (m_folders_loaded >= m_folder_ids.size()) {
         loadContactDetails();
         filterContacts(m_search_edit->text());
-        QString status = tr("%1 contacts").arg(m_all_contacts.size());
+        QString status = countOf(m_all_contacts.size(), tr("contact"), tr("contacts"));
         if (m_truncated) {
             status += QLatin1Char(' ');
             status += tr("(list truncated to bound memory)");

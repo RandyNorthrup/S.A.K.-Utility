@@ -170,8 +170,7 @@ QString EmailFileScannerDialog::selectedFilePath() const {
 void EmailFileScannerDialog::setupResultsTable(QVBoxLayout* layout) {
     m_results_group = new QGroupBox(tr("Email files"), this);
     auto* group_layout = new QVBoxLayout(m_results_group);
-    group_layout->setContentsMargins(
-        ui::kMarginTight, ui::kMarginMedium, ui::kMarginTight, ui::kMarginTight);
+    useGroupBoxPadding(group_layout);
     group_layout->setSpacing(ui::kSpacingTight);
     m_results_table = new QTableWidget(m_results_group);
     m_results_table->setAccessibleName(tr("Email files found"));

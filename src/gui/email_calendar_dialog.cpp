@@ -13,6 +13,7 @@
 #include "sak/email_inspector_controller.h"
 #include "sak/email_preview_pane.h"
 #include "sak/email_safe_text_browser.h"
+#include "sak/format_utils.h"
 #include "sak/io_write_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/message_box_helpers.h"
@@ -1896,8 +1897,8 @@ void EmailCalendarDialog::updateStatusLabel() {
             ++visible;
         }
     }
-    QString text = (visible == total) ? tr("%1 events").arg(total)
-                                      : tr("%1 of %2 events (filtered)").arg(visible).arg(total);
+    const QString events = countOf(total, tr("event"), tr("events"));
+    QString text = (visible == total) ? events : tr("%1 of %2 (filtered)").arg(visible).arg(events);
     if (m_load_truncated) {
         text += tr(" (partial view: a folder exceeded the display cap)");
     }

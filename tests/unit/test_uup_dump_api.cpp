@@ -9,6 +9,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -17,6 +19,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 
 namespace {
 
@@ -211,12 +214,13 @@ private Q_SLOTS:
     // -- FileInfo defaults -----------------------------------------
     void fileInfo_defaults();
 
-    // -- SHA-1 validation (B10-20) ---------------------------------
-    void isValidSha1_acceptsWellFormed();
-    void isValidSha1_rejectsMalformed();
+    // -- SHA-256 validation (B10-20) ---------------------------------
+    void isValidSha256_acceptsWellFormed();
+    void isValidSha256_rejectsMalformed();
+    void aSetWithAFileWithoutASha256IsRefused();
 
     // -- isSafeAria2FileEntry (aria2 manifest injection guard) -----
-    // fileName/url/sha1 are serialized into an attacker-influenced aria2 input
+    // fileName/url/sha256 are serialized into an attacker-influenced aria2 input
     // manifest; each slot pins one rejection predicate (or a scan boundary) with
     // a positive (accept) and a negative (reject) case.
     void isSafeAria2FileEntry_acceptsNormalEntry();
@@ -227,7 +231,7 @@ private Q_SLOTS:
     void isSafeAria2FileEntry_rejectsReservedDeviceName();
     void isSafeAria2FileEntry_rejectsControlCharInFileName();
     void isSafeAria2FileEntry_rejectsControlCharInUrl();
-    void isSafeAria2FileEntry_rejectsControlCharInSha1();
+    void isSafeAria2FileEntry_rejectsControlCharInSha256();
     void isSafeAria2FileEntry_controlCharBoundary();
 };
 
@@ -452,7 +456,7 @@ void TestUupDumpApi::aPassingServiceErrorIsAskedOnceMore() {
             result.success = true;
             result.http_status = 200;
             result.body = QByteArrayLiteral(
-                R"json({"response":{"updateName":"Windows 11","files":{"a.cab":{"sha1":"0123456789abcdef0123456789abcdef01234567","size":"1","url":"https://example.test/a.cab"}}}})json");
+                R"json({"response":{"updateName":"Windows 11","files":{"a.cab":{"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size":"1","url":"https://example.test/a.cab"}}}})json");
             return std::optional{result};
         });
         UupDumpApi api;
@@ -752,43 +756,107 @@ void TestUupDumpApi::buildInfo_defaults() {
 void TestUupDumpApi::fileInfo_defaults() {
     UupDumpApi::FileInfo info;
     QVERIFY(info.fileName.isEmpty());
-    QVERIFY(info.sha1.isEmpty());
+    QVERIFY(info.sha256.isEmpty());
     QCOMPARE(info.size, static_cast<qint64>(0));
     QVERIFY(info.url.isEmpty());
 }
 
 // ===================================================================
-// SHA-1 validation (B10-20)
+// SHA-256 validation (B10-20)
 // ===================================================================
 
-void TestUupDumpApi::isValidSha1_acceptsWellFormed() {
-    // 40 hex chars, lower/upper/mixed case.
-    QVERIFY(UupDumpApi::isValidSha1(QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd80709")));
-    QVERIFY(UupDumpApi::isValidSha1(QStringLiteral("DA39A3EE5E6B4B0D3255BFEF95601890AFD80709")));
-    QVERIFY(UupDumpApi::isValidSha1(QStringLiteral("Da39A3ee5e6B4b0d3255bFEF95601890afd80709")));
+void TestUupDumpApi::isValidSha256_acceptsWellFormed() {
+    // 64 hex chars, lower/upper/mixed case.
+    const QString digest =
+        QStringLiteral("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    QVERIFY(UupDumpApi::isValidSha256(digest));
+    QVERIFY(UupDumpApi::isValidSha256(digest.toUpper()));
+    QVERIFY(UupDumpApi::isValidSha256(digest.left(32).toUpper() + digest.mid(32)));
 }
 
-void TestUupDumpApi::isValidSha1_rejectsMalformed() {
-    QVERIFY(!UupDumpApi::isValidSha1(QString()));                        // empty
-    QVERIFY(!UupDumpApi::isValidSha1(QStringLiteral("da39a3ee")));       // too short
-    QVERIFY(!UupDumpApi::isValidSha1(
-        QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd80709aa")));  // too long
-    QVERIFY(!UupDumpApi::isValidSha1(
-        QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd8070g")));    // non-hex 'g'
+void TestUupDumpApi::isValidSha256_rejectsMalformed() {
+    QVERIFY(!UupDumpApi::isValidSha256(QString()));                   // empty
+    QVERIFY(!UupDumpApi::isValidSha256(QStringLiteral("e3b0c442")));  // too short
+    // A well-formed SHA-1 is not one: the service sends it beside the SHA-256, and two files with
+    // the same SHA-1 can be made.
+    QVERIFY(!UupDumpApi::isValidSha256(QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd80709")));
+    const QString base63 =
+        QStringLiteral("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b85");
+    QCOMPARE(base63.size(), qsizetype(63));
+    QVERIFY(!UupDumpApi::isValidSha256(base63));                         // one short
+    QVERIFY(!UupDumpApi::isValidSha256(base63 + QStringLiteral("55")));  // one long
     // The characters immediately OUTSIDE each accepted range: '/' one below '0', ':' one above
-    // '9', '@' one below 'A', 'G' one above 'F', '`' one below 'a'. 'g' alone probes a single
-    // endpoint; widening any range by one (e.g. `ch <= ':'`) ships green and lets a non-hex
-    // "digest" through the integrity gate that is the sole justification for the plain-HTTP CDN
-    // allowance.
-    const QString base39 = QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd8070");
-    QCOMPARE(base39.size(), qsizetype(39));
-    for (const QChar bad : {QChar(u'/'), QChar(u':'), QChar(u'@'), QChar(u'G'), QChar(u'`')}) {
-        const QString candidate = base39 + bad;
-        QCOMPARE(candidate.size(), qsizetype(40));
-        QVERIFY2(!UupDumpApi::isValidSha1(candidate), qPrintable(candidate));
+    // '9', '@' one below 'A', 'G' one above 'F', '`' one below 'a', 'g' one above 'f'. Widening
+    // any range by one (e.g. `ch <= ':'`) would let a non-hex "digest" through the integrity gate
+    // that is the sole justification for the plain-HTTP CDN allowance.
+    for (const QChar bad : {QChar(u'/'),
+                            QChar(u':'),
+                            QChar(u'@'),
+                            QChar(u'G'),
+                            QChar(u'`'),
+                            QChar(u'g'),
+                            QChar(u' ')}) {
+        const QString candidate = base63 + bad;
+        QCOMPARE(candidate.size(), qsizetype(64));
+        QVERIFY2(!UupDumpApi::isValidSha256(candidate), qPrintable(candidate));
     }
-    QVERIFY(!UupDumpApi::isValidSha1(
-        QStringLiteral("da39a3ee5e6b4b0d3255 fef95601890afd80709")));  // embedded space
+}
+
+// The service sends SHA-1 and SHA-256 for each file. Microsoft's CDN answers over plain HTTP, so
+// one file without a SHA-256 refuses the whole set, also when its SHA-1 is there.
+void TestUupDumpApi::aSetWithAFileWithoutASha256IsRefused() {
+    const QString good =
+        QStringLiteral("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    for (const QString& sha256 : {good, QString(), good.left(40)}) {
+        sak::ScopedNetworkMetadataFaultInjector inject([&good, &sha256](const auto&) {
+            const auto file = [](const QString& checksum) {
+                QJsonObject entry{
+                    {QStringLiteral("sha1"),
+                     QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd80709")},
+                    {QStringLiteral("size"), QStringLiteral("1")},
+                    {QStringLiteral("url"),
+                     QStringLiteral("http://dl.delivery.mp.microsoft.com/file")},
+                };
+                if (!checksum.isEmpty()) {
+                    entry.insert(QStringLiteral("sha256"), checksum);
+                }
+                return entry;
+            };
+            const QJsonObject response{
+                {QStringLiteral("updateName"), QStringLiteral("Windows 11")},
+                {QStringLiteral("files"),
+                 QJsonObject{{QStringLiteral("a.cab"), file(good)},
+                             {QStringLiteral("b.esd"), file(sha256)}}},
+            };
+            sak::NetworkTransferResult result;
+            result.success = true;
+            result.http_status = 200;
+            result.body = QJsonDocument(QJsonObject{{QStringLiteral("response"), response}})
+                              .toJson(QJsonDocument::Compact);
+            return std::optional{result};
+        });
+        UupDumpApi api;
+        QSignalSpy error_spy(&api, &UupDumpApi::apiError);
+        QSignalSpy files_spy(&api, &UupDumpApi::filesFetched);
+        api.getFiles(QStringLiteral("uuid-1"),
+                     QStringLiteral("en-us"),
+                     QStringLiteral("PROFESSIONAL"));
+        QTRY_VERIFY_WITH_TIMEOUT(error_spy.count() + files_spy.count() > 0, 15'000);
+        if (sha256 == good) {
+            QCOMPARE(error_spy.count(), 0);
+            QCOMPARE(files_spy.count(), 1);
+            const auto files = files_spy.first().at(1).value<QList<UupDumpApi::FileInfo>>();
+            QCOMPARE(files.size(), 2);
+            QCOMPARE(files.first().sha256, good);
+        } else {
+            QCOMPARE(files_spy.count(), 0);
+            QCOMPARE(error_spy.count(), 1);
+            const QString message = error_spy.first().first().toString();
+            QVERIFY2(message.contains(QStringLiteral("1 of 2 entries rejected")) &&
+                         message.contains(QStringLiteral("SHA-256")),
+                     qPrintable(message));
+        }
+    }
 }
 
 // ===================================================================
@@ -803,7 +871,8 @@ UupDumpApi::FileInfo safeBaselineEntry() {
     UupDumpApi::FileInfo info;
     info.fileName = QStringLiteral("core_en-us.esd");
     info.url = QStringLiteral("https://amd64.uup.microsoft.com/core_en-us.esd");
-    info.sha1 = QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    info.sha256 =
+        QStringLiteral("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     info.size = 12'345;
     return info;
 }
@@ -930,11 +999,10 @@ void TestUupDumpApi::isSafeAria2FileEntry_rejectsControlCharInUrl() {
     QVERIFY(!UupDumpApi::isSafeAria2FileEntry(e));
 }
 
-void TestUupDumpApi::isSafeAria2FileEntry_rejectsControlCharInSha1() {
+void TestUupDumpApi::isSafeAria2FileEntry_rejectsControlCharInSha256() {
     auto e = safeBaselineEntry();
     // A control char in the checksum field is likewise serialized -> must be rejected.
-    e.sha1 = QStringLiteral("da39a3ee5e6b4b0d3255bfef95601890afd8") + QChar(u'\n') +
-             QStringLiteral("0709");
+    e.sha256 = e.sha256.left(60) + QChar(u'\n') + e.sha256.mid(61);
     QVERIFY(!UupDumpApi::isSafeAria2FileEntry(e));
 }
 

@@ -12,7 +12,9 @@
 
 #include "sak/advanced_search_panel.h"
 #include "sak/color_constants.h"
+#include "sak/field_height_policy.h"
 #include "sak/file_explorer_style_constants.h"
+#include "sak/screen_fit.h"
 #include "sak/style_constants.h"
 #include "sak/widget_helpers.h"
 #include "sak/window_fitted_combo_box.h"
@@ -36,6 +38,8 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
+#include <QScreen>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStatusBar>
@@ -62,6 +66,9 @@ constexpr int kWhiteLightnessFloor = 230;
 constexpr int kMinTickPixels = 6;
 constexpr int kMinFilledBoxPixels = 40;
 constexpr int kDisabledLightnessGap = 40;
+/// A hint is muted to begin with, so it has less to lose than a field's text.
+constexpr int kDimmedInkGap = 25;
+constexpr int kFieldWindowWidthPx = 260;
 constexpr int kHeightTolerancePx = 2;
 constexpr int kSubmenuArrowGapPx = 10;
 constexpr int kTextDarknessThreshold = 160;
@@ -185,10 +192,17 @@ private Q_SLOTS:
     void selectedInputTextIsReadable();
     void disabledInputsLookDisabled_data();
     void disabledInputsLookDisabled();
+    void aDisabledFieldDimsItsHintAndItsArrow_data();
+    void aDisabledFieldDimsItsHintAndItsArrow();
+    void aMenusGroupsHaveALineBetweenThem_data();
+    void aMenusGroupsHaveALineBetweenThem();
     void itemViewsDrawNoBlackFocusFrame();
     void selectedRowIsOneShadeInEveryView();
     void selectedTableRowHasNoGapsAtCellCorners();
     void spinBoxesAndDateEditsAreAsTallAsCombos();
+    void numberBoxTextStartsWhereALineEditsDoes_data();
+    void numberBoxTextStartsWhereALineEditsDoes();
+    void noDialogOpensTallerThanItsScreen();
     void placeholderTextReachesAa();
     void plainContainersTakeTheirParentsSurface();
     void groupBoxesCardsAndTabPanesShareOneBorder();
@@ -196,6 +210,7 @@ private Q_SLOTS:
     void groupBoxTitleStopsTheBorder_data();
     void groupBoxTitleStopsTheBorder();
     void statusBarLinkButtonsHaveNoButtonFill();
+    void submenuArrowClearsTheLongestLabel_data();
     void submenuArrowClearsTheLongestLabel();
     void explorerChromeButtonsShowTheirOwnState();
     void textTokensReachAaOnTheLightPage();
@@ -413,6 +428,77 @@ void ThemeWidgetStatesTests::disabledInputsLookDisabled() {
     }
 }
 
+void ThemeWidgetStatesTests::aDisabledFieldDimsItsHintAndItsArrow_data() {
+    checkedCheckBoxDrawsATick_data();
+}
+
+// A disabled field's text went gray, but its hint and its arrow stayed as on a field that is on:
+// Advanced Search while it runs, OST Converter's filters (screen check, 2027-01-01).
+void ThemeWidgetStatesTests::aDisabledFieldDimsItsHintAndItsArrow() {
+    QFETCH(AppThemeMode, mode);
+    sak::ui::applyWindows11Theme(*qApp, mode);
+    const bool dark = mode == AppThemeMode::Dark;
+    const auto inkOf = [dark](QWidget* field, const QRect& area) {
+        const QImage image = field->grab().toImage();
+        return (dark ? lightestPixel(image, area) : darkestPixel(image, area)).lightness();
+    };
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* hint = new QLineEdit(&window);
+    hint->setPlaceholderText(QStringLiteral("MMMM Filter by sender"));
+    const QList<QWidget*> fields{
+        hint, new QComboBox(&window), new QSpinBox(&window), new QDateEdit(&window)};
+    for (QWidget* field : fields) {
+        layout->addWidget(field);
+    }
+    window.resize(kFieldWindowWidthPx, window.sizeHint().height());
+    // The focus is on none of them: a focused field has no hint.
+    window.setFocusPolicy(Qt::StrongFocus);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.setFocus();
+    for (QWidget* field : fields) {
+        // The hint's text, or the arrow's end of the field inside its border.
+        const QRect area = field == hint ? field->rect().adjusted(8, 6, -8, -6)
+                                         : QRect(field->width() - 20, 6, 14, field->height() - 12);
+        const int on = inkOf(field, area);
+        field->setEnabled(false);
+        const int off = inkOf(field, area);
+        const int dimmed = dark ? on - off : off - on;
+        QVERIFY2(dimmed >= kDimmedInkGap,
+                 qPrintable(QStringLiteral("%1: ink %2 when on, %3 when off")
+                                .arg(QString::fromLatin1(field->metaObject()->className()))
+                                .arg(on)
+                                .arg(off)));
+    }
+}
+
+void ThemeWidgetStatesTests::aMenusGroupsHaveALineBetweenThem_data() {
+    checkedCheckBoxDrawsATick_data();
+}
+
+// Qt's own line was (15,21,34) on the dark menu's (23,32,51): the groups ran together (screen
+// check, 2027-01-01). It is the menu's border color now, in both themes.
+void ThemeWidgetStatesTests::aMenusGroupsHaveALineBetweenThem() {
+    QFETCH(AppThemeMode, mode);
+    sak::ui::applyWindows11Theme(*qApp, mode);
+    QMenu menu;
+    menu.addAction(QStringLiteral("Split Pane"));
+    QAction* line = menu.addSeparator();
+    menu.addAction(QStringLiteral("Close Pane"));
+    menu.ensurePolished();
+    menu.adjustSize();
+    const QImage image = menu.grab().toImage();
+    const QRect row = menu.actionGeometry(line);
+    const QColor expected = token(mode == AppThemeMode::Dark ? sak::ui::kColorDarkBorderDefault
+                                                             : sak::ui::kColorBorderDefault);
+    int painted = 0;
+    for (int y = row.top(); y <= row.bottom(); ++y) {
+        painted += QColor(image.pixel(row.center().x(), y)) == expected ? 1 : 0;
+    }
+    QCOMPARE(painted, 1);
+}
+
 // Every item view drew a 1px black frame round the current item. The frame is gone; the
 // selection shows the current row.
 void ThemeWidgetStatesTests::itemViewsDrawNoBlackFocusFrame() {
@@ -522,6 +608,79 @@ void ThemeWidgetStatesTests::spinBoxesAndDateEditsAreAsTallAsCombos() {
              qPrintable(QStringLiteral("date edit %1 vs combo %2")
                             .arg(date->sizeHint().height())
                             .arg(reference)));
+}
+
+void ThemeWidgetStatesTests::numberBoxTextStartsWhereALineEditsDoes_data() {
+    QTest::addColumn<QString>("style_name");
+    QTest::newRow("Windows 11") << QStringLiteral("windows11");
+    QTest::newRow("Windows 10") << QStringLiteral("windowsvista");
+}
+
+// Qt leaves a styled spin box's padding out of its text's place, so the value touched the left
+// border on Windows 10 (screen check, 2027-01-01). Read back by pixel, on the style each Windows
+// takes: the same digit in a line edit and in a number box starts on the same column.
+void ThemeWidgetStatesTests::numberBoxTextStartsWhereALineEditsDoes() {
+    QFETCH(QString, style_name);
+    QStyle* style = QStyleFactory::create(style_name);
+    QVERIFY2(style != nullptr, qPrintable(style_name));
+    QApplication::setStyle(style);
+    const auto restore = qScopeGuard([this] { initTestCase(); });
+    sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Light);
+
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* line = new QLineEdit(QStringLiteral("8"), &window);
+    auto* spin = new QSpinBox(&window);
+    spin->setValue(8);
+    for (QWidget* field : {static_cast<QWidget*>(line), static_cast<QWidget*>(spin)}) {
+        field->setFocusPolicy(Qt::NoFocus);  // no cursor and no selection over the digit
+        field->setFixedHeight(sak::ui::kUiFieldHeight);
+        layout->addWidget(field);
+    }
+    sak::ui::alignSpinBoxText(spin);
+    const auto firstInk = [&window](QWidget* field) {
+        const QImage image = shot(window, field);
+        constexpr int kPastTheBorder = 3;
+        constexpr int kClearOfTheCorners = 8;
+        for (int x = kPastTheBorder; x < image.width() / 2; ++x) {
+            for (int y = kClearOfTheCorners; y < image.height() - kClearOfTheCorners; ++y) {
+                if (QColor(image.pixel(x, y)).lightness() < kTextDarknessThreshold) {
+                    return x;
+                }
+            }
+        }
+        return -1;
+    };
+    const int line_ink = firstInk(line);
+    QVERIFY(line_ink > sak::ui::kUiFieldTextInsetPx);
+    QCOMPARE(firstInk(spin), line_ink);
+}
+
+// A dialog taller than the screen opened with its buttons under the taskbar: several ask for 650
+// to 740 px, and a 1920x1080 laptop at 150% has about 670 px free (screen check, 2027-01-01).
+void ThemeWidgetStatesTests::noDialogOpensTallerThanItsScreen() {
+    sak::ui::installDialogScreenFit(*qApp);
+    QDialog dialog;
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QTextEdit(&dialog));
+    const QRect room = dialog.screen()->availableGeometry();
+    dialog.resize(400, room.height() * 2);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY2(room.contains(dialog.frameGeometry()),
+             qPrintable(QStringLiteral("the dialog is at y=%1 and %2 px tall on a screen with %3 "
+                                       "px free")
+                            .arg(dialog.frameGeometry().top())
+                            .arg(dialog.frameGeometry().height())
+                            .arg(room.height())));
+    QCOMPARE(dialog.width(), 400);
+    dialog.close();
+    // One that fits is left as it was made.
+    QDialog small;
+    small.resize(400, 300);
+    small.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&small));
+    QCOMPARE(small.size(), QSize(400, 300));
 }
 
 // Placeholder text came from the text color at half strength (2.6-3.4:1). It is the muted token,
@@ -722,8 +881,22 @@ void ThemeWidgetStatesTests::statusBarLinkButtonsHaveNoButtonFill() {
     QCOMPARE(QColor(window_image.pixel(inside)).name(), page.name());
 }
 
-// "Export ALL Mail Folders as" ran into its submenu arrow.
+void ThemeWidgetStatesTests::submenuArrowClearsTheLongestLabel_data() {
+    QTest::addColumn<QString>("style_name");
+    QTest::newRow("Windows 11") << QStringLiteral("windows11");
+    QTest::newRow("Windows 10") << QStringLiteral("windowsvista");
+}
+
+// "Export ALL Mail Folders as" ran into its submenu arrow, and on Windows 10 the arrow was Qt's
+// filled triangle (screen check, 2027-01-01).
 void ThemeWidgetStatesTests::submenuArrowClearsTheLongestLabel() {
+    QFETCH(QString, style_name);
+    QStyle* style = QStyleFactory::create(style_name);
+    QVERIFY2(style != nullptr, qPrintable(style_name));
+    QApplication::setStyle(style);
+    const auto restore = qScopeGuard([this] { initTestCase(); });
+    sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Light);
+
     QMenu menu;
     auto* sub = new QMenu(QStringLiteral("Export ALL Mail Folders as"), &menu);
     sub->addAction(QStringLiteral("MBOX"));
@@ -759,6 +932,10 @@ void ThemeWidgetStatesTests::submenuArrowClearsTheLongestLabel() {
     const int gap = arrow_left - x - 1;
     QVERIFY2(gap >= kSubmenuArrowGapPx,
              qPrintable(QStringLiteral("%1 px between the label and the arrow").arg(gap)));
+    // A chevron's left edge is its two ends; a filled triangle's has ink in the middle too.
+    const QColor middle(image.pixel(arrow_left, item.center().y()));
+    QVERIFY2(middle.lightness() >= kTextDarknessThreshold,
+             qPrintable(QStringLiteral("the arrow is filled: %1").arg(middle.name())));
 }
 
 // The explorer's chrome rules wrote each state once after a list of five selectors; the state
@@ -925,6 +1102,7 @@ void ThemeWidgetStatesTests::tableHeadersKeepOneWeightWhileARowIsSelected() {
 // S26: the theme's "* { font-size: 10pt }" overrode the header title's QFont, so page titles drew
 // at 10pt under 13pt card titles.
 void ThemeWidgetStatesTests::pageTitlesAreSectionSized() {
+    sak::ui::applyWindows11Theme(*qApp, AppThemeMode::Light);
     QWidget page;
     auto* layout = new QVBoxLayout(&page);
     const auto header = sak::createDynamicPanelHeader(
@@ -934,6 +1112,23 @@ void ThemeWidgetStatesTests::pageTitlesAreSectionSized() {
     header.titleLabel->ensurePolished();
     QCOMPARE(header.titleLabel->font().pointSizeF(), double(sak::ui::kFontSizeSection));
     QVERIFY(header.titleLabel->font().bold());
+
+    // The title and the line under it begin at one edge: both texts start with a straight stem.
+    const auto firstInk = [](QLabel* label) {
+        const QImage image = label->grab().toImage();
+        for (int x = 0; x < image.width(); ++x) {
+            for (int y = 0; y < image.height(); ++y) {
+                if (qGray(image.pixel(x, y)) < kTextDarknessThreshold) {
+                    return x;
+                }
+            }
+        }
+        return -1;
+    };
+    const int title_start = firstInk(header.titleLabel);
+    QVERIFY(title_start >= 0);
+    QVERIFY(firstInk(header.subtitleLabel) >= 0);
+    QVERIFY(qAbs(firstInk(header.subtitleLabel) - title_start) <= 1);
 }
 
 // F26: QTextDocument ignores a CSS border on <hr> and drew the rule in the text color.

@@ -8,6 +8,7 @@
 #include "sak/email_preview_content.h"
 
 #include "sak/color_constants.h"
+#include "sak/format_utils.h"
 #include "sak/layout_constants.h"
 #include "sak/pst_recurrence.h"
 #include "sak/style_constants.h"
@@ -309,7 +310,9 @@ QString journalHeaderHtml(const PstItemDetail& detail) {
     html += journalDatesHtml(detail);
     if (detail.journal_duration_minutes > 0) {
         html += fieldHtml(QStringLiteral("Duration"),
-                          QStringLiteral("%1 minutes").arg(detail.journal_duration_minutes));
+                          countOf(detail.journal_duration_minutes,
+                                  QStringLiteral("minute"),
+                                  QStringLiteral("minutes")));
     }
     return html + ruleHtml() + QStringLiteral("</div>");
 }

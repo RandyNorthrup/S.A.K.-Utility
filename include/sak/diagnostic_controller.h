@@ -275,6 +275,10 @@ Q_SIGNALS:
     ///        running that the question would interrupt.
     void diskTestRefused(const QString& message, bool offer_restart);
 
+    /// @brief The suite's @p step was refused before it started (diskTestRefused says why): it is
+    ///        neither done nor skipped. Comes before the suite moves on to the next step.
+    void suiteStepRefused(DiagnosticController::SuiteState step);
+
     /// @brief A drive the SMART scan kept with a warning (SmartDiskAnalyzer::driveWarning)
     void driveWarning(const QString& message);
 

@@ -12,6 +12,7 @@
 
 #include <QAbstractItemView>
 #include <QHeaderView>
+#include <QList>
 #include <QMenu>
 #include <QResizeEvent>
 #include <QSettings>
@@ -108,7 +109,7 @@ void FileExplorerDetailsView::showColumnMenu(const QPoint& position) {
     // Files DetailsLayoutPage header menu ends with the auto-fit command
     // (SizeAllColumnsToFit -> AutoFitColumnsAction).
     menu.addSeparator();
-    QAction* fit = menu.addAction(tr("Size all columns to fit"));
+    QAction* fit = menu.addAction(tr("Size All Columns to Fit"));
     fit->setObjectName(QStringLiteral("fileExplorerSizeColumnsToFitAction"));
     connect(fit, &QAction::triggered, this, &FileExplorerDetailsView::autoFitAllColumns);
     menu.exec(horizontalHeader()->mapToGlobal(position));
@@ -180,12 +181,34 @@ void FileExplorerDetailsView::scheduleFitNameColumn() {
         Qt::QueuedConnection);
 }
 
-int FileExplorerDetailsView::roomTakenBy(int column) const {
-    // Path stretches into what Name leaves, so it is counted at the width it is to have.
-    if (column == FileExplorerItemModel::PathColumn) {
-        return std::max(columnWidth(column), ui::kExplorerPathColumnMinWidthPx);
+int FileExplorerDetailsView::lastShownColumn() const {
+    const QHeaderView* header = horizontalHeader();
+    for (int visual = header->count() - 1; visual >= 0; --visual) {
+        const int column = header->logicalIndex(visual);
+        if (!isColumnHidden(column)) {
+            return column;
+        }
     }
-    return columnWidth(column);
+    return -1;
+}
+
+int FileExplorerDetailsView::roomTakenBy(int column) const {
+    // The header stretches the last column over whatever the row leaves, so its width says nothing
+    // about what it needs. Counted at that width, Tags kept every pixel a wider window gave and
+    // Name stayed cut beside an empty column. It is counted at what its title and its rows need.
+    const bool stretched = column == lastShownColumn();
+    // A path shortens in its middle, so its column needs its least width and no more: counted at
+    // its longest path it never fitted, and the technician who asked for it saw no Path at all.
+    if (column == FileExplorerItemModel::PathColumn) {
+        return std::max(stretched ? 0 : columnWidth(column), ui::kExplorerPathColumnMinWidthPx);
+    }
+    if (!stretched) {
+        return columnWidth(column);
+    }
+    const QHeaderView* header = horizontalHeader();
+    return std::max({header->defaultSectionSize(),
+                     header->sectionSizeHint(column),
+                     isVisible() ? sizeHintForColumn(column) : 0});
 }
 
 int FileExplorerDetailsView::dropColumnsForRoom(int room) {
@@ -193,10 +216,13 @@ int FileExplorerDetailsView::dropColumnsForRoom(int room) {
         setColumnHidden(column, false);
     }
     m_dropped_for_room.clear();
+    // Read once, with every column shown: hiding one makes another the last, and so counted anew.
+    QList<int> taken(model()->columnCount(), 0);
     int others = 0;
     for (int column = 0; column < model()->columnCount(); ++column) {
         if (column != FileExplorerItemModel::NameColumn && !isColumnHidden(column)) {
-            others += roomTakenBy(column);
+            taken[column] = roomTakenBy(column);
+            others += taken.at(column);
         }
     }
     for (const int column : kRoomDropOrder) {
@@ -204,7 +230,7 @@ int FileExplorerDetailsView::dropColumnsForRoom(int room) {
             break;
         }
         if (column < model()->columnCount() && !isColumnHidden(column)) {
-            others -= roomTakenBy(column);
+            others -= taken.at(column);
             setColumnHidden(column, true);
             m_dropped_for_room.insert(column);
         }

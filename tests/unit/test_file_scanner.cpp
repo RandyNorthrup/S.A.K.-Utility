@@ -14,7 +14,9 @@
 #include <QtTest/QtTest>
 
 #include <filesystem>
+#include <fstream>
 #include <stop_token>
+#include <string>
 
 class FileScannerTests : public QObject {
     Q_OBJECT
@@ -52,6 +54,9 @@ private Q_SLOTS:
     void reparseLoop_notFollowedWhenDisabled();
     void junction_notFollowedByDefault();
     void canDescendInto_refusesWhenCanonicalUnresolved();
+
+    // A name NTFS allows and UTF-16 does not
+    void halfASurrogatePair_fileIsFoundAndFiltered();
 
     // Callback
     void callback_falseStopsScan();
@@ -350,6 +355,43 @@ void FileScannerTests::findFiles_byPattern() {
     auto no_patterns = sak::file_scanner::findFiles(m_rootPath, {}, true);
     QVERIFY(!no_patterns.has_value());
     QCOMPARE(no_patterns.error(), sak::error_code::invalid_argument);
+}
+
+// The name's text used to be an exception: an include pattern that matches the file left it out as
+// "skipped by filter", and an exclude pattern that matches it let it through.
+void FileScannerTests::halfASurrogatePair_fileIsFoundAndFiltered() {
+    QTemporaryDir odd_dir;
+    QVERIFY(odd_dir.isValid());
+    const std::filesystem::path root = odd_dir.path().toStdWString();
+    const std::wstring high(1, static_cast<wchar_t>(0xD800));
+    const std::filesystem::path odd_file = root / (L"odd" + high + L".txt");
+    const std::filesystem::path odd_folder = root / (L"folder" + high);
+    {
+        std::ofstream out(odd_file);
+        QVERIFY(out.is_open());
+        out << "x";
+    }
+    QVERIFY(std::filesystem::create_directory(odd_folder));
+    {
+        std::ofstream out(odd_folder / "inside.txt");
+        QVERIFY(out.is_open());
+        out << "y";
+    }
+
+    sak::file_scanner scanner;
+    sak::scan_options options;
+    options.include_patterns = {"*.txt"};
+    options.exclude_dirs = {"elsewhere"};
+    const auto included = scanner.scan(root, options);
+    QVERIFY(included.has_value());
+    QCOMPARE(included.value().files_found, std::size_t{2});
+    QCOMPARE(included.value().errors_encountered, std::size_t{0});
+
+    options.include_patterns.clear();
+    options.exclude_patterns = {"odd*"};
+    const auto excluded = scanner.scan(root, options);
+    QVERIFY(excluded.has_value());
+    QCOMPARE(excluded.value().files_found, std::size_t{1});
 }
 
 // ============================================================================

@@ -21,7 +21,15 @@ constexpr qint64 kMaxSingleReadBytes = 0xFF'FF'FF'FFLL;
 StreamingDecompressor::StreamingDecompressor(QObject* parent) : QObject(parent) {}
 
 StreamingDecompressor::~StreamingDecompressor() {
-    close();
+    // The subclass is already gone here, and cleanupStream() with it, so the library stream can
+    // only be freed by a close() in the subclass's own destructor. One that forgot it has leaked
+    // that stream: say so, and let go of the file.
+    if (m_initialized) {
+        logError(
+            "A decompressor was destroyed while open: its class must call close() in its own "
+            "destructor, or the decoder's memory is not freed");
+    }
+    m_file.close();
 }
 
 bool StreamingDecompressor::open(const QString& filePath) {

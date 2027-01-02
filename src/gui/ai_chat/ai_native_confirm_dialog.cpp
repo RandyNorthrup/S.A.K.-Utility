@@ -142,6 +142,10 @@ void AiNativeConfirmDialogPresenter::present(const AiNativeConfirmRequest& reque
         button->setAutoDefault(false);
         button->setDefault(false);
         button->setObjectName(choice.choice_id);
+        // The way out never looks like the choice that runs the step.
+        button->setStyleSheet(choice.decision == kAiApprovalDecisionAbort
+                                  ? ui::kSecondaryButtonStyle
+                                  : ui::kPrimaryButtonStyle);
         const QString choice_id = choice.choice_id;
         connect(button, &QPushButton::clicked, this, [this, approval_id, choice_id] {
             answerAndClose(approval_id, choice_id);

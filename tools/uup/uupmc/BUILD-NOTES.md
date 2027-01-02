@@ -6,7 +6,7 @@ The UUP-to-ISO step runs `UUPMediaConverter.exe desktop-convert` from this folde
 
 | File | What it is |
 |---|---|
-| `UUPMediaConverter.exe` | OSTooling/UUPMediaCreator `UUPMediaConverter` (reports 3.1.9.2), upstream `main` at `885f2e3603d515918773c904e778f331bb239d1b` (2026-04-10, "project: Upgrade to .NET 10") plus `UUPMediaCreator-885f2e36-sak.patch`, published self-contained single-file for win-x64 with .NET SDK 10.0.403 (runtime 10.0.14) |
+| `UUPMediaConverter.exe` | OSTooling/UUPMediaCreator `UUPMediaConverter` (reports 3.1.9.2), upstream `main` at `885f2e3603d515918773c904e778f331bb239d1b` (2026-04-10, "project: Upgrade to .NET 10") plus `UUPMediaCreator-885f2e36-sak.patch`, published self-contained single-file for win-x64 with .NET SDK 10.0.405 (runtime 10.0.16) |
 | `libwim-15.dll` | wimlib, loaded by the converter's `WimLibImaging` through ManagedWimLib 2.6.0 (see "wimlib" below) |
 | `CDImage\cdimage.exe` | ISO writer the converter starts from `CDImage\` beside itself; upstream's copy, see `THIRD_PARTY_LICENSES.md` |
 | `Settings\Settings.ini` | setup-media file list and edition names; upstream's file at the pinned commit (git blob `65dff311`, includes PR #194) |
@@ -39,9 +39,9 @@ powershell -ExecutionPolicy Bypass -File scripts/build_uup_media_converter.ps1 [
 
 The script verifies the patch's SHA-256, clones `https://github.com/OSTooling/UUPMediaCreator.git`
 at the pinned commit with an LF working tree, applies the patch, writes a `global.json` pinning
-SDK 10.0.403 with roll-forward disabled and a `NuGet.config` naming only nuget.org, restores
+SDK 10.0.405 with roll-forward disabled and a `NuGet.config` naming only nuget.org, restores
 into an isolated package folder, and stops unless every downloaded package matches the SHA-512
-pinned in the script (20 packages, including the 10.0.14 runtime packs). It then runs
+pinned in the script (20 packages, including the 10.0.16 runtime packs). It then runs
 
 ```
 dotnet publish src/Applications/UUPMediaConverter/UUPMediaConverter.csproj -c Release -r win-x64
@@ -53,26 +53,27 @@ at BelowNormal priority with two MSBuild nodes, compares the published `libwim-1
 executable's SHA-256 next to the pinned one. `-Install` copies only `UUPMediaConverter.exe`.
 The publish also emits `.pdb` files and two `.dll.config` files; neither ships.
 
-The build is deterministic. On 2026-10-31 two runs in different work directories produced the
-same `UUPMediaConverter.exe` (SHA-256
-`D5C609FEA3A3F90AF5D119990E46CA7F5725726A8EFC690C8AE47DB63EFE8165`, 75,419,234 bytes). It
+The build is deterministic. On 2027-01-01 four runs, in two work directories on each of two
+GitHub hosted `windows-2022` runners, produced the same `UUPMediaConverter.exe` (SHA-256
+`663E0A1EDE7BE6D4700ED20F689CEF256B8D7F38E34BF72BE4CB28EDB4A2A41E`, 75,419,234 bytes). It
 depends on cloning from the upstream URL above: Source Link records the origin URL in each
 project's PDB, and the PDB's ID is stamped into the assembly.
 
-The SDK is not downloaded by the script. If `dotnet --list-sdks` has no 10.0.403, install it
+The SDK is not downloaded by the script. If `dotnet --list-sdks` has no 10.0.405, install it
 per user without elevation and pass its `dotnet.exe`:
 
 ```powershell
-.\dotnet-install.ps1 -Version 10.0.403 -InstallDir <dir> -NoPath
+.\dotnet-install.ps1 -Version 10.0.405 -InstallDir <dir> -NoPath
 powershell -ExecutionPolicy Bypass -File scripts/build_uup_media_converter.ps1 -Dotnet <dir>\dotnet.exe
 ```
 
 Microsoft's release metadata
 (`https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json`) gives
-`dotnet-sdk-10.0.403-win-x64.zip` the SHA-512
-`7a114c318fa7f1d9822991b534b2814d0e78386ceda816b371f5141acefe741d87ccb606ede06cadac8f9ac5070e32b708a67bbd1619ff5e5a7858a27874ef48`.
-.NET 10 is LTS, supported to 2028-11-14. The previous bundle ran on .NET 8.0.23, whose support
-ends 2026-11-10.
+`dotnet-sdk-10.0.405-win-x64.zip` the SHA-512
+`0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282`.
+.NET 10 is LTS, supported to 2028-11-14. The runtime is inside the executable, so Windows Update
+never patches it: a .NET security release needs a rebuild here. The previous bundle carried
+10.0.14; Microsoft lists 39 CVEs fixed in 10.0.15 and 10.0.16.
 
 ## wimlib
 
@@ -121,5 +122,13 @@ captured by `wimlib-imagex`:
   change exists to prevent.
 - CTest `test_uup_conversion_pipeline` (existence, no fork, help, missing and empty UUP folder)
   passes against this bundle.
-- Not yet proven: an elevated conversion of a real UUP set. It needs Administrator rights and
-  several GB of UUP files and is a Windows 11 VM smoke item.
+
+## Proof of the 10.0.16 build (2027-01-01)
+
+On a GitHub `windows-2022` runner, elevated, with this executable and the aria2c.exe that ships beside
+it:
+
+- `--help` and `desktop-convert` on an empty folder end as above (exit 1).
+- A real set, Windows 11 version 25H2 build 26200.10251 amd64, Professional, en-us (98 files, 8.9 GB):
+  `desktop-convert` exited 0 after 8 minutes and wrote a 4,257,771,520-byte ISO 9660 image. Windows
+  mounted it: `setup.exe` is there, `install.wim` holds "Windows 11 Pro", and `boot.wim` its two images.

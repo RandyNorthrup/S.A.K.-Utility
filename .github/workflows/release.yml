@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 name: Release (T3)
 
 # Tier T3 (AGENTS.md, "The gate"): a version tag, or a manual dry run. Build, package, smoke the
@@ -153,6 +156,10 @@ jobs:
     - name: Verify UUP tools (aria2c + uupmc, pinned SHA-256)
       shell: pwsh
       run: '& scripts/bundle_uup_tools.ps1'
+
+    - name: Verify 7-Zip (in the Chocolatey bundle, pinned SHA-256)
+      shell: pwsh
+      run: '& scripts/bundle_7zip.ps1'
 
     - name: Bundle iPerf3 (pinned copy) and compare with the tracked binaries
       shell: pwsh

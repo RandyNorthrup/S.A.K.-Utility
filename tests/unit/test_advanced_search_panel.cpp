@@ -10,14 +10,22 @@
 #include "sak/location_picker.h"
 #include "sak/multi_select_menu.h"
 #include "sak/regex_pattern_library.h"
+#include "sak/style_constants.h"
+#include "sak/view_empty_state.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QDialog>
 #include <QDir>
+#include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QPushButton>
+#include <QSignalSpy>
+#include <QSplitter>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QtTest/QtTest>
 
@@ -49,6 +57,47 @@ class AdvancedSearchPanelTests : public QObject {
 private Q_SLOTS:
     void theRegexPatternsMenuStaysOpenAndCounts();
     void theLocationRowIsOnePicker();
+    void aSearchCountsInWords();
+    void aResultsPathKeepsItsFileName();
+    void searchingIsNotSaidOverTheResults();
+    void theMatchCountLeavesNoGapWhenThereIsNone();
+    // The results said "No matches found." before any search (screen check, 2027-01-01).
+    void theResultsSayNothingWasFoundOnlyAfterASearch() {
+        sak::AdvancedSearchPanel panel;
+        QVERIFY2(panel.m_results_empty->overlayText().startsWith(
+                     QStringLiteral("Enter what to look for")),
+                 qPrintable(panel.m_results_empty->overlayText()));
+        panel.onSearchFinished(0, 0, true);
+        QVERIFY(panel.m_results_empty->isOverlayVisible());
+        QCOMPARE(panel.m_results_empty->overlayText(), QStringLiteral("No matches found"));
+    }
+    // The panes' headings and buttons touched the dividers (screen check, 2027-01-01).
+    void thePanesStandOffTheirDividers() {
+        const sak::AdvancedSearchPanel panel;
+        const QSplitter* splitter = panel.m_splitter;
+        QCOMPARE(splitter->count(), 3);
+        for (int divider = 1; divider < splitter->count(); ++divider) {
+            QCOMPARE(splitter->widget(divider - 1)->layout()->contentsMargins().right(),
+                     sak::ui::kSpacingMedium);
+            QCOMPARE(splitter->widget(divider)->layout()->contentsMargins().left(),
+                     sak::ui::kSpacingMedium);
+        }
+    }
+    // The dialog the gear opens was "Search Preferences"; every other one is "... Settings"
+    // (screen check, 2027-01-01).
+    void theGearsDialogIsNamedSettings() {
+        sak::AdvancedSearchPanel panel;
+        QString title;
+        QTimer::singleShot(0, &panel, [&title]() {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (dialog != nullptr) {
+                title = dialog->windowTitle();
+                dialog->reject();
+            }
+        });
+        panel.onPreferencesClicked();
+        QCOMPARE(title, QStringLiteral("Advanced Search Settings"));
+    }
 };
 
 // Owner (2026-11-20): the Regex Patterns menu's entries are check boxes that stay open while
@@ -133,6 +182,74 @@ void AdvancedSearchPanelTests::theLocationRowIsOnePicker() {
     QCOMPARE(root->text(0), QDir::toNativeSeparators(folder.path()));
     panel.m_file_explorer->setCurrentItem(panel.m_file_explorer->topLevelItem(0));
     QCOMPARE(panel.buildSearchConfig().root_path, QDir::cleanPath(folder.path()));
+
+    // With nothing picked in the tree the location is the folder to search: a folder typed there
+    // had to be clicked again in the tree, or Search said no directory was selected.
+    panel.m_file_explorer->setCurrentItem(nullptr);
+    QCOMPARE(panel.buildSearchConfig().root_path, QDir::cleanPath(folder.path()));
+    location->setLocation(QString());
+    panel.m_file_explorer->setCurrentItem(nullptr);
+    QVERIFY(panel.buildSearchConfig().root_path.isEmpty());
+}
+
+// "Found 1 matches in 1 files".
+void AdvancedSearchPanelTests::aSearchCountsInWords() {
+    sak::AdvancedSearchPanel panel;
+    QSignalSpy status(&panel, &sak::AdvancedSearchPanel::statusMessage);
+    panel.onSearchFinished(1, 1, true);
+    QCOMPARE(status.last().at(0).toString(), QStringLiteral("Found 1 match in 1 file"));
+    panel.onSearchFinished(3, 2, true);
+    QCOMPARE(status.last().at(0).toString(), QStringLiteral("Found 3 matches in 2 files"));
+}
+
+// The paths were cut at the end, so every file of a folder read the same, and sorting turned their
+// backslashes into slashes (screen check, 2027-01-01).
+void AdvancedSearchPanelTests::aResultsPathKeepsItsFileName() {
+    sak::AdvancedSearchPanel panel;
+    QCOMPARE(panel.m_results_tree->textElideMode(), Qt::ElideMiddle);
+    sak::SearchMatch match;
+    match.file_path = QStringLiteral("C:/SAK-Samples/Docs/report.txt");
+    match.line_number = 1;
+    panel.onResultsReceived({match, match});
+    const auto check = [&panel]() {
+        QCOMPARE(panel.m_results_tree->topLevelItemCount(), 1);
+        const QTreeWidgetItem* row = panel.m_results_tree->topLevelItem(0);
+        QCOMPARE(row->text(0), QStringLiteral("C:\\SAK-Samples\\Docs\\report.txt  (2)"));
+        QCOMPARE(row->toolTip(0), QStringLiteral("C:\\SAK-Samples\\Docs\\report.txt"));
+    };
+    check();
+    for (int order = 1; order < panel.m_sort_combo->count(); ++order) {
+        panel.m_sort_combo->setCurrentIndex(order);
+        check();
+    }
+}
+
+// "Searching..." was printed across the rows as they came in (screen check, 2027-01-01).
+void AdvancedSearchPanelTests::searchingIsNotSaidOverTheResults() {
+    sak::AdvancedSearchPanel panel;
+    panel.onSearchStarted(QStringLiteral("report"));
+    QVERIFY(panel.m_results_empty->isOverlayVisible());
+    QCOMPARE(panel.m_results_empty->overlayText(), QStringLiteral("Searching..."));
+    sak::SearchMatch match;
+    match.file_path = QStringLiteral("C:/SAK-Samples/Docs/report.txt");
+    panel.onResultsReceived({match});
+    QVERIFY(!panel.m_results_empty->isOverlayVisible());
+}
+
+// The preview's two arrows stood apart around an empty label (screen check, 2027-01-01).
+void AdvancedSearchPanelTests::theMatchCountLeavesNoGapWhenThereIsNone() {
+    sak::AdvancedSearchPanel panel;
+    QVERIFY(panel.m_match_counter_label->isHidden());
+    sak::SearchMatch match;
+    match.file_path = QStringLiteral("C:/SAK-Samples/Docs/report.txt");
+    panel.m_current_matches = {match, match};
+    panel.m_current_match_index = 0;
+    panel.updateMatchCounter();
+    QVERIFY(!panel.m_match_counter_label->isHidden());
+    QVERIFY(!panel.m_match_counter_label->text().isEmpty());
+    panel.m_current_matches.clear();
+    panel.updateMatchCounter();
+    QVERIFY(panel.m_match_counter_label->isHidden());
 }
 
 QTEST_MAIN(AdvancedSearchPanelTests)

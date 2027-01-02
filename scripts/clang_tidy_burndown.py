@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """The clang-tidy burn-down plan: the ratchet's findings grouped by check, by file and by lane.
 
 Reads the finding inventory that scripts/clang_tidy_ratchet.py --inventory writes (every finding

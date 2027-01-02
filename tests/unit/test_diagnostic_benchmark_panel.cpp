@@ -113,6 +113,23 @@ class DiagnosticBenchmarkPanelTests : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    // Copy was live before any scan and copied the placeholders (screen check, 2027-01-01).
+    void hardwareCopyWaitsForAScan() {
+        sak::QuickActionController quick_actions;
+        sak::DiagnosticBenchmarkPanel panel(quick_actions);
+        const QPushButton* copy = nullptr;
+        for (const auto* button : panel.findChildren<QPushButton*>()) {
+            if (button->accessibleDescription() == QStringLiteral("Copy Hardware Info")) {
+                copy = button;
+            }
+        }
+        QVERIFY(copy != nullptr);
+        QVERIFY(!copy->isEnabled());
+        auto* controller = panel.findChild<sak::DiagnosticController*>();
+        QVERIFY(controller != nullptr);
+        Q_EMIT controller->hardwareScanComplete(sak::HardwareInventory{});
+        QVERIFY(copy->isEnabled());
+    }
     // Review 2 on testpc1: the Benchmark Drive list named the 32 GB D: BENCH by its disk's size,
     // "238.47 GB".
     void aBenchmarkDriveIsNamedByItsVolume() {
@@ -521,6 +538,33 @@ private Q_SLOTS:
         for (const QLabel* mark : marks) {
             QCOMPARE(mark->text(), QString(QChar(0x25CB)));
         }
+    }
+    // A disk test the suite could not start (no room, no rights) got the green mark of a step that
+    // ran (code read for the website, 2027-01-01).
+    void aRefusedSuiteStepIsNotShownAsDone() {
+        using State = sak::DiagnosticController::SuiteState;
+        sak::QuickActionController quick_actions;
+        sak::DiagnosticBenchmarkPanel panel(quick_actions);
+        auto* controller = panel.findChild<sak::DiagnosticController*>();
+        QVERIFY(controller != nullptr);
+        const auto step_texts = [&panel] {
+            QStringList texts;
+            for (const auto* name : panel.findChildren<QLabel*>(QStringLiteral("suiteStepName"))) {
+                texts << name->text();
+            }
+            return texts;
+        };
+        const QString not_started = QStringLiteral(" (not started)");
+        Q_EMIT controller->suiteStateChanged(State::DiskBenchmark);
+        Q_EMIT controller->suiteStepRefused(State::DiskBenchmark);
+        Q_EMIT controller->suiteStateChanged(State::MemoryBenchmark);
+        QCOMPARE(step_texts().filter(not_started).size(), 1);
+        QVERIFY2(step_texts().filter(not_started).constFirst().startsWith(QStringLiteral("Disk")),
+                 qPrintable(step_texts().join(QLatin1Char('|'))));
+        // It still says so at the end.
+        Q_EMIT controller->suiteStateChanged(State::ReportGeneration);
+        Q_EMIT controller->suiteComplete();
+        QCOMPARE(step_texts().filter(not_started).size(), 1);
     }
     // Review 2 (F16): with each step's mark in its label, the names started at three places
     // (done 78, running 67, pending 70), because the marks are glyphs of different widths.

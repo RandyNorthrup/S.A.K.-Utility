@@ -17,22 +17,31 @@
 #include <QCalendarWidget>
 #include <QComboBox>
 #include <QCommandLinkButton>
+#include <QDateTimeEdit>
 #include <QEvent>
 #include <QLayout>
 #include <QLineEdit>
+#include <QMargins>
 #include <QPushButton>
+#include <QRect>
 #include <QSize>
 #include <QStyle>
+#include <QStyleOptionFrame>
+#include <QStyleOptionSpinBox>
 #include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWidget>
+
+#include <algorithm>
 
 namespace sak::ui {
 
 namespace {
 
 constexpr int kNoMinimumHeight = 0;
+/// Any width with room for a value and the arrows: only the left edges are read.
+constexpr int kSpinBoxProbeWidthPx = 100;
 
 bool isFieldClass(const QWidget* widget) {
     return qobject_cast<const QLineEdit*>(widget) != nullptr ||
@@ -53,6 +62,17 @@ bool isSizedByItsContainer(const QWidget* widget) {
          ancestor = ancestor->parentWidget()) {
         if (qobject_cast<const QAbstractItemView*>(ancestor) != nullptr ||
             qobject_cast<const QCalendarWidget*>(ancestor) != nullptr) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The calendar popup's year box: the calendar lays it out over its own year button.
+bool isInACalendar(const QWidget* widget) {
+    for (const QWidget* ancestor = widget->parentWidget(); ancestor != nullptr;
+         ancestor = ancestor->parentWidget()) {
+        if (qobject_cast<const QCalendarWidget*>(ancestor) != nullptr) {
             return true;
         }
     }
@@ -194,6 +214,36 @@ QString fieldRowIconOnlyButtonStyles() {
                                       kFieldRowIconOnlyButtonPaddingPx);
 }
 
+void alignSpinBoxText(QAbstractSpinBox* box) {
+    const auto* date_box = qobject_cast<const QDateTimeEdit*>(box);
+    auto* edit = box->findChild<QLineEdit*>(Qt::FindDirectChildrenOnly);
+    if (edit == nullptr || (date_box != nullptr && date_box->calendarPopup())) {
+        return;
+    }
+    // Measured, not assumed: the styles differ in what they leave at the edge, and a Qt that keeps
+    // the padding then needs nothing added.
+    const QRect probe(0, 0, kSpinBoxProbeWidthPx, kUiFieldHeight);
+    QStyleOptionSpinBox box_option;
+    box_option.initFrom(box);
+    box_option.rect = probe;
+    box_option.buttonSymbols = box->buttonSymbols();
+    box_option.subControls = QStyle::SC_All;
+    const int field_left =
+        box->style()
+            ->subControlRect(QStyle::CC_SpinBox, &box_option, QStyle::SC_SpinBoxEditField, box)
+            .left();
+    QStyleOptionFrame edit_option;
+    edit_option.initFrom(edit);
+    edit_option.rect = probe;
+    const int contents_left =
+        edit->style()->subElementRect(QStyle::SE_LineEditContents, &edit_option, edit).left();
+    const QMargins margins = edit->textMargins();
+    edit->setTextMargins(std::max(0, kUiFieldTextInsetPx - field_left - contents_left),
+                         margins.top(),
+                         margins.right(),
+                         margins.bottom());
+}
+
 namespace {
 
 class FieldHeightPolicy final : public QObject {
@@ -212,6 +262,10 @@ public:
         }
         if (isFieldRowIconOnlyButton(widget)) {
             squareFieldRowIconButton(qobject_cast<QAbstractButton*>(widget));
+        }
+        if (auto* box = qobject_cast<QAbstractSpinBox*>(widget);
+            box != nullptr && !isInACalendar(box)) {
+            alignSpinBoxText(box);
         }
         return false;
     }

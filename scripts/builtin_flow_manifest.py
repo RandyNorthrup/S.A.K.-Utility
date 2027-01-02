@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Writes resources/flows/builtin-manifest.json: the SHA-256 pin of every built-in workflow and part
 compiled into the program, and of every command its steps run. The one generator of that file;
 nothing of it is edited by hand.

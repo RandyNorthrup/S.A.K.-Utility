@@ -109,6 +109,7 @@ private:
     void bridgeLost(const QString& reason, bool can_retry);
     void retryBridge();
     void installThemeScript();
+    void installPageRulesScript(const QString& rules);
     void installBridgeScript(const QString& channel_script);
     void loadInitial(const QUrl& url);
     void loadEnded(const QUrl& url, bool ok);

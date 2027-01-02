@@ -239,7 +239,7 @@ void AppInstallationPanel::setupUi_packageTable(QHBoxLayout* side_by_side) {
     // Package takes what is left (UI standard, column sizing).
     sak::fitColumnsToContents(m_onlineResultsTable->horizontalHeader(), 0);
     m_onlineResultsTable->setAccessibleName(QStringLiteral("Package Search Results"));
-    m_onlineResultsTable->setToolTip(tr("Select a package and click Add to Queue"));
+    m_onlineResultsTable->setToolTip(tr("Select a package and click Add Selected to Queue"));
     // Designed empty/loading overlay (constructed after setModel, per the helper contract).
     m_onlineResultsState = new sak::ui::ViewEmptyState(
         m_onlineResultsTable, tr("No results yet - search for packages to install"));
@@ -583,7 +583,8 @@ void AppInstallationPanel::setupOfflineSearchGroup(QHBoxLayout* side_by_side) {
     // Package takes what is left (UI standard, column sizing).
     sak::fitColumnsToContents(m_offlineResultsTable->horizontalHeader(), 0);
     m_offlineResultsTable->setAccessibleName(QStringLiteral("Package Search Results"));
-    m_offlineResultsTable->setToolTip(tr("Select a package from the search results and click Add"));
+    m_offlineResultsTable->setToolTip(
+        tr("Select a package from the search results and click Add Selected"));
     // Designed empty/loading overlay (constructed after setModel, per the helper contract).
     m_offlineResultsState = new sak::ui::ViewEmptyState(
         m_offlineResultsTable, tr("No results yet - search for packages to bundle"));

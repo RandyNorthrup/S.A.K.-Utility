@@ -1,0 +1,20 @@
+# Copyright (c) 2027 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# What every CodeQL job in .github/workflows/codeql.yml reads.
+name: S.A.K. Utility
+
+# The security queries, those with a lower severity or precision, and the reliability and
+# maintainability ones.
+queries:
+  - uses: security-and-quality
+
+# Left out: the chat page's bundle, built and minified by its own repository and compiled in byte for
+# byte (resources/web/chat/manifest.json pins each file's SHA-256, and scripts/run_lizard.py leaves it
+# out for the same reason). Nothing else vendored is left out. browser/shared-extension is pinned the
+# same way, but it ships as readable source and drives a person's browser, so it is scanned here.
+#
+# A path filter does not reach C++ that is built under CodeQL. The third-party C and C++ the program
+# compiles in (src/third_party, third_party) is scanned with the rest of it.
+paths-ignore:
+  - resources/web/chat

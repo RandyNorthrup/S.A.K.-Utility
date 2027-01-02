@@ -27,8 +27,11 @@
 #include <QListWidget>
 #include <QPaintEvent>
 #include <QRegion>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QStandardItemModel>
+#include <QStyle>
+#include <QStyleFactory>
 #include <QTableView>
 #include <QTreeView>
 #include <QTreeWidget>
@@ -36,6 +39,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 
 using sak::ui::AppThemeMode;
@@ -330,6 +334,8 @@ private Q_SLOTS:
     void checkBoxViewsLightOnHoverOnly();
     void whichViewsSelectSubtly();
     void checkBoxViewsWithASelectionSelectSubtly();
+    void aSelectedRowHasNoMarkInItsCells_data();
+    void aSelectedRowHasNoMarkInItsCells();
     void headerRowsDoNotLight();
     void leavingTheViewClearsTheHoverBand();
     void aChangeRepaintsTheWholeBand();
@@ -621,6 +627,70 @@ void ItemViewRowsTests::checkBoxViewsWithASelectionSelectSubtly() {
         QVERIFY(!pick.property(sak::ui::kSubtleSelectionProperty).toBool());
         QVERIFY2(on.isEmpty(),
                  qPrintable(QStringLiteral("%1 no-selection table: %2").arg(themeName(mode), on)));
+    }
+}
+
+void ItemViewRowsTests::aSelectedRowHasNoMarkInItsCells_data() {
+    QTest::addColumn<QString>("style_name");
+    QTest::newRow("Windows 11") << QStringLiteral("windows11");
+    QTest::newRow("Windows 10") << QStringLiteral("windowsvista");
+}
+
+// Installed Programs' selected row had a blue tick at the left of every cell: Qt's Windows 11 style
+// draws its accent mark where the theme left the cell transparent (screen check, 2027-01-01). Every
+// pixel of the row's empty cells is the band's color, on the style each Windows takes.
+void ItemViewRowsTests::aSelectedRowHasNoMarkInItsCells() {
+    QFETCH(QString, style_name);
+    const QString style_before = QApplication::style()->name();
+    QStyle* style = QStyleFactory::create(style_name);
+    QVERIFY2(style != nullptr, qPrintable(style_name));
+    QApplication::setStyle(style);
+    const auto restore = qScopeGuard([&style_before] { QApplication::setStyle(style_before); });
+    for (const AppThemeMode mode : kModes) {
+        sak::ui::applyWindows11Theme(*qApp, mode);
+        for (const bool checkable : {true, false}) {
+            QStandardItemModel model(kRows, kTableColumns);
+            QTableView table;
+            table.setModel(&model);
+            table.setShowGrid(false);
+            table.setSelectionBehavior(QAbstractItemView::SelectRows);
+            sizeColumns(table);
+            table.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&table));
+            if (checkable) {
+                addCheckBoxes(model);
+            }
+            // The current cell is another row's, so no focus mark is in the picture.
+            table.selectRow(kSelectedRow);
+            table.selectionModel()->setCurrentIndex(QModelIndex(), QItemSelectionModel::NoUpdate);
+            const QImage image = drawn(table);
+            const QColor band = checkable ? sak::ui::rowSubtleSelectionColor() : selectionToken();
+            const QRect row = table.visualRect(model.index(kSelectedRow, 1))
+                                  .united(table.visualRect(model.index(kSelectedRow, 2)));
+            const double ratio = image.devicePixelRatio();
+            QStringList marks;
+            for (int y = static_cast<int>(std::ceil(row.top() * ratio));
+                 y < static_cast<int>(row.bottom() * ratio);
+                 ++y) {
+                for (int x = static_cast<int>(std::ceil(row.left() * ratio));
+                     x < static_cast<int>(row.right() * ratio);
+                     ++x) {
+                    if (image.pixelColor(x, y).rgba() != band.rgba()) {
+                        marks << QStringLiteral("%1,%2 %3")
+                                     .arg(x)
+                                     .arg(y)
+                                     .arg(image.pixelColor(x, y).name());
+                    }
+                }
+            }
+            QVERIFY2(marks.isEmpty(),
+                     qPrintable(QStringLiteral("%1, %2: %3 pixels off the band %4, first %5")
+                                    .arg(themeName(mode),
+                                         checkable ? QStringLiteral("check boxes")
+                                                   : QStringLiteral("no check boxes"))
+                                    .arg(marks.size())
+                                    .arg(band.name(), marks.value(0))));
+        }
     }
 }
 

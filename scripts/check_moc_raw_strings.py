@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Refuses a raw string literal that moc misreads ahead of a Q_OBJECT or Q_GADGET class.
 
 moc does not understand C++ raw string literals (src/tools/moc/preprocessor.cpp has no raw-string

@@ -11,6 +11,7 @@
 #include "sak/email_safe_text_browser.h"
 #include "sak/panel_chrome.h"
 #include "sak/style_constants.h"
+#include "sak/view_empty_state.h"
 
 #include "../support/pst_fixture.h"
 #include "../support/shell_open_record.h"
@@ -287,6 +288,7 @@ private Q_SLOTS:
     void aNamelessSubfolderSaysItHasNoName();
     // L14b: icons on the icon scale, the text preview on the type scale, every column resizable.
     void theEmailToolsFollowTheUiStandard();
+    void theAttachmentsPageSaysNoneOnlyForAnEmail();
 
 private:
     void openMailbox();
@@ -1121,6 +1123,19 @@ void EmailInspectorPanelTests::theButtonRowsLeaveSixPixelGaps() {
                                 .arg(seen)
                                 .arg(sak::ui::kSpacingSmall)));
     }
+}
+
+// With no email selected, or no file open, the page said "This email has no attachments" (screen
+// check, 2027-01-01).
+void EmailInspectorPanelTests::theAttachmentsPageSaysNoneOnlyForAnEmail() {
+    const QString before = QStringLiteral("Select an email to see its attachments");
+    QCOMPARE(m_panel->m_attachments_empty_state->overlayText(), before);
+    m_panel->displayAttachments({});
+    QVERIFY(m_panel->m_attachments_empty_state->isOverlayVisible());
+    QCOMPARE(m_panel->m_attachments_empty_state->overlayText(),
+             QStringLiteral("This email has no attachments"));
+    m_panel->onFileClosed();
+    QCOMPARE(m_panel->m_attachments_empty_state->overlayText(), before);
 }
 
 void EmailInspectorPanelTests::theEmailToolsFollowTheUiStandard() {

@@ -171,9 +171,9 @@ private Q_SLOTS:
                  QStringLiteral("Preview Results:\n\n"
                                 "Total files to organize: 3\n\n"
                                 "Files by category:\n"
-                                "  Audio: 1 files\n"
-                                "  Documents: 1 files\n"
-                                "  Images: 1 files\n"));
+                                "  Audio: 1 file\n"
+                                "  Documents: 1 file\n"
+                                "  Images: 1 file\n"));
 
         // Files should still be in place (preview mode = dry run)
         QVERIFY(QFile::exists(QDir(tmpDir.path()).filePath("photo.jpg")));
@@ -305,6 +305,38 @@ private Q_SLOTS:
                  "the rename strategy must place the incoming file beside the existing one");
         QVERIFY(!QFile::exists(root.filePath(QStringLiteral("image.png"))));
         QCOMPARE(worker.movedCount(), 1);
+    }
+
+    /// A name NTFS allows and UTF-16 does not: half a surrogate pair. The move itself worked, then
+    /// writing the log line for it threw, so the run ended as failed with the other files unmoved
+    /// and the moved one uncounted.
+    void aNameWithHalfASurrogatePairDoesNotEndTheRun() {
+        QTemporaryDir tmpDir;
+        QVERIFY(tmpDir.isValid());
+        const QDir root(tmpDir.path());
+        const QString odd_name = QStringLiteral("a") + QChar(0xD800) + QStringLiteral(".png");
+        createDummyFile(tmpDir.path(), odd_name);
+        createDummyFile(tmpDir.path(), "image.png");
+        createDummyFile(tmpDir.path(), "notes.txt");
+        QVERIFY(QFile::exists(root.filePath(odd_name)));
+
+        OrganizerWorker::Config config;
+        config.target_directory = tmpDir.path();
+        config.preview_mode = false;
+        config.create_subdirectories = true;
+        config.category_mapping = defaultCategoryMapping();
+        OrganizerWorker worker(config);
+
+        QSignalSpy finished(&worker, &OrganizerWorker::finished);
+        QSignalSpy failed(&worker, &OrganizerWorker::failed);
+        worker.start();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count() + failed.count(), 1, 5000);
+
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(worker.movedCount(), 3);
+        QVERIFY(QFile::exists(root.filePath(QStringLiteral("Images/") + odd_name)));
+        QVERIFY(QFile::exists(root.filePath(QStringLiteral("Images/image.png"))));
+        QVERIFY(QFile::exists(root.filePath(QStringLiteral("Documents/notes.txt"))));
     }
 
     /// planTruncated()'s TRUE arm, which is asserted nowhere in the repository -- the flag is

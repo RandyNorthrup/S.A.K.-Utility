@@ -271,9 +271,18 @@ void LinuxISODownloaderTests::everyImageIsLookedUpAndTheAnswersAreKept() {
     const int entries = static_cast<int>(downloader.catalog()->entries.size());
     QSignalSpy resolved(&downloader, &LinuxISODownloader::releaseResolved);
     QSignalSpy failed(&downloader, &LinuxISODownloader::releaseResolutionFailed);
+    // The end of the look-ups is said once, after the last answer.
+    QSignalSpy looked_up(&downloader, &LinuxISODownloader::releasesLookedUp);
+    int answers_at_the_end = -1;
+    connect(&downloader, &LinuxISODownloader::releasesLookedUp, &downloader, [&] {
+        answers_at_the_end = static_cast<int>(resolved.count() + failed.count());
+    });
 
     downloader.resolveAll();
+    QCOMPARE(looked_up.count(), 0);
     QTRY_COMPARE_WITH_TIMEOUT(resolved.count() + failed.count(), entries, kEventuallyMs);
+    QTRY_COMPARE_WITH_TIMEOUT(looked_up.count(), 1, kEventuallyMs);
+    QCOMPARE(answers_at_the_end, entries);
     QVERIFY2(firstArguments(resolved).contains(QString::fromLatin1(kVentoyWindows)),
              qPrintable(firstArguments(resolved).join(QStringLiteral(", "))));
     QVERIFY(!failed.isEmpty());  // every other vendor's address is not found

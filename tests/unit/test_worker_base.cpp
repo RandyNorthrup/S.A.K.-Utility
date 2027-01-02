@@ -243,6 +243,7 @@ private Q_SLOTS:
     void releaseDestroysAStoppingWorkerAtOnce();
     void workerPtrResetReleasesThroughCustody();
     void threadCustodyReleasesAPlainQThread();
+    void threadCustodySurvivesAStopRequestThatThrows();
     void threadCustodyRetainsAPoolTaskUntilItFinishes();
     void directDestructionPastDeadlineStopsInsteadOfTerminating();
 
@@ -587,6 +588,30 @@ void WorkerBaseTests::threadCustodyReleasesAPlainQThread() {
     QTRY_VERIFY_WITH_TIMEOUT(observer.isNull(), kCustodyReapTimeoutMs);
     QVERIFY(facts->completed.load(std::memory_order_acquire));
     QCOMPARE(sak::ThreadCustody::retainedCount(), custody_before);
+}
+
+// release() is noexcept and its callers are destructors: an exception out of the owner's stop
+// request ended the process there instead of leaving the thread to be waited for.
+void WorkerBaseTests::threadCustodySurvivesAStopRequestThatThrows() {
+    auto facts = std::make_shared<StubbornFacts>();
+    std::unique_ptr<QThread> thread(QThread::create([facts] {
+        facts->entered.store(true, std::memory_order_release);
+        while (!facts->may_finish.load(std::memory_order_acquire)) {
+            QThread::msleep(kWorkerStopPollMs);
+        }
+        facts->completed.store(true, std::memory_order_release);
+    }));
+    QPointer<QThread> observer(thread.get());
+    thread->start();
+    QVERIFY(waitForEntry(*facts));
+    const auto stop_then_throw = [facts] {
+        facts->may_finish.store(true, std::memory_order_release);
+        throw std::runtime_error("the stop request failed");
+    };
+    QVERIFY(sak::ThreadCustody::release(
+        std::move(thread), stop_then_throw, sak::kTimeoutThreadShutdownMs));
+    QVERIFY(facts->completed.load(std::memory_order_acquire));
+    QVERIFY(observer.isNull());
 }
 
 // An owner going away while its QtConcurrent task still runs used to wait for it on the GUI

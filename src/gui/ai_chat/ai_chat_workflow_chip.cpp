@@ -5,6 +5,7 @@
 
 #include "sak/combo_add_entry.h"
 #include "sak/panel_chrome.h"
+#include "sak/style_constants.h"
 
 #include <QComboBox>
 #include <QEvent>
@@ -54,10 +55,12 @@ AiChatWorkflowChip::AiChatWorkflowChip(QWidget* view, AiChatWorkflowCatalogSourc
         Q_EMIT addWorkflowRequested();
     });
     m_chip->setToolTip(tr("Attached to your next message. Press Delete to remove it."));
+    m_chip->setStyleSheet(ui::kSecondaryButtonStyle);
     m_chip->setFocusPolicy(Qt::StrongFocus);
     m_chip->installEventFilter(this);
     m_remove->setAccessibleName(tr("Remove the attached workflow"));
     m_remove->setToolTip(tr("Take the workflow off your next message"));
+    m_remove->setStyleSheet(ui::kSecondaryButtonStyle);
     m_remove->setFocusPolicy(Qt::StrongFocus);
     PanelChrome* chrome = PanelChrome::of(view);
     // The view's one footer row, by the route the report actions take (no container of its own):

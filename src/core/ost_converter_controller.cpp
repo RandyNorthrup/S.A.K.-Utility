@@ -14,8 +14,10 @@
 #include "sak/thread_custody.h"
 
 #include <QFileInfo>
+#include <QSignalBlocker>
 #include <QThread>
 
+#include <exception>
 #include <memory>
 
 namespace sak {
@@ -27,7 +29,17 @@ namespace sak {
 OstConverterController::OstConverterController(QObject* parent) : QObject(parent) {}
 
 OstConverterController::~OstConverterController() {
-    cancelAll();
+    // The workers stop and the report of what was converted is written, but nobody is told: the
+    // widget that owns this object is being destroyed with it, and its slots use members that are
+    // already gone.
+    const QSignalBlocker quiet(this);
+    try {
+        cancelAll();
+    } catch (const std::exception& e) {
+        logError("OST Converter: stopping the conversion failed: {}", e.what());
+    } catch (...) {
+        logError("OST Converter: stopping the conversion failed for an unknown reason");
+    }
 }
 
 QString OstConverterController::refusalForFile(const QString& path) {
@@ -305,9 +317,9 @@ void OstConverterController::finalizeBatch() {
             std::to_string(m_batch_result.files_total));
 
     Q_EMIT allConversionsComplete(m_batch_result);
-    Q_EMIT statusMessage(tr("Conversion complete: %1/%2 files succeeded")
+    Q_EMIT statusMessage(tr("Conversion complete: %1/%2 succeeded")
                              .arg(m_batch_result.files_succeeded)
-                             .arg(m_batch_result.files_total),
+                             .arg(countOf(m_batch_result.files_total, tr("file"), tr("files"))),
                          ost::kTimerStatusLongMs);
 }
 

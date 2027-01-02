@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Fail-closed execution and restoration contracts for the mutation runner."""
 
 import ctypes
@@ -975,6 +978,7 @@ class MutationRunnerTests(unittest.TestCase):
             if build_calls < 3:
                 return True
             RUNNER._run(["probe"], 5, self.root / "restoration-timeout.log")
+            raise AssertionError("the probe's time-out must end the restoration build")
 
         with patch.object(sys, "argv", ["runner", str(path)]), \
                 patch.object(RUNNER, "_build", side_effect=build_result), \

@@ -1,0 +1,157 @@
+# Copyright (c) 2027 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: CodeQL
+
+# GitHub's code scanning with the security-and-quality suite, over every language in the repository:
+# C++ (the program's own build, and the tests' sources without a build), C#, Python, JavaScript and
+# the workflows. It replaces CodeQL's default setup, which reads C++ without the project's build and
+# has no quality queries; GitHub refuses these uploads while default setup is on.
+
+on:
+  push:
+    branches:
+      - dev
+      - main
+  pull_request:
+    branches:
+      - dev
+      - main
+  schedule:
+    # Mondays, 05:17 UTC: new queries find old code too. Clear of the nightly's 08:23.
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # ==========================================================================================
+  # C++: the program, built for real. CodeQL watches the compiler, so it sees what ships: the
+  # same sources, defines, generated code and library headers. The targets are T2's base set
+  # (scripts/plan_ci_build_shards.ps1): sak_utility with the libraries and helpers it builds.
+  # Configuring happens before CodeQL starts, so CMake's own compiler probes are not analyzed.
+  # ==========================================================================================
+  cpp:
+    name: C++ (program, built)
+    runs-on: windows-2022
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Toolchain
+      uses: ./.github/actions/windows-build-env
+
+    - name: Configure
+      shell: pwsh
+      run: |
+        cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+          -DVCPKG_APPLOCAL_DEPS=OFF `
+          -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET" `
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+          -DSAK_PYTHON_EXECUTABLE="$env:pythonLocation\python.exe"
+        $configureExit = $LASTEXITCODE
+        "CONFIGURE EXIT: $configureExit"
+        exit $configureExit
+
+    - name: Plan the base set
+      id: plan
+      shell: pwsh
+      run: |
+        & scripts/plan_ci_build_shards.ps1 -BuildDir build -ShardCount 1 -ShardIndex 0 `
+          -LabelRegex '^(product|release-tooling|tooling|cert)$' -OutFile build/codeql-plan.json
+        $base = @((Get-Content -Raw build/codeql-plan.json | ConvertFrom-Json).base_targets)
+        if ($base.Count -eq 0) { throw "The plan names no base set" }
+        Write-Host "Base set: $($base -join ' ')"
+        "targets=$($base -join ';')" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+
+    - name: Start CodeQL
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        languages: c-cpp
+        build-mode: manual
+        config-file: ./.github/codeql/codeql-config.yml
+
+    - name: Build the program
+      shell: pwsh
+      env:
+        TARGETS: ${{ steps.plan.outputs.targets }}
+      run: |
+        msbuild build/SAK_Utility.sln /m /nologo /verbosity:minimal /p:Configuration=Release /p:Platform=x64 "/t:$env:TARGETS"
+        $buildExit = $LASTEXITCODE
+        "BUILD EXIT: $buildExit"
+        exit $buildExit
+
+    - name: Analyze
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        category: /language:c-cpp
+
+  # ==========================================================================================
+  # Everything CodeQL reads without a build. The tests are C++ too, but each test program compiles
+  # its own copy of the sources it tests, so building them all would analyze the program many
+  # times over (CI T2 spreads that build over twelve runners).
+  # ==========================================================================================
+  source:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: C#
+            language: csharp
+            category: csharp
+          - name: Python
+            language: python
+            category: python
+          - name: JavaScript
+            language: javascript-typescript
+            category: javascript-typescript
+          - name: Workflows
+            language: actions
+            category: actions
+          - name: C++ (tests, not built)
+            language: c-cpp
+            category: c-cpp-tests
+            # In place of the configuration file: only the tests, the program is the job above.
+            config: |
+              queries:
+                - uses: security-and-quality
+              paths:
+                - tests
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Start CodeQL
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        languages: ${{ matrix.language }}
+        build-mode: none
+        config-file: ./.github/codeql/codeql-config.yml
+        config: ${{ matrix.config }}
+
+    - name: Analyze
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      with:
+        category: /language:${{ matrix.category }}

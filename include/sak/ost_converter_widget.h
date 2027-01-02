@@ -99,6 +99,8 @@ private:
 
     // Helpers
     void updateFilterControlsEnabled();
+    /// Remove, Clear All and Convert All, live only when the queue gives them something to do.
+    void updateQueueButtons();
     [[nodiscard]] OstConversionConfig buildConfig() const;
     void updateQueueRow(int row, const OstConversionJob& job);
     [[nodiscard]] static QString formatBytes(qint64 bytes);
@@ -145,6 +147,7 @@ private:
     // -- Action Buttons ---------------------------------------------------
     QPushButton* m_convert_button{nullptr};
     QPushButton* m_cancel_button{nullptr};
+    bool m_converting{false};
     QPushButton* m_view_report_button{nullptr};
 };
 

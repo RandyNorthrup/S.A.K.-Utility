@@ -9,6 +9,7 @@
 #include "sak/detachable_log_window.h"
 #include "sak/duplicate_finder_worker.h"
 #include "sak/file_management_explorer_panel.h"
+#include "sak/format_utils.h"
 #include "sak/info_button.h"
 #include "sak/layout_constants.h"
 #include "sak/location_picker.h"
@@ -18,6 +19,7 @@
 #include "sak/panel_chrome.h"
 #include "sak/running_operations.h"
 #include "sak/style_constants.h"
+#include "sak/view_empty_state.h"
 #include "sak/widget_helpers.h"
 
 #include <QCoreApplication>
@@ -262,7 +264,7 @@ void OrganizerPanel::updateHeaderForTab(int index) {
                 .subtitle = "Find duplicate files to reclaim disk space",
             },
             {
-                .icon = ":/icons/icons/panel_search.svg",
+                .icon = ":/icons/icons/panel_file_explorer.svg",
                 .title = "File Explorer",
                 .subtitle = "Browse mounted and supported non-Windows file systems",
             },
@@ -292,8 +294,7 @@ void OrganizerPanel::setupUi() {
         sak::createDynamicPanelHeader(this,
                                       QStringLiteral(":/icons/icons/panel_organizer.svg"),
                                       tr("File Organizer"),
-                                      tr("Organize files into categorized folders and "
-                                         "find duplicate files to reclaim disk space"),
+                                      tr("Organize files into categorized folders"),
                                       root_layout);
 
     // Tabbed content
@@ -408,9 +409,10 @@ QGroupBox* OrganizerPanel::createCategoryMappingGroup() {
     m_category_table->setHorizontalHeaderLabels(
         {tr("Category"), tr("Extensions (comma-separated)")});
     m_category_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    // Every column as wide as what it holds and the user's to resize; the last fills the row and
-    // Category takes what is left (UI standard, column sizing).
-    fitColumnsToContents(m_category_table->horizontalHeader(), 0);
+    // Every column as wide as what it holds and the user's to resize; the extension lists, the
+    // long column, take what is left (UI standard, column sizing). Category had it, half the
+    // table empty beside lists cut short (screen check, 2027-01-01).
+    fitColumnsToContents(m_category_table->horizontalHeader(), 1);
     m_category_table->setAlternatingRowColors(true);
     m_category_table->verticalHeader()->setVisible(false);  // no row numbers, as every other table
     m_category_table->setMinimumHeight(kCategoryTableMinHeight);
@@ -621,6 +623,9 @@ QGroupBox* OrganizerPanel::createScanDirectoriesGroup() {
     m_dedup_directory_list->setMinimumHeight(sak::kListAreaMinH);
     m_dedup_directory_list->setAccessibleName(QStringLiteral("Duplicate Scan Directories List"));
     m_dedup_directory_list->setToolTip(QStringLiteral("Directories to scan for duplicate files"));
+    // Empty-only overlay (self-managed, parented to the list).
+    new ui::ViewEmptyState(m_dedup_directory_list,
+                           tr("Add a folder to scan with Browse or Add Directory"));
     group_layout->addWidget(m_dedup_directory_list);
 
     auto* btn_row = new QHBoxLayout();
@@ -752,6 +757,10 @@ void OrganizerPanel::connectDuplicateFinderTabSignals(QPushButton* settings_btn)
             &LocationPicker::targetChanged,
             this,
             &OrganizerPanel::onDedupTargetChanged);
+    connect(m_dedup_location,
+            &LocationPicker::locationBrowsed,
+            this,
+            &OrganizerPanel::addDedupDirectory);
     connect(m_dedup_remove_button,
             &QPushButton::clicked,
             this,
@@ -769,6 +778,11 @@ void OrganizerPanel::connectDuplicateFinderTabSignals(QPushButton* settings_btn)
             Qt::QueuedConnection);
     connect(
         m_dedup_cancel_button, &QPushButton::clicked, this, &OrganizerPanel::onDedupCancelClicked);
+    connect(m_dedup_directory_list,
+            &QListWidget::itemSelectionChanged,
+            this,
+            &OrganizerPanel::updateDedupButtons);
+    updateDedupButtons();
     connect(settings_btn,
             &QPushButton::clicked,
             this,
@@ -885,16 +899,17 @@ bool OrganizerPanel::validateOrganizerTarget() {
 bool OrganizerPanel::confirmOrganizerExecution(const QDir& target_dir) {
     const int file_count =
         static_cast<int>(target_dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot).size());
-    const auto result = sak::showQuestionLogged(
-        this,
-        tr("Confirm Organization"),
-        tr("This will move up to %1 files in:\n%2\n\n"
-           "Collision strategy: %3\n\n"
-           "This operation cannot be automatically undone. Continue?")
-            .arg(file_count)
-            .arg(m_organizer_location->workingPath(), m_collision_strategy->currentText()),
-        QMessageBox::Yes | QMessageBox::No,
-        QMessageBox::No);
+    const auto result =
+        sak::showQuestionLogged(this,
+                                tr("Confirm Organization"),
+                                tr("This will move up to %1 in:\n%2\n\n"
+                                   "If a name exists: %3\n\n"
+                                   "This operation cannot be automatically undone. Continue?")
+                                    .arg(countOf(file_count, tr("file"), tr("files")),
+                                         m_organizer_location->workingPath(),
+                                         m_collision_strategy->currentText()),
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No);
     return result == QMessageBox::Yes;
 }
 
@@ -1115,7 +1130,8 @@ void OrganizerPanel::onPreviewResults(const QString& summary, int operation_coun
     Q_ASSERT(m_progress_bar);
     m_progress_bar->setVisible(false);
     showScrollableResultsDialog(tr("Preview Results"), summary);
-    logMessage(QString("Preview completed: %1 operations planned").arg(operation_count));
+    logMessage(QString("Preview completed: %1 planned")
+                   .arg(countOf(operation_count, tr("operation"), tr("operations"))));
 }
 
 QMap<QString, QStringList> OrganizerPanel::getCategoryMapping() const {
@@ -1240,6 +1256,7 @@ void OrganizerPanel::updateDedupDirectorySummary() {
     // A mounted device/volume label is drawn as it is, never as markup.
     PanelChrome* chrome = PanelChrome::of(m_dedup_page);
     const int count = m_dedup_directory_list->count();
+    updateDedupButtons();
     // Any count still being read describes an older list.
     ++m_dedup_summary_generation;
     if (count == 0) {
@@ -1251,9 +1268,10 @@ void OrganizerPanel::updateDedupDirectorySummary() {
     const auto target = currentDedupTarget();
     if (!target.root_path.isEmpty() && !target.local_file_system) {
         chrome->setPrimary(
-            tr("%1 virtual directories on %2 - %3")
-                .arg(count)
-                .arg(target.label, FileManagementFileSystemBridge::capabilitySummary(target)));
+            tr("%1 on %2 - %3")
+                .arg(countOf(count, tr("virtual directory"), tr("virtual directories")),
+                     target.label,
+                     FileManagementFileSystemBridge::capabilitySummary(target)));
         return;
     }
 
@@ -1308,19 +1326,23 @@ void OrganizerPanel::onDedupAddDirectoryClicked() {
                                                               QFileDialog::DontResolveSymlinks);
 
     if (!dir.isEmpty()) {
-        // Prevent duplicate directory entries
-        for (int i = 0; i < m_dedup_directory_list->count(); ++i) {
-            if (QDir(m_dedup_directory_list->item(i)->text()) == QDir(dir)) {
-                sak::showInformationLogged(this,
-                                           tr("Duplicate Directory"),
-                                           tr("This directory is already in the scan list."));
-                return;
-            }
-        }
-        m_dedup_directory_list->addItem(QDir::toNativeSeparators(dir));
-        updateDedupDirectorySummary();
-        logMessage(QString("Added scan directory: %1").arg(dir));
+        addDedupDirectory(dir);
     }
+}
+
+void OrganizerPanel::addDedupDirectory(const QString& dir) {
+    Q_ASSERT(m_dedup_directory_list);
+    for (int i = 0; i < m_dedup_directory_list->count(); ++i) {
+        if (QDir(m_dedup_directory_list->item(i)->text()) == QDir(dir)) {
+            sak::showInformationLogged(this,
+                                       tr("Duplicate Directory"),
+                                       tr("This directory is already in the scan list."));
+            return;
+        }
+    }
+    m_dedup_directory_list->addItem(QDir::toNativeSeparators(dir));
+    updateDedupDirectorySummary();
+    logMessage(QString("Added scan directory: %1").arg(dir));
 }
 
 void OrganizerPanel::onDedupRemoveDirectoryClicked() {
@@ -1449,7 +1471,15 @@ void OrganizerPanel::onDedupTargetChanged() {
     if (m_dedup_directory_list == nullptr) {
         return;  // No folder list yet: nothing to clear, and the summary is drawn from it.
     }
-    m_dedup_directory_list->clear();
+    // A folder on this PC names its drive, so a list of them holds for any other. A folder inside
+    // a raw disk or an image means nothing outside it.
+    const FileManagementTarget target = currentDedupTarget();
+    const QString owner = target.root_path.isEmpty() || target.local_file_system ? QString()
+                                                                                 : target.id;
+    if (owner != m_dedup_list_owner) {
+        m_dedup_list_owner = owner;
+        m_dedup_directory_list->clear();
+    }
     updateDedupDirectorySummary();
 }
 
@@ -1528,6 +1558,15 @@ void OrganizerPanel::showDedupResults(const QString& text, StatusTone tone) {
     PanelChrome::of(m_dedup_page)->setSecondary(QStringLiteral("results"), text, {}, tone);
 }
 
+void OrganizerPanel::updateDedupButtons() {
+    // Each was live with an empty list and only said so when pressed (screen check, 2027-01-01).
+    const bool has_folders = !m_dedup_running && m_dedup_directory_list->count() > 0;
+    m_dedup_remove_button->setEnabled(has_folders &&
+                                      !m_dedup_directory_list->selectedItems().isEmpty());
+    m_dedup_clear_button->setEnabled(has_folders);
+    m_dedup_scan_button->setEnabled(has_folders);
+}
+
 void OrganizerPanel::setDedupRunning(bool running) {
     Q_ASSERT(m_dedup_directory_list);
     Q_ASSERT(m_dedup_add_button);
@@ -1536,9 +1575,7 @@ void OrganizerPanel::setDedupRunning(bool running) {
     m_dedup_location->setEnabled(!running);
     m_dedup_directory_list->setEnabled(!running);
     m_dedup_add_button->setEnabled(!running);
-    m_dedup_remove_button->setEnabled(!running);
-    m_dedup_clear_button->setEnabled(!running);
-    m_dedup_scan_button->setEnabled(!running);
+    updateDedupButtons();
     m_dedup_cancel_button->setEnabled(running);
 
     // Cross-lock: disable other file-management tabs while duplicate scan runs.

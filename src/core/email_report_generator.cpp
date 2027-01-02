@@ -72,10 +72,12 @@ void renderFolderTree(QTextStream& stream,
 
     for (const auto& folder : folders) {
         const QString indent(indent_level * kFolderTreeIndentSpacesPerLevel, QLatin1Char(' '));
-        stream << QStringLiteral("<li>%1 <b>%2</b> (%3 items)")
+        stream << QStringLiteral("<li>%1 <b>%2</b> (%3)")
                       .arg(indent,
                            folder.display_name.toHtmlEscaped(),
-                           QString::number(folder.content_count));
+                           sak::countOf(folder.content_count,
+                                        QStringLiteral("item"),
+                                        QStringLiteral("items")));
         if (!folder.children.isEmpty()) {
             stream << QStringLiteral("<ul>\n");
             renderFolderTree(stream, folder.children, indent_level + 1);

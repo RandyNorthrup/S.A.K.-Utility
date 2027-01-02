@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """The committed version of a ratchet baseline that the current one must not weaken.
 
 The clang-tidy baseline, the coverage ledger and the mutation-sweep baseline each move one way:

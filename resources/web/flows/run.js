@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // S.A.K. Utility -- Workflows canvas: the run view. It shows one workflow run as S.A.K. sends it
 // (a "run_event" push): the checklist with each step's evidence or reason (and a running step's
 // latest progress note, as text), the notices, and the
@@ -72,8 +75,9 @@
   function inputBody(card, body) {
     let control = null;
     if (card.choices.length > 0) {
-      control = dom.select(card.choices.map(function (choice) { return choice.id; }),
-        card.choices[0].id, function () {});
+      control = dom.select(card.choices.map(function (choice) {
+        return { value: choice.id, label: choice.label || choice.id };
+      }), card.choices[0].id, function () {});
     } else {
       control = dom.el('input', 'control');
       control.type = 'text';
@@ -87,7 +91,7 @@
     const approval = card.approval || {};
     const subject = approval.subject || {};
     if (card.policy_class) {
-      body.append(dom.el('div', 'muted', 'Risk: ' + card.policy_class));
+      body.append(dom.el('div', 'muted', 'Risk: ' + NS.words(card.policy_class)));
     }
     if (subject.command) {
       body.append(dom.el('div', 'readonly mono run-command', subject.command));

@@ -101,6 +101,7 @@ private Q_SLOTS:
     void createImageRefusesUnknownOfflineState();
     void scanButtonIsStatefulAndInventorySummaryUsesStatusBar();
     void partitionTableUsesAomeiListChrome();
+    void aVolumeWindowsCannotReadHasNoKnownSpace();
     void sidebarIsFixedAndHasNoRedundantPreviewBox();
     void sidebarActionsRenderAsCompactTextLinks();
     void sidebarActionsGateBySelectedTargetKind();
@@ -189,6 +190,9 @@ private Q_SLOTS:
     void migrateWizardFinishWaitsForTheAcknowledgement();
     void copyDiskWizardFinishWaitsForTheAcknowledgement();
     void copyPartitionWizardFinishWaitsForTheAcknowledgement();
+    void copyPartitionWizardWaitsForATargetPath();
+    void rightClickExtendIsTheSidebarsExtend();
+    void ssdSecureEraseSaysWhyItIsBlocked();
     void recoveryWizardWriteBackWaitsForTheAcknowledgement();
     void recoveryWizardRefusesALivePartitionsPlace();
     void bootRepairOnAnAttachedDiskRepairsThatDisk();
@@ -203,6 +207,7 @@ private Q_SLOTS:
     void createDialogHasNoTypeItCannotQueue();
     void readOnlyCheckButtonSaysItRunsNow();
     void dataRecoverySaysWhenItCouldNotReadTheSource();
+    void dataRecoveryRefusesItsOwnSourceBeforeTheScan();
     void dataRecoveryShowsWhatItFound();
     void runtimeManifestUsesCanonicalTrustedResolver();
     void propertiesActionIsFirstClass();
@@ -2200,6 +2205,47 @@ void PartitionManagerPanelTests::scanButtonIsStatefulAndInventorySummaryUsesStat
     QCOMPARE(refresh->toolTip(), QStringLiteral("Refresh disk inventory"));
 }
 
+// EFI, recovery and Linux partitions read "0 B" used and "0 B" free: Windows gives no size for a
+// volume it does not mount, which is not known, never none (screen check, 2027-01-01).
+void PartitionManagerPanelTests::aVolumeWindowsCannotReadHasNoKnownSpace() {
+    sak::PartitionInventory inventory = applyReviewInventoryFixture();
+    sak::PartitionInfoEx unread = inventory.disks.first().partitions.first();
+    unread.partition_number = sak::PartitionNumber{2};
+    unread.volume->drive_letter.clear();
+    unread.volume->total_bytes = 0;
+    unread.volume->free_bytes = 0;
+    sak::PartitionInfoEx bare = unread;
+    bare.partition_number = sak::PartitionNumber{3};
+    bare.volume.reset();
+    inventory.disks.first().partitions.append(unread);
+    inventory.disks.first().partitions.append(bare);
+    sak::PartitionManagerPanel panel;
+    panel.setTestInventoryForReview(inventory);
+
+    const auto* table = panel.findChild<QTableWidget*>();
+    QVERIFY(table != nullptr);
+    int used = -1;
+    int unused = -1;
+    for (int column = 0; column < table->columnCount(); ++column) {
+        const QString title = table->horizontalHeaderItem(column)->text();
+        used = title == QStringLiteral("Used Space") ? column : used;
+        unused = title == QStringLiteral("Free Space") ? column : unused;
+    }
+    QVERIFY(used >= 0 && unused >= 0);
+    QStringList spaces;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const QVariantMap data = table->item(row, 0)->data(Qt::UserRole).toMap();
+        if (data.value(QStringLiteral("kind")).toString() == QStringLiteral("partition")) {
+            spaces << table->item(row, used)->text() + QLatin1Char('|') +
+                          table->item(row, unused)->text();
+        }
+    }
+    QCOMPARE(spaces.size(), 3);
+    QVERIFY2(!spaces.at(0).contains(QStringLiteral("Not known")), qPrintable(spaces.at(0)));
+    QCOMPARE(spaces.at(1), QStringLiteral("Not known|Not known"));
+    QCOMPARE(spaces.at(2), QStringLiteral("Not known|Not known"));
+}
+
 void PartitionManagerPanelTests::partitionTableUsesAomeiListChrome() {
     sak::PartitionManagerPanel panel;
 
@@ -2603,6 +2649,24 @@ qint64 totalSaturation(const QImage& image) {
     return total;
 }
 
+qint64 totalAlpha(const QImage& image) {
+    qint64 total = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            total += image.pixelColor(x, y).alpha();
+        }
+    }
+    return total;
+}
+
+/// The gray is light, and on the dark ribbon still looked ready to press (screen check,
+/// 2027-01-01): a disabled icon is about half as opaque as the normal one too.
+bool disabledIconIsFaded(const QIcon& icon, const QSize& probe) {
+    const qint64 normal = totalAlpha(icon.pixmap(probe, QIcon::Normal).toImage());
+    const qint64 disabled = totalAlpha(icon.pixmap(probe, QIcon::Disabled).toImage());
+    return disabled > 0 && disabled * 10 < normal * 7;
+}
+
 /// At the size the ribbon draws: an icon serves a pixmap added for a mode only at that pixmap's own
 /// size, and renders the rest itself.
 bool disabledIconIsGreyed(const QIcon& icon, const QSize& probe) {
@@ -2687,14 +2751,19 @@ void PartitionManagerPanelTests::ribbonButtonsUseIcons8SvgSources() {
         QVERIFY2(iconFile.open(QIODevice::ReadOnly),
                  qPrintable(QStringLiteral("Ribbon SVG resource missing: %1").arg(it.value())));
         const QByteArray iconBytes = iconFile.readAll();
-        QVERIFY(iconBytes.contains("<svg"));
-        QVERIFY(iconBytes.contains("viewBox"));
+        QVERIFY(iconBytes.contains("<svg") && iconBytes.contains("viewBox"));
         QCOMPARE(button->property("iconModes").toString(),
                  QStringLiteral("Normal,Disabled,Active,Selected"));
         // UI review F15: the disabled pixmap is the grayed artwork, not the color file again.
         QVERIFY2(disabledIconIsGreyed(button->icon(), button->iconSize()),
                  qPrintable(QStringLiteral("%1's disabled icon is as colorful as its normal one")
                                 .arg(it.key())));
+        // Scan Disks is a filled button: its drawing is white, as its caption is, and the fill
+        // turning gray is what shows it cannot be pressed.
+        QVERIFY2(it.key() == QStringLiteral("Scan Disks") ||
+                     disabledIconIsFaded(button->icon(), button->iconSize()),
+                 qPrintable(
+                     QStringLiteral("%1's disabled icon looks ready to press").arg(it.key())));
         const auto disabledIconSize =
             button->icon().actualSize(QSize(30, 30), QIcon::Disabled, QIcon::Off);
         QVERIFY2(disabledIconSize.width() >= 24 && disabledIconSize.height() >= 24,
@@ -5327,6 +5396,124 @@ void PartitionManagerPanelTests::copyPartitionWizardFinishWaitsForTheAcknowledge
     QVERIFY(inspected);
 }
 
+// With no target path the Copy Partition wizard ran to its end, and Finish queued nothing and said
+// nothing. Next waits for the path.
+void PartitionManagerPanelTests::copyPartitionWizardWaitsForATargetPath() {
+    sak::PartitionManagerPanel panel;
+    panel.setTestInventoryForReview(applyReviewInventoryFixture());
+    panel.findChild<QTableWidget*>()->selectRow(1);
+    bool inspected = false;
+    const ScopedModalInspection inspection([&]() {
+        auto* wizard = qobject_cast<QWizard*>(QApplication::activeModalWidget());
+        const auto reject_on_return = rejectDialogOnReturn(wizard);
+        QVERIFY(wizard != nullptr);
+        auto* path = findAccessibleWidget<QLineEdit>(wizard,
+                                                     QStringLiteral("Target image or volume path"));
+        QVERIFY(path != nullptr);
+        while (wizard->currentPage() != path->parentWidget() &&
+               wizard->currentPage()->nextId() != -1) {
+            wizard->next();
+        }
+        QCOMPARE(wizard->currentPage(), path->parentWidget());
+        path->clear();
+        QVERIFY2(!wizard->button(QWizard::NextButton)->isEnabled(), "Next is on with no path");
+        path->setText(QStringLiteral("  "));
+        QVERIFY(!wizard->button(QWizard::NextButton)->isEnabled());
+        path->setText(QStringLiteral("E:\\copy.img"));
+        QVERIFY(wizard->button(QWizard::NextButton)->isEnabled());
+        inspected = true;
+        wizard->reject();
+    });
+    QVERIFY(QMetaObject::invokeMethod(&panel, "onCopyPartitionWizard", Qt::DirectConnection));
+    QVERIFY(inspected);
+}
+
+// The sidebar's Extend Partition says when no free space follows the partition; the right-click
+// menu's opened the resize dialog instead, where nothing could be extended.
+void PartitionManagerPanelTests::rightClickExtendIsTheSidebarsExtend() {
+    sak::PartitionManagerPanel panel;
+    panel.setTestInventoryForReview(applyReviewInventoryFixture());
+    panel.findChild<QTableWidget*>()->selectRow(1);
+    auto* segment = panel.findChild<QWidget*>(QStringLiteral("partitionDiskMapSegment"));
+    QVERIFY(segment != nullptr);
+    QString said;
+    bool found = false;
+    QTimer driver;
+    driver.setInterval(10);
+    QObject::connect(&driver, &QTimer::timeout, [&said]() {
+        QWidget* modal = QApplication::activeModalWidget();
+        if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+            said = box->text();
+            box->accept();
+        } else if (auto* dialog = qobject_cast<QDialog*>(modal)) {
+            said = QStringLiteral("dialog: ") + dialog->windowTitle();
+            dialog->reject();
+        }
+    });
+    driver.start();
+    QTimer::singleShot(0, [&found]() {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        QVERIFY(menu != nullptr);
+        const auto actions = menu->actions();
+        for (QAction* action : actions) {
+            if (action->text() == QStringLiteral("Extend Partition")) {
+                found = true;
+                action->trigger();
+                break;
+            }
+        }
+        menu->close();
+    });
+    const QPoint point = segment->rect().center();
+    QContextMenuEvent event(QContextMenuEvent::Mouse, point, segment->mapToGlobal(point));
+    QApplication::sendEvent(segment, &event);
+    QTRY_VERIFY(!said.isEmpty());
+    driver.stop();
+    QVERIFY(found);
+    QVERIFY2(said.startsWith(QStringLiteral("No free space follows the selected partition")),
+             qPrintable(said));
+}
+
+// The erase button was gray on a disk this PC starts from, a read-only or a dynamic one, beside
+// "Ready: queue ReTrim plus clear-level wipe through Apply".
+void PartitionManagerPanelTests::ssdSecureEraseSaysWhyItIsBlocked() {
+    using Change = void (*)(sak::PartitionDiskInfo&);
+    const QVector<std::pair<Change, QString>> cases = {
+        {[](sak::PartitionDiskInfo& disk) { disk.is_boot = true; },
+         QStringLiteral("Blocked: this PC starts from the selected disk")},
+        {[](sak::PartitionDiskInfo& disk) { disk.is_read_only = true; },
+         QStringLiteral("Blocked: the selected disk is read-only")},
+        {[](sak::PartitionDiskInfo& disk) { disk.is_dynamic = true; },
+         QStringLiteral("Blocked: dynamic disks and Storage Spaces cannot be erased here")},
+        {[](sak::PartitionDiskInfo& disk) { disk.is_storage_spaces = true; },
+         QStringLiteral("Blocked: dynamic disks and Storage Spaces cannot be erased here")}};
+    for (const auto& [change, expected] : cases) {
+        sak::PartitionManagerPanel panel;
+        auto inventory = applyReviewInventoryFixture();
+        inventory.disks[0].model = QStringLiteral("Fixture NVMe");
+        inventory.disks[0].bus_type = QStringLiteral("NVMe");
+        inventory.disks[0].media_type = QStringLiteral("SSD");
+        change(inventory.disks[0]);
+        panel.setTestInventoryForReview(inventory);
+        panel.findChild<QTableWidget*>()->selectRow(0);
+        auto* button = findToolButtonByName(&panel, QStringLiteral("Erase SSD (TRIM + Overwrite)"));
+        QVERIFY(button != nullptr);
+        QString status_text;
+        const ScopedModalInspection inspection([&]() {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            const auto reject_on_return = rejectDialogOnReturn(dialog);
+            QVERIFY(dialog != nullptr);
+            auto* status =
+                dialog->findChild<QTableWidget*>(QStringLiteral("partitionSecureEraseStatusTable"));
+            QVERIFY(status != nullptr);
+            status_text = propertyTableValue(status, QStringLiteral("Erase status"));
+            dialog->reject();
+        });
+        pressAction(button);
+        QCOMPARE(status_text, expected);
+    }
+}
+
 // Partition Recovery's Finish was on with its write-back ticked and "I understand..." not: the
 // box sat on the page before, out of the gate the other three wizards have.
 void PartitionManagerPanelTests::recoveryWizardWriteBackWaitsForTheAcknowledgement() {
@@ -5838,6 +6025,8 @@ void PartitionManagerPanelTests::dataRecoverySaysWhenItCouldNotReadTheSource() {
     QTemporaryDir folder;
     QVERIFY(folder.isValid());
     const QString missing = folder.filePath(QStringLiteral("absent.img"));
+    QTemporaryDir destination;
+    QVERIFY(destination.isValid());
     sak::PartitionManagerPanel panel;
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
     const auto restore_native =
@@ -5852,7 +6041,7 @@ void PartitionManagerPanelTests::dataRecoverySaysWhenItCouldNotReadTheSource() {
             input->setTextValue(missing);
             input->accept();
         } else if (auto* files = qobject_cast<QFileDialog*>(modal)) {
-            files->setDirectory(folder.path());
+            files->setDirectory(destination.path());
             static_cast<QDialog*>(files)->accept();
         } else if (auto* box = qobject_cast<QMessageBox*>(modal)) {
             for (QAbstractButton* button : box->buttons()) {
@@ -5872,9 +6061,63 @@ void PartitionManagerPanelTests::dataRecoverySaysWhenItCouldNotReadTheSource() {
     QVERIFY2(!warning.contains(QStringLiteral("No recoverable")), qPrintable(warning));
 }
 
+// A destination the restore would refuse was asked for, then the whole source was scanned, then the
+// box said 0 files were restored and the source was changed: "Source unchanged: no" of a restore
+// that never started (code read for the website, 2027-01-01). Refused at once, with the reason.
+void PartitionManagerPanelTests::dataRecoveryRefusesItsOwnSourceBeforeTheScan() {
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString image_path = folder.filePath(QStringLiteral("source.img"));
+    {
+        QFile image(image_path);
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        QVERIFY(image.write(QByteArrayLiteral("%PDF-1.7\n%%EOF")) > 0);
+    }
+    sak::PartitionManagerPanel panel;
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    const auto restore_native =
+        qScopeGuard([]() { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, false); });
+
+    QStringList said;
+    bool scanned = false;
+    QTimer driver;
+    driver.setInterval(10);
+    QObject::connect(&driver, &QTimer::timeout, [&]() {
+        QWidget* modal = QApplication::activeModalWidget();
+        if (auto* input = qobject_cast<QInputDialog*>(modal)) {
+            input->setTextValue(image_path);
+            input->accept();
+        } else if (auto* files = qobject_cast<QFileDialog*>(modal)) {
+            files->setDirectory(folder.path());
+            static_cast<QDialog*>(files)->accept();
+        } else if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+            for (QAbstractButton* button : box->buttons()) {
+                if (button->text() == QStringLiteral("Raw Path")) {
+                    button->click();
+                    return;
+                }
+            }
+            said.append(box->text());
+            box->accept();
+        } else if (auto* dialog = qobject_cast<QDialog*>(modal)) {
+            scanned = true;
+            dialog->reject();
+        }
+    });
+    driver.start();
+    QVERIFY(QMetaObject::invokeMethod(&panel, "onDataRecovery", Qt::DirectConnection));
+    driver.stop();
+    QVERIFY(!scanned);
+    QCOMPARE(said,
+             QStringList{QStringLiteral("Recovered files cannot be restored to the drive or folder "
+                                        "they are recovered from. Choose another one")});
+}
+
 void PartitionManagerPanelTests::dataRecoveryShowsWhatItFound() {
     QTemporaryDir folder;
     QVERIFY(folder.isValid());
+    QTemporaryDir destination;
+    QVERIFY(destination.isValid());
     const QString image_path = folder.filePath(QStringLiteral("source.img"));
     {
         QFile image(image_path);
@@ -5905,7 +6148,7 @@ void PartitionManagerPanelTests::dataRecoveryShowsWhatItFound() {
             }
             box->accept();
         } else if (auto* files = qobject_cast<QFileDialog*>(modal)) {
-            files->setDirectory(folder.path());
+            files->setDirectory(destination.path());
             static_cast<QDialog*>(files)->accept();
         } else if (auto* dialog = qobject_cast<QDialog*>(modal)) {
             auto* table = dialog->findChild<QTableWidget*>(
@@ -8150,6 +8393,10 @@ void PartitionManagerPanelTests::changeClusterSizeQueuesVerifiedReformatOperatio
                                                        QStringLiteral("Cluster backup directory"));
         QVERIFY(backup != nullptr);
         backup->setText(backupRoot.path());
+        const auto* browse = findAccessibleWidget<QPushButton>(
+            dialog, QStringLiteral("Browse cluster backup directory"));
+        QVERIFY(browse != nullptr);
+        QCOMPARE(browse->styleSheet(), sak::ui::kSecondaryButtonStyle);
 
         auto* confirm = findAccessibleWidget<QCheckBox>(
             dialog, QStringLiteral("Confirm cluster-size reformat backup and restore"));
@@ -8582,14 +8829,14 @@ void PartitionManagerPanelTests::controllerWatcherLifetimeBlocksInteraction() {
 
 // The scan-completion report is a pure function of the inventory, so the honesty rule is
 // asserted without a live PowerShell scan: a disk whose partition enumeration failed can never
-// be announced as a plain "inventory ready".
+// be announced as up to date.
 void PartitionManagerPanelTests::inventoryStateIsHonestAboutFailedPartitionEnumeration() {
     sak::PartitionInventory healthy = applyReviewInventoryFixture();
     QVERIFY(!healthy.hasPartitionEnumerationFailure());
     QCOMPARE(sak::PartitionManagerController::inventoryReadyState(healthy),
              sak::PartitionManagerState::Ready);
     QCOMPARE(sak::PartitionManagerController::inventoryStatusMessage(healthy),
-             QStringLiteral("Partition Manager: inventory ready"));
+             QStringLiteral("Disks and partitions are up to date"));
 
     sak::PartitionInventory degraded = healthy;
     degraded.disks[0].partition_enumeration_failed = true;
@@ -8600,12 +8847,12 @@ void PartitionManagerPanelTests::inventoryStateIsHonestAboutFailedPartitionEnume
 
     // The honesty claim is the WHOLE sentence: it must name the failed disk AND state that
     // operations on it are refused. The three fragment checks were jointly satisfied by a
-    // message that flagged INCOMPLETE and listed the disk while omitting the refusal promise
+    // message that said "incomplete" and listed the disk while omitting the refusal promise
     // -- which is the part an operator acts on.
     QCOMPARE(sak::PartitionManagerController::inventoryStatusMessage(degraded),
-             QStringLiteral("Partition Manager: inventory INCOMPLETE -- partition enumeration "
-                            "failed for disk 0; operations on it are refused until a "
-                            "refresh succeeds"));
+             QStringLiteral("The partition list is incomplete: the partitions of disk 0 could not "
+                            "be listed. Operations on it are refused until a refresh "
+                            "succeeds."));
 }
 
 QTEST_MAIN(PartitionManagerPanelTests)

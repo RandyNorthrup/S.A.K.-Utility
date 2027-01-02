@@ -13,6 +13,7 @@
 #include "sak/message_box_helpers.h"
 #include "sak/no_follow_fs.h"
 #include "sak/style_constants.h"
+#include "sak/widget_helpers.h"
 
 #include <QDialogButtonBox>
 #include <QDir>
@@ -72,12 +73,6 @@ constexpr int kLargeDriveThresholdMaximumGb = 2048;
 constexpr int kLargeDriveThresholdStepGb = 8;
 constexpr int kDefaultLargeDriveThresholdGb = 128;
 
-/// A group box's own layout takes no margins: the theme pads a group box (UI standard section 2).
-void useGroupBoxPadding(QLayout* layout) {
-    layout->setContentsMargins(
-        sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
-}
-
 }  // namespace
 
 ImageFlasherSettingsDialog::ImageFlasherSettingsDialog(QWidget* parent) : QDialog(parent) {
@@ -123,7 +118,7 @@ void ImageFlasherSettingsDialog::setupUi_generalSection(QVBoxLayout* main_layout
     // Verification group
     auto* verification_group = new QGroupBox("Verification", this);
     auto* verification_layout = new QGridLayout(verification_group);
-    useGroupBoxPadding(verification_layout);
+    sak::useGroupBoxPadding(verification_layout);
 
     auto* val_label_widget = sak::InfoButton::createInfoLabel(
         "Validation mode:",
@@ -158,7 +153,7 @@ void ImageFlasherSettingsDialog::setupUi_generalSection(QVBoxLayout* main_layout
 void ImageFlasherSettingsDialog::setupUi_performanceSection(QVBoxLayout* main_layout) {
     auto* performance_group = new QGroupBox("Performance", this);
     auto* performance_layout = new QGridLayout(performance_group);
-    useGroupBoxPadding(performance_layout);
+    sak::useGroupBoxPadding(performance_layout);
 
     // The unit is the field's suffix: "Buffer Size (MB): 64 MB" gave it twice (review 4, Y18).
     auto* buf_label_widget = sak::InfoButton::createInfoLabel(
@@ -212,7 +207,7 @@ void ImageFlasherSettingsDialog::setupUi_advancedSection(QVBoxLayout* main_layou
     // disable, which is worse than no checkbox at all.
     auto* safety_group = new QGroupBox("Safety", this);
     auto* safety_layout = new QVBoxLayout(safety_group);
-    useGroupBoxPadding(safety_layout);
+    sak::useGroupBoxPadding(safety_layout);
 
     m_showLargeDriveWarningCheck = new QCheckBox("Show large drive warning", safety_group);
     auto* lg_row = new QHBoxLayout();
@@ -250,7 +245,7 @@ void ImageFlasherSettingsDialog::setupUi_advancedSection(QVBoxLayout* main_layou
     // Behavior group
     auto* behavior_group = new QGroupBox("Behavior", this);
     auto* behavior_layout = new QVBoxLayout(behavior_group);
-    useGroupBoxPadding(behavior_layout);
+    sak::useGroupBoxPadding(behavior_layout);
 
     m_unmountOnCompletionCheck = new QCheckBox("Unmount drives on completion", behavior_group);
     auto* unm_row = new QHBoxLayout();
@@ -276,7 +271,7 @@ void ImageFlasherSettingsDialog::setupUi_buttonBar(QVBoxLayout* main_layout) {
     // Storage group
     auto* storage_group = new QGroupBox("Storage", this);
     auto* storage_layout = new QVBoxLayout(storage_group);
-    useGroupBoxPadding(storage_layout);
+    sak::useGroupBoxPadding(storage_layout);
 
     m_cacheInfoLabel = new QLabel(storage_group);
     m_cacheInfoLabel->setStyleSheet(

@@ -196,6 +196,15 @@ public:
     }
 
 #ifdef SAK_CORE_TEST_HOOKS
+    /// Test-only: aria2c's download list for @p files, as downloadPackages writes it to
+    /// @p list_path; the files already there are looked for in the UUPs folder of @p work_dir.
+    [[nodiscard]] bool writeDownloadListForTesting(const QList<UupDumpApi::FileInfo>& files,
+                                                   const QString& work_dir,
+                                                   const QString& list_path) {
+        m_files = files;
+        m_workDir = work_dir;
+        return generateAria2InputFile(list_path);
+    }
     /// Test-only: @p output read as onAria2ReadyRead reads aria2c's output, without a process.
     void readAria2OutputForTesting(const QString& output) { readAria2Output(output); }
     /// Test-only: @p output read as onConverterReadyRead reads the converter's, and @p work_iso
@@ -211,6 +220,11 @@ public:
     /// Test-only: aria2c's exit, as its finished() signal delivers it.
     void aria2FinishedForTesting(int exit_code, QProcess::ExitStatus exit_status) {
         onAria2Finished(exit_code, exit_status);
+    }
+    /// Test-only: the arguments aria2c is started with.
+    [[nodiscard]] QStringList aria2ArgumentsForTesting(const QString& input_file,
+                                                       const QString& download_dir) const {
+        return buildAria2Arguments(input_file, download_dir);
     }
 #endif  // SAK_CORE_TEST_HOOKS
 
@@ -312,9 +326,9 @@ private:
 
     // aria2c input file generation
     bool generateAria2InputFile(const QString& outputPath);
-    /// @return false (fail closed) if the API-sourced url/fileName would inject an
-    ///         aria2 directive (newline) or escape the download dir (traversal/absolute
-    ///         out=); the caller then aborts the download-list generation.
+    /// @return false (fail closed) if the entry has no valid SHA-256, or the API-sourced
+    ///         url/fileName would inject an aria2 directive (newline) or escape the download
+    ///         dir (traversal/absolute out=); the caller then aborts the download-list generation.
     [[nodiscard]] bool writeAria2Entry(QTextStream& stream, const UupDumpApi::FileInfo& fileInfo);
     void logAria2SkippedFiles(int skippedFiles, qint64 skippedBytes);
     void collectConverterError(const QString& line);

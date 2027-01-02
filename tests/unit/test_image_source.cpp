@@ -34,6 +34,7 @@ private Q_SLOTS:
     void detectFormat_bz2();
     void detectFormat_xz();
     void detectFormat_unknown();
+    void detectFormat_binIsReadNotGuessed();
     void detectFormat_emptyPath();
 
     // -- CompressedImageSource::isCompressed -----------------------
@@ -160,6 +161,42 @@ void TestImageSource::detectFormat_unknown() {
     // A near-miss extension must stay Unknown rather than fall into a neighboring row.
     QCOMPARE(FileImageSource::detectFormat("archive.gzipped"), ImageFormat::Unknown);
     QCOMPARE(FileImageSource::detectFormat("readme.txt.bak"), ImageFormat::Unknown);
+}
+
+// ChromeOS Flex is a disk image named ".bin", and the flasher said "Unknown format" of it. The name
+// says nothing by itself (a disc's raw track and a firmware file have it too), so what the file
+// starts with decides: a boot sector with a GPT behind it, or with a partition in its table.
+void TestImageSource::detectFormat_binIsReadNotGuessed() {
+    constexpr qsizetype kHead = 1024;
+    constexpr qsizetype kFirstEntryType = 450;
+    constexpr qsizetype kSignature = 510;
+    constexpr qsizetype kGptHeader = 512;
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto format_of = [&dir](const QString& name, const QByteArray& content) {
+        QFile file(dir.filePath(name));
+        if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size()) {
+            return ImageFormat::ISO;  // never what is expected below
+        }
+        file.close();
+        return FileImageSource::detectFormat(file.fileName());
+    };
+    QByteArray blank(kHead, '\0');
+    QCOMPARE(format_of(QStringLiteral("blank.bin"), blank), ImageFormat::Unknown);
+    QByteArray boot_sector = blank;
+    boot_sector.replace(kSignature, 2, QByteArrayLiteral("\x55\xAA"));
+    // A boot sector alone is a firmware file or a diskette as well as a disk.
+    QCOMPARE(format_of(QStringLiteral("boot.bin"), boot_sector), ImageFormat::Unknown);
+    QByteArray gpt = boot_sector;
+    gpt.replace(kGptHeader, 8, QByteArrayLiteral("EFI PART"));
+    QCOMPARE(format_of(QStringLiteral("flex.bin"), gpt), ImageFormat::IMG);
+    QCOMPARE(format_of(QStringLiteral("FLEX2.BIN"), gpt), ImageFormat::IMG);
+    QByteArray mbr = boot_sector;
+    mbr[kFirstEntryType] = '\x0C';
+    QCOMPARE(format_of(QStringLiteral("mbr.bin"), mbr), ImageFormat::IMG);
+    QCOMPARE(format_of(QStringLiteral("short.bin"), gpt.left(kHead - 1)), ImageFormat::Unknown);
+    QCOMPARE(FileImageSource::detectFormat(dir.filePath(QStringLiteral("absent.bin"))),
+             ImageFormat::Unknown);
 }
 
 void TestImageSource::detectFormat_emptyPath() {

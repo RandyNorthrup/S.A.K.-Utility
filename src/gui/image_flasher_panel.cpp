@@ -394,6 +394,7 @@ void ImageFlasherPanel::createImageSelectionPage() {
     // weight cascaded into every label of the group.
     m_iso_info_group = new QGroupBox("Image Details", m_image_selection_page);
     m_iso_info_grid = new QGridLayout(m_iso_info_group);
+    sak::useGroupBoxPadding(m_iso_info_grid);
     m_iso_info_grid->setSpacing(sak::ui::kSpacingSmall);
     m_iso_info_grid->setColumnMinimumWidth(0, kIsoInfoLabelColumnMinWidth);
     // The values take the spare width: shared equally, it put them ~590 px from their labels.
@@ -713,7 +714,8 @@ bool ImageFlasherPanel::loadImageFile(const QString& file_path) {
 
 void ImageFlasherPanel::onSelectImageClicked() {
     // Only what flashes: ZIP archives and Apple .dmg images are refused, so they are not offered.
-    const QString filter = "Disk Images (*.iso *.img *.wic *.dsk *.gz *.bz2 *.xz);;All Files (*.*)";
+    const QString filter =
+        "Disk Images (*.iso *.img *.wic *.dsk *.bin *.gz *.bz2 *.xz);;All Files (*.*)";
     const QString file_path =
         QFileDialog::getOpenFileName(this, "Select Image File", QString(), filter);
 

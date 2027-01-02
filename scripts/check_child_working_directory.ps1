@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Fails on every product process launch that does not name its child's working directory.
@@ -5,9 +8,9 @@
 .DESCRIPTION
     A child started without a working directory inherits S.A.K.'s own of that moment. That is System32
     (elevated) or the folder S.A.K. was started from, except while the web host makes a page's
-    QtWebEngine objects: then it is data\webwd (W-D7 in docs/WEB_HOST_PLAN.md), and a child another
-    thread starts in that window would start there, keep the folder in use if it outlives S.A.K., and
-    resolve a relative path against it. Ruling W-D9: every launch passes
+    QtWebEngine objects: then it is webwd in the run folder (W-D7 in docs/WEB_HOST_PLAN.md), and a
+    child another thread starts in that window would start there, keep the folder in use if it
+    outlives S.A.K., and resolve a relative path against it. Ruling W-D9: every launch passes
     app_paths::childWorkingDirectory(), the working directory captured right after hardenProcessStart,
     explicitly. The post-merge sweep (2026-11-22) moved the 24 launches of 2026-11-20 over and retired
     their baseline, so the gate ASSERTS: any launch that names no working directory fails (W-S2: no

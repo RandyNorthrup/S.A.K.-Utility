@@ -58,7 +58,15 @@ LinuxISODownloadDialog::LinuxISODownloadDialog(LinuxISODownloader* downloader, Q
     m_status_label->setText(
         m_downloader->catalog() == nullptr
             ? tr("The download library could not be loaded: %1").arg(m_downloader->catalogError())
-            : tr("Select an image to download."));
+            : selectAnImageText());
+}
+
+QString LinuxISODownloadDialog::lookingUpText() {
+    return tr("Checking each vendor for its current release...");
+}
+
+QString LinuxISODownloadDialog::selectAnImageText() {
+    return tr("Select an image to download.");
 }
 
 // The look-up is network work, so it waits for the dialog to be shown: constructing it (the
@@ -69,7 +77,7 @@ void LinuxISODownloadDialog::showEvent(QShowEvent* event) {
         return;
     }
     m_looked_up = true;
-    m_status_label->setText(tr("Checking each vendor for its current release..."));
+    m_status_label->setText(lookingUpText());
     m_downloader->resolveAll();
 }
 
@@ -133,7 +141,7 @@ QWidget* LinuxISODownloadDialog::setupUiDetailsPanel(QWidget* parent) {
     details_layout->setContentsMargins(
         sak::ui::kMarginSmall, sak::ui::kMarginNone, sak::ui::kMarginNone, sak::ui::kMarginNone);
 
-    m_distro_description_label = new QLabel("", details_widget);
+    m_distro_description_label = new QLabel(details_widget);  // populateDistroList fills it
     m_distro_description_label->setWordWrap(true);
     m_distro_description_label->setStyleSheet(sak::ui::fontSizeStyle(sak::ui::kFontSizeBody));
     details_layout->addWidget(m_distro_description_label);
@@ -194,7 +202,8 @@ void LinuxISODownloadDialog::setupUi_progressAndButtons(QVBoxLayout* main_layout
     save_layout->addWidget(m_save_location_edit);
 
     m_browse_save_button = new QPushButton("Browse...", save_group);
-    m_browse_save_button->setStyleSheet(sak::ui::kPrimaryButtonStyle);
+    // Download is the dialog's work; Browse is its tool, as in the Windows dialog (review 6).
+    m_browse_save_button->setStyleSheet(sak::ui::kSecondaryButtonStyle);
     save_layout->addWidget(m_browse_save_button);
 
     main_layout->addWidget(save_group);
@@ -315,6 +324,13 @@ void LinuxISODownloadDialog::connectSignals() {
             &LinuxISODownloader::releaseResolutionFailed,
             this,
             &LinuxISODownloadDialog::onReleaseResolutionFailed);
+    // Only the look-up's own line is replaced: an image picked or a download begun meanwhile has
+    // put its own there.
+    connect(m_downloader, &LinuxISODownloader::releasesLookedUp, this, [this] {
+        if (m_status_label->text() == lookingUpText()) {
+            m_status_label->setText(selectAnImageText());
+        }
+    });
 }
 
 // ============================================================================
@@ -344,8 +360,9 @@ void LinuxISODownloadDialog::populateDistroList() {
             }
         }
     }
+    m_distro_description_label->setText(
+        tr("Select an image to see what it is for and what it needs."));
     for (QLabel* label : {
-             m_distro_description_label,
              m_distro_version_label,
              m_distro_size_label,
              m_distro_homepage_label,
@@ -367,14 +384,14 @@ QString LinuxISODownloadDialog::rowText(const QString& entry_id) const {
     Q_ASSERT(entry);
     if (const auto release = m_downloader->cachedRelease(entry_id)) {
         if (release->source == sak::image_catalog::ReleaseSource::PinnedFallback) {
-            return tr("%1 -- %2 (latest not checked)").arg(entry->name, release->versionText());
+            return tr("%1 (%2, latest not checked)").arg(entry->name, release->versionText());
         }
-        return tr("%1 -- %2").arg(entry->name, release->versionText());
+        return tr("%1 (%2)").arg(entry->name, release->versionText());
     }
     if (m_resolution_errors.contains(entry_id)) {
-        return tr("%1 -- could not be checked").arg(entry->name);
+        return tr("%1 (could not be checked)").arg(entry->name);
     }
-    return tr("%1 -- checking...").arg(entry->name);
+    return tr("%1 (checking...)").arg(entry->name);
 }
 
 void LinuxISODownloadDialog::refreshRow(const QString& entry_id) {

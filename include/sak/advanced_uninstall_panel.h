@@ -290,7 +290,8 @@ private:
     static constexpr int kLeftoverColType = 2;
     static constexpr int kLeftoverColPath = 3;
     static constexpr int kLeftoverColSize = 4;
-    static constexpr int kLeftoverColumnCount = 5;
+    static constexpr int kLeftoverColDetails = 5;
+    static constexpr int kLeftoverColumnCount = 6;
 };
 
 // -- Compile-Time Invariants -------------------------------------------------

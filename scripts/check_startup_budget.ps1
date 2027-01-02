@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 # Performance budget (G23-3): boot the app headless via its --smoke-test path and fail
 # if cold startup exceeds a wall-clock budget. This catches a startup regression like
 # the DirectWrite font-database one that pushed startup from ~1s to 31s and was noticed

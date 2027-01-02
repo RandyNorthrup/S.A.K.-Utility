@@ -872,7 +872,7 @@ void ProcessRunnerTests::runProcessStreaming_workingDirectoryIsTheOneAskedFor() 
 namespace {
 
 /// W-D9 fixture: this process's working directory moved to a fresh folder for the scope (the
-/// way the web host moves it to data\webwd), and set back after.
+/// way the web host moves it to the run folder's webwd), and set back after.
 class ForeignWorkingDirectory {
 public:
     ForeignWorkingDirectory() : m_previous(QDir::currentPath()) {
@@ -915,7 +915,7 @@ QString waitForLine(const QString& path) {
 }  // namespace
 
 // W-D9: a run that names no working directory gives its child app_paths::childWorkingDirectory(),
-// never this process's own of the moment (data\webwd while the web host makes a page's objects).
+// never this process's own of the moment (the run folder's webwd while the web host makes a page).
 void ProcessRunnerTests::runProcess_childStartsInTheChildWorkingDirectoryNotOurs() {
     const ForeignWorkingDirectory foreign;
     QVERIFY(foreign.moved());

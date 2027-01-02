@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Randy Northrup. All rights reserved.
+// Copyright (c) 1999 Apple Computer, Inc. All rights reserved. (the lower-case table)
+// SPDX-License-Identifier: AGPL-3.0-or-later AND APSL-2.0
+//
 // HFS+ case-folding catalog-key collation (FastUnicodeCompare).
 //
 // The lower-case table below is Apple's gLowerCaseTable, transcribed verbatim

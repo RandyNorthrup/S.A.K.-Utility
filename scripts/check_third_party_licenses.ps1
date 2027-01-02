@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Randy Northrup. All rights reserved.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 <#
 .SYNOPSIS
     Verifies third-party license documentation and bundled MCP runtime licenses.
@@ -38,6 +41,8 @@ try {
         "bzip2",
         "XZ Utils (liblzma)",
         "Chocolatey",
+        "7-Zip",
+        "Microsoft Visual C++ runtime",
         "smartmontools",
         "iPerf3",
         "Icons8",

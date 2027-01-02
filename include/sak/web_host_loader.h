@@ -30,8 +30,8 @@ struct WebHostAvailability {
 [[nodiscard]] WebHostAvailability webHostAvailability();
 
 /// The program's working directories and log for createWebHostView (and WebHostView in the page
-/// suites): app_paths::childWorkingDirectory(), data\webwd made by app_paths::
-/// establishEmptyDataFolder, and sak::logWarning.
+/// suites): app_paths::childWorkingDirectory(), the run folder's webwd made by
+/// app_paths::establishRunSubfolder, and sak::logWarning.
 [[nodiscard]] WebHostServices webHostServices();
 
 }  // namespace sak

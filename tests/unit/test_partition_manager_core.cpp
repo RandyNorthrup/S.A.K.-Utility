@@ -24768,8 +24768,7 @@ void PartitionManagerCoreTests::safetyValidator_apfsFormatNeedsAVolumeName() {
             .blockers.join(QStringLiteral("; "));
     };
     const QString unnamed = blockersFor(QStringLiteral("  "));
-    QVERIFY2(unnamed.contains(
-                 QStringLiteral("An APFS volume needs a name: type one in Volume label")),
+    QVERIFY2(unnamed.contains(QStringLiteral("An APFS volume needs a name: type one in Label")),
              qPrintable(unnamed));
     const QString named = blockersFor(QStringLiteral("APFSPROOF"));
     QVERIFY2(!named.contains(QStringLiteral("needs a name")), qPrintable(named));
@@ -26968,9 +26967,17 @@ void PartitionManagerCoreTests::fileRecoveryEngine_aJunctionedDestinationIsNotSe
     FileRecoveryRestoreOptions options;
     options.image_path = base.filePath(QStringLiteral("src/image.bin"));
     options.destination_directory = link;
+    // The same answer before any scan, and none for a folder of its own.
+    QVERIFY(FileRecoveryEngine::restoreDestinationRefusal(options.image_path, link)
+                .contains(QStringLiteral("cannot be restored to the drive or folder")));
+    QCOMPARE(FileRecoveryEngine::restoreDestinationRefusal(
+                 options.image_path, base.filePath(QStringLiteral("elsewhere"))),
+             QString());
     const auto result = FileRecoveryEngine::restoreCandidates(options);
+    QVERIFY(!result.started);
     QVERIFY2(result.warnings.join(QLatin1Char(' '))
-                 .contains(QStringLiteral("Restore destination must be separate from source")),
+                 .contains(QStringLiteral("cannot be restored to the drive or folder they are "
+                                          "recovered from")),
              qPrintable(result.warnings.join(QLatin1Char(' '))));
     QVERIFY(!result.source_opened_read_only);
 }
@@ -26994,7 +27001,8 @@ void PartitionManagerCoreTests::fileRecoveryEngine_anImageReachedThroughAJunctio
     options.destination_directory = base.filePath(QStringLiteral("real"));
     const auto result = FileRecoveryEngine::restoreCandidates(options);
     QVERIFY2(result.warnings.join(QLatin1Char(' '))
-                 .contains(QStringLiteral("Restore destination must be separate from source")),
+                 .contains(QStringLiteral("cannot be restored to the drive or folder they are "
+                                          "recovered from")),
              qPrintable(result.warnings.join(QLatin1Char(' '))));
     QVERIFY(!result.source_opened_read_only);
 }
@@ -27032,7 +27040,8 @@ void PartitionManagerCoreTests::fileRecoveryEngine_aRawSourceRefusesItsVolumeUnd
     options.destination_directory = QString::fromStdWString(device) + QStringLiteral("\\restored");
     const auto result = FileRecoveryEngine::restoreCandidates(options);
     QVERIFY2(result.warnings.join(QLatin1Char(' '))
-                 .contains(QStringLiteral("Restore destination must be separate from source")),
+                 .contains(QStringLiteral("cannot be restored to the drive or folder they are "
+                                          "recovered from")),
              qPrintable(result.warnings.join(QLatin1Char(' '))));
     QVERIFY(!result.source_opened_read_only);
 }
@@ -27111,7 +27120,7 @@ void PartitionManagerCoreTests::safetyValidator_reservedPartitionIsEmptyForStyle
         return PartitionSafetyValidator::validate(inventory, operation).blockers;
     };
     const QString refusal =
-        QStringLiteral("Data disk partition-style conversion requires an empty disk in v1");
+        QStringLiteral("Data disk partition-style conversion requires an empty disk");
     QVERIFY2(!reasons().contains(refusal), "a disk with only a reserved partition is empty");
 
     PartitionInfoEx data = reserved;

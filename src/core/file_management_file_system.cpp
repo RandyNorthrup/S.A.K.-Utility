@@ -1109,21 +1109,18 @@ QString FileManagementFileSystemBridge::normalizedFileSystem(const QString& file
     return fs;
 }
 
+QString FileManagementFileSystemBridge::accessSummary(const FileManagementTarget& target) {
+    QString access = target.can_write_files ? QStringLiteral("read and write")
+                                            : QStringLiteral("read only");
+    if (!target.local_file_system) {
+        // Windows has no driver for it: S.A.K. reads the disk or image itself.
+        access += QStringLiteral(" through S.A.K.");
+    }
+    return access;
+}
+
 QString FileManagementFileSystemBridge::capabilitySummary(const FileManagementTarget& target) {
-    QStringList parts;
-    parts.append(target.file_system);
-    parts.append(target.local_file_system ? QStringLiteral("local file API")
-                                          : QStringLiteral("raw/image reader"));
-    if (target.can_write_files) {
-        parts.append(target.local_file_system ? QStringLiteral("read/write")
-                                              : QStringLiteral("explicit writes"));
-    } else {
-        parts.append(QStringLiteral("read-only"));
-    }
-    if (!target.can_organize) {
-        parts.append(QStringLiteral("organizer blocked"));
-    }
-    return parts.join(QStringLiteral(" - "));
+    return QStringLiteral("%1, %2").arg(target.file_system, accessSummary(target));
 }
 
 QString FileManagementFileSystemBridge::identifierLabel(const QString& file_system) {

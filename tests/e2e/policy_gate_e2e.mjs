@@ -72,7 +72,9 @@ async function main() {
   const sak = argument("sak");
   assert.ok(chrome && sak, "--chrome and --sak are required");
   const checks = [];
-  const check = (condition, label) => {
+  // One line for each check, whatever the browser answered into its label.
+  const check = (condition, text) => {
+    const label = text.replace(/\r|\n/g, "");
     checks.push({ check: label, status: condition ? "passed" : "failed" });
     console.log(`${condition ? "PASS" : "FAIL"} ${label}`);
   };

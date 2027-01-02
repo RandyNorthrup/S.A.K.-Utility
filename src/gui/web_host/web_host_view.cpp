@@ -10,6 +10,7 @@
 #include "sak/style_constants.h"
 #include "sak/web_host_internal.h"
 #include "sak/web_host_manifest.h"
+#include "sak/web_host_style_constants.h"
 
 #include <QApplication>
 #include <QColor>
@@ -47,6 +48,9 @@ constexpr int kMaxLoggedRefusals = 64;
 
 /// The theme script's name in the page's script collection, so a theme change replaces it.
 constexpr auto kThemeScriptName = "sak-theme";
+/// The script that gives a page S.A.K.'s scroll bars and its bundle's own rules
+/// (WebHostBundle::page_rules).
+constexpr auto kPageRulesScriptName = "sak-page-rules";
 /// The bridge world's script (qwebchannel.js and web_host::bridgeWorldScript).
 constexpr auto kBridgeScriptName = "sak-bridge";
 /// QtWebChannel's client, compiled into Qt WebEngine's resources.
@@ -313,6 +317,16 @@ void WebHostView::installThemeScript() {
     scripts.insert(script);
 }
 
+void WebHostView::installPageRulesScript(const QString& rules) {
+    QWebEngineScript script;
+    script.setName(QLatin1String(kPageRulesScriptName));
+    script.setInjectionPoint(QWebEngineScript::DocumentReady);
+    script.setWorldId(QWebEngineScript::ApplicationWorld);
+    script.setRunsOnSubFrames(false);
+    script.setSourceCode(web_host::pageRulesScript(rules));
+    m_private->page->scripts().insert(script);
+}
+
 void WebHostView::installBridgeScript(const QString& channel_script) {
     // The bridge's own world, before the page's first script (W-D14): QtWebChannel's client and
     // the bridge script. The page's world never gets the transport.
@@ -367,7 +381,7 @@ std::expected<void, QString> WebHostView::checkCanStart() const {
 }
 
 std::expected<void, QString> WebHostView::startPage(const WebHostBundle& bundle) {
-    // W-D7: the profile and the view are made in data\webwd; the working directory is
+    // W-D7: the profile and the view are made in the run folder's webwd; the working directory is
     // childWorkingDirectory() again when this returns, on every path.
     return web_host::createEngineObjects(m_private->services,
                                          [this, &bundle] { return createPage(bundle); });
@@ -408,6 +422,9 @@ std::expected<void, QString> WebHostView::createPage(const WebHostBundle& bundle
         },
         nullptr);
     connectPage();
+    if (profile == WebHostProfile::Trusted) {
+        installPageRulesScript(QLatin1String(web_host::kPageScrollBarRules) + bundle.page_rules);
+    }
     m_private->view = new QWebEngineView(this);
     m_private->view->setContextMenuPolicy(Qt::NoContextMenu);
     m_private->view->setPage(m_private->page);

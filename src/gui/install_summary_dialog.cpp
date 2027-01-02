@@ -5,6 +5,7 @@
 
 #include "sak/layout_constants.h"
 #include "sak/style_constants.h"
+#include "sak/widget_helpers.h"
 
 #include <QHeaderView>
 #include <QLabel>
@@ -18,9 +19,6 @@ namespace sak {
 namespace {
 constexpr int kDialogMinWidth = 520;
 constexpr int kDialogMinHeight = 380;
-constexpr int kPackageColumnWidth = 180;
-constexpr int kStatusColumnWidth = 90;
-constexpr int kDurationColumnWidth = 80;
 
 enum JobColumn {
     ColPackage = 0,
@@ -78,11 +76,9 @@ void InstallSummaryDialog::setupUi(const AppInstallationWorker::Stats& stats,
         {tr("Package"), tr("Status"), tr("Duration"), tr("Error")});
     m_job_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_job_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_job_table->horizontalHeader()->setStretchLastSection(true);
     m_job_table->verticalHeader()->setVisible(false);
-    m_job_table->setColumnWidth(ColPackage, kPackageColumnWidth);
-    m_job_table->setColumnWidth(ColStatus, kStatusColumnWidth);
-    m_job_table->setColumnWidth(ColDuration, kDurationColumnWidth);
+    // The error is the long text here: it gets the room, and the package's name reads whole.
+    fitColumnsToContents(m_job_table->horizontalHeader(), ColError);
     layout->addWidget(m_job_table, 1);
 
     // Close button: secondary, as Close is in every dialog (UI review F27); Enter still closes.

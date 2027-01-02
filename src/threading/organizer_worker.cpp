@@ -377,7 +377,10 @@ auto OrganizerWorker::generatePreviewSummary() -> QString {
 
     summary += "Files by category:\n";
     for (auto it = category_counts.begin(); it != category_counts.end(); ++it) {
-        summary += QString("  %1: %2 files\n").arg(it.key()).arg(it.value());
+        summary +=
+            QString("  %1: %2\n")
+                .arg(it.key(),
+                     sak::countOf(it.value(), QStringLiteral("file"), QStringLiteral("files")));
     }
 
     const int collisions = static_cast<int>(
